@@ -25,7 +25,7 @@ STRICT = "MAP2LAP_STRICT"       # set (tools/check.py, tools/measure.py): a mesh
 # Every mesh a build adds, by the first word after its AC prefix, is one of three things. A new kind of mesh has to be entered here,
 # or the build says so: so nothing new lacks what the Editor needs without anyone noticing.
 LISTED = {"cars", "bld", "bldcol", "props", "pylon", "wire", "rocks", "fence", "fencecol", "fuel", "signs", "pool", "play", "sport",
-          "graves", "tower", "fountain"}    # single objects: make_obj says whose each triangle is
+          "graves", "tower", "fountain", "seating", "information"}    # single objects: make_obj says whose each triangle is
 TRACK = {"ground", "water", "foam", "far", "road", "walk", "walkcol", "deck", "tunnel", "rail", "railcol", "guardrail",
          "guardrailcol", "gate", "racing", "carcol"}  # carcol ownership is carried by portable model bindings
 OF_THE_TRACK = ("_sub",)                    # (a substation's fence: goes with its yard, which stays for now)

@@ -31,7 +31,7 @@ import medians              # noqa: E402
 import parking              # noqa: E402
 import roads as roadsmod    # noqa: E402
 import vegetation           # noqa: E402
-from scenery import bushes, dryness, facades, fences, ground, groundcover, leisure, propsmesh, roadtex, rocks, trees, water  # noqa: E402
+from scenery import bushes, dryness, facades, fences, ground, groundcover, informationsigns, leisure, propsmesh, roadtex, rocks, seating, trees, water  # noqa: E402
 from track import buildscenery, editorinfo, objectlist, parallel  # noqa: E402
 
 TILES = os.path.join(ROOT, "out", "tiles")
@@ -672,6 +672,7 @@ def write_mtl(path, tex_dir, ground_mats=(), shutters=False):
                 rgb = tuple(int(round(c * 255)) for c in kd)
                 Image.new("RGB", (16, 16), rgb).save(os.path.join(tex_dir, f"solid_{name}.png"))
                 f.write(f"map_Kd textures/solid_{name}.png\n\n")
+        seating.write_textures(tex_dir, f)
 
 
 _ctx = {}                       # per worker process: anchor, terrain, vegetation (_init_scenery)
@@ -784,6 +785,7 @@ def main(tiles_dir=TILES, out_dir=OUT, log=print, progress=None):
     n = parallel.workers(len(tiles))
     log(f"Scenery with {n} processes ...")
     objects, nv, tris, unknown = 0, 0, {}, set()
+    printed = set()
     if anc.get("ground_quality", "sd") == "sd":
         from scenery import farview
         boxes = farview._boxes(tiles)
@@ -796,7 +798,12 @@ def main(tiles_dir=TILES, out_dir=OUT, log=print, progress=None):
                             [f"ground_{tx}_{ty}" for tx, ty in tiles], shutters=shutters)
         futs = [ex.submit(_scenery_job, tx, ty, p) for (tx, ty), p in zip(tiles, parts)]
         for k, fut in enumerate(as_completed(futs), 1):
-            o, v, t, u, msgs = fut.result()
+            o, v, t, u, msgs, textures = fut.result()
+            for name, raw in textures.items():
+                if name not in printed:
+                    with open(os.path.join(tex_dir, name + ".png"), "wb") as texture:
+                        texture.write(raw)
+                    printed.add(name)
             objects, nv = objects + o, nv + v
             for key, c in t.items():
                 tris[key] = tris.get(key, 0) + c
@@ -808,6 +815,9 @@ def main(tiles_dir=TILES, out_dir=OUT, log=print, progress=None):
             if k == len(tiles) or k % max(1, len(tiles) // 20) == 0:
                 log(f"Scenery: tile {k}/{len(tiles)}")
         mtl.result()
+    with open(os.path.join(out_dir, "track.mtl"), "a", encoding="utf-8") as f:
+        for name in sorted(printed):
+            f.write(f"newmtl {name}\nKd 1 1 1\nmap_Kd textures/{name}.png\n\n")
     removed = buildscenery.thin_trees(parts, anc.get("tree_spacing_m", 0))
     if removed:
         log(f"Tree spacing: {removed:,} trees removed from build data")
@@ -937,9 +947,35 @@ def _write_ground(obj, name, material, points, uv, faces, strips):
     return len(terrain) + len(asphalt)
 
 
+def _write_roadside_props(obj, tile, sites, surface, road, buildings, wet, road_footprints, country):
+    """Write furniture and signs grouped by material, with object ownership and any printed textures."""
+    groups, printed = {}, {}
+    for site in sites:
+        parts, textures = informationsigns.prepare(site, road_footprints, country) if site.tags is not None else (None, {})
+        placed = seating.place(site, surface, road, buildings, wet, parts)
+        if placed is None:
+            continue
+        printed.update(textures)
+        key, pivot, meshes = placed
+        number = obj.listed.new("street furniture", *pivot, sort=site.sort, details={"asset": key, "osm": site.source})
+        group = "information" if site.tags is not None else "seating"
+        for material, p, uv, faces, normals in meshes:
+            groups.setdefault((group, material), []).append((p, uv, faces, normals, number))
+    counts = {}
+    for (group, material), parts in groups.items():
+        points, uvs, faces, normals, numbers = zip(*parts)
+        offsets = np.cumsum([0, *(len(p) for p in points[:-1])])
+        indices = np.concatenate([t + offset for t, offset in zip(faces, offsets)])
+        owners = np.repeat(numbers, [len(t) for t in faces])
+        obj.add(f"nocol_{group}_{material}_{tile}", material, np.concatenate(points), np.concatenate(uvs),
+                indices, np.concatenate(normals), owners=owners)
+        counts[group] = counts.get(group, 0) + len(indices)
+    return counts, printed
+
+
 def _scenery_tile(tx, ty, part_path):
     """Terrain, water, ground, roads, houses, furniture and trees of one tile into part_path (worker process);
-    returns (objects, vertices, triangles per prefix, unknown materials, messages)."""
+    returns (objects, vertices, triangles per prefix, unknown materials, messages, printed textures)."""
     anc, tiles_dir, frame, elev, raw, veg = (_ctx[k] for k in ("anc", "tiles_dir", "frame", "elev", "raw", "veg"))
     obj = Obj(part_path, header=False)
     obj.editor = editorinfo.Paint(part_path, tx, ty, min(2048, ground.TEX_PX))
@@ -972,11 +1008,13 @@ def _scenery_tile(tx, ty, part_path):
     if junctions:
         shapes.append(("deck_junction", junctions))
     approach_strips = []
+    roadside = seating.sites(frame, blockworker._s.md, tx, ty, log)
+    road_footprints = [] if roadside else None
     P, UV, ggroups, _ = ground.build(frame, anc["aid"], tx, ty, _ctx["g"], blockworker._s.dem, anc["dem_zoom"],
                                      depth, blockworker._s.md, TEX_SRC, _ctx["tex_dir"],
                                      os.path.join(_ctx["tex_dir"], f"{gmat}.jpg"), log, _ctx["walls"],
                                      paint=obj.editor, dry=_ctx["dry"], volumes=volumes, paint_rows=paint_rows,
-                                     approach_strips=approach_strips,
+                                     approach_strips=approach_strips, road_footprints=road_footprints,
                                      borders=_adjacent_ground(tx, ty, _ctx["tiles"], volumes))
     parking_points = P  # The same finished road surface used for physics and for tyre contact.
     grid = P[:ground.LATTICE ** 2]      # (the terrain's lattice: where the cheap bushes stand, bushes.tile_items)
@@ -1163,6 +1201,15 @@ def _scenery_tile(tx, ty, part_path):
         la, lo, _ = frame.enu_to_geodetic(np.asarray(x, float), np.asarray(y, float), 0.0)
         z = np.array([elev(float(a), float(b)) for a, b in zip(np.atleast_1d(la), np.atleast_1d(lo))])
         return frame.geodetic_to_enu(la, lo, z)[2]
+    printed = {}
+    if roadside:
+        surface = buildscenery.parking_ground(parking_points, ggroups, on_ground)
+        paved = parking_points[ggroups.get("1ROAD", np.empty((0, 3), np.int64))][:, :, :2]
+        road = [paved, *(volume[0][:, :, :2] for volume in volumes)]
+        road.extend(seating.road_triangles(segments, widths) for segments, widths in road_footprints)
+        counts, printed = _write_roadside_props(obj, f"{tx}_{ty}", roadside, surface, road, rings, wet,
+                                               road_footprints, anc.get("rules", {}).get("country"))
+        tris.update(counts)
     try:                        # pools, playgrounds, graves, silos, tanks, masts (leisure.py), standing on our ground
         marks = {}
         for prefix, mesh in leisure.build(frame, blockworker._s.md, tx, ty, on_ground, rings, marks).items():
@@ -1210,7 +1257,7 @@ def _scenery_tile(tx, ty, part_path):
         obj.editor.data["build"]["source_ownership"] = obj.source_ownership
     obj.editor.finish(meshes=obj.mesh_facts)
     msgs += obj.problems
-    return obj.objects, obj.nv, tris, unknown, msgs
+    return obj.objects, obj.nv, tris, unknown, msgs, printed
 
 
 if __name__ == "__main__":

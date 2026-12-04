@@ -103,6 +103,15 @@ the work stays in the server process. Apply reads selection masks in portions of
 rules to every road tile: driving on the left (parking side, signs, signals, crossings), mph, the road markings' style,
 buried low-voltage lines, street lamp spacing.
 
+Picnic tables use explicit OpenStreetMap `leisure=picnic_table` entries from Layercake's POI cells
+(`engine/pois.py`). Mapped benches come from Overture infrastructure. Both keep their locations and
+use the Library models (`scenery/seating.py`), with mapped bench direction and backrest where known.
+The whole model must clear road paint, bridge and tunnel floors and buildings. Its feet need dry,
+reasonably level ground. Without a mapped direction, it can turn along the contour to fit a hillside.
+Overture's visitor-information points reuse the same placement check. Trail arrows follow recorded
+compass directions and display the destinations. A location with only a title or a theme gets just
+that information. Map boards show an inset of the built ground roads around their position.
+
 ## Build caches and comparisons
 
 New builds and Rebuild select the newest published Overture release whose catalogue declares the supported schema.

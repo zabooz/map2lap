@@ -126,6 +126,10 @@ retains its GLB, source and attribution. New builds draw a stable paint colour p
 weighted palette in `scenery/parkedcars.py`.
 The selected body paint travels with the model through Editor copies and saves. The Library offers the original artist paints.
 Older groups can still resolve their original procedural vehicle IDs.
+The picnic tables and park benches in `assets/picnic-tables` and `assets/park-benches` are available
+under Street furniture. The generator uses the same models at mapped locations.
+The six sign models in `assets/information-signs` and `assets/park-signs` also appear there. The Library
+shows their sample artwork. Generated sign faces use available map text, directions and local roads.
 Packages are prepared on demand; deleting one hides it. Continuous terrain/road/building outlines are not
 freestanding models. Consult the catalogue for counts rather than copying them into documentation.
 

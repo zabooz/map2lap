@@ -17,7 +17,9 @@ import numpy as np
 from PIL import ImageFilter
 
 from app import modeldata, modelimport, version
-from scenery import parkedcars, propsmesh, rocks, treefx
+from scenery import informationsigns, parkedcars, propsmesh, rocks, seating, treefx
+
+ROADSIDE_TITLES = {**seating.TITLES, **informationsigns.TITLES}
 
 _gate = threading.RLock()
 PROPS = {"streetlight": ("Street lamp", 9), "polelamp": ("Mast-mounted lamp", 3), "pole": ("Utility pole", 9),
@@ -94,6 +96,8 @@ def _enu(part):
 
 def _source(name):
     """A library entry's GLB, category and collision choice, from the same builders the generator uses. Pure."""
+    if name in ROADSIDE_TITLES:
+        return seating.raw(name), "prop", "none"
     if name in treefx.MODELS:
         texture, lods = treefx.model(name)
         m = lods[0]
@@ -137,20 +141,24 @@ def _packages():
     from scenery import catalogue
     out = {}
     extras = set(catalogue.names())
-    for name in (*treefx.MODELS, *(f"rock_{n}" for n in range(rocks.VARIANTS)), *PROPS, *catalogue.names()):
+    for name in (*treefx.MODELS, *(f"rock_{n}" for n in range(rocks.VARIANTS)), *PROPS, *catalogue.names(), *ROADSIDE_TITLES):
         raw, category, collision = _source(name)
         model, digest = modeldata.load(raw), hashlib.sha256(raw).hexdigest()
-        title = catalogue.description(name)[0] if name in extras else PROPS[name][0] if name in PROPS else (
-            f"Rock {int(name[5:]) + 1}" if name.startswith("rock_") else name.replace("_", " ").title())
+        if name in ROADSIDE_TITLES:
+            title, source = ROADSIDE_TITLES[name], seating.source_path(name)
+        else:
+            title = catalogue.description(name)[0] if name in extras else PROPS[name][0] if name in PROPS else (
+                f"Rock {int(name[5:]) + 1}" if name.startswith("rock_") else name.replace("_", " ").title())
+            source = catalogue.description(name)[1] if name in extras else "treefx" if name in treefx.MODELS else "rocks" if name.startswith("rock_") else "propsmesh"
+            source = f"src/scenery/{source}.py"
         meta = {"name": title,
                 "category": category, "metres_per_unit": 1, "anchor": [0, 0, 0], "collision": collision}
         id = objectlibrary.identity(digest, meta)
-        source = catalogue.description(name)[1] if name in extras else "treefx" if name in treefx.MODELS else "rocks" if name.startswith("rock_") else "propsmesh"
         record = {"schema": objectlibrary.SCHEMA, "kind": "model", "id": id, **meta, "creator": "Map2Lap (zabooz)",
                   "license": "MIT", "source_url": version.REPO_URL, "copyright": "Copyright (c) 2026 zabooz",
                   "attribution": "Map2Lap; generator based on BeamNG.Earth by TecnaGamer (MIT).",
                   "tags": ["Map2Lap", "painted", category], "geometry": objectlibrary._summary(model), "material_lighting": "matte",
-                  "builtin": {"name": name, "source": f"src/scenery/{source}.py"},
+                  "builtin": {"name": name, "source": source},
                   "model": {"file": "original/model.glb", "filename": name + ".glb", "sha256": digest, "bytes": len(raw)}}
         if name in treefx.MODELS:
             native = _tree_bin(name)

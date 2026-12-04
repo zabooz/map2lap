@@ -35,6 +35,8 @@ WHAT = {
     "castles": (("historic", "building", "bbox"),
                 "historic IN ('castle', 'fort', 'city_gate', 'ruins') OR building IN ('castle', 'ruins')",
                 ("historic", "building")),
+    # Individual picnic tables; a picnic-site POI gives no table position.
+    "picnic_tables": (("leisure", "type", "id", "bbox"), "leisure = 'picnic_table'", ("type", "id")),
     # named businesses and public services (buildings.osm_place: their signs)
     "places": (("amenity", "shop", "office", "tourism", "craft", "healthcare", "name", "bbox"),
                "name IS NOT NULL AND (amenity IS NOT NULL OR shop IS NOT NULL OR office IS NOT NULL "
