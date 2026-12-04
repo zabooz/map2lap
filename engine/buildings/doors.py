@@ -13,7 +13,8 @@ from .industrial import industrial_kind
 from .frontages import frontage_kind, prepare_frontage
 from .places import castle_boxes, use_data, worship_boxes
 from .garages import DRIVEWAY, DRIVEWAY_W
-from .sites import bridge_lines, garage_rings, road_lines, support_rings, tunnel_lines, water_rings, way_lines
+from .grandstands import VIEW_REACH_M
+from .sites import bridge_lines, garage_rings, road_lines, support_rings, tunnel_lines, venue_edges, water_rings, way_lines
 from .photo import district_town
 from .tiles import tile_buildings
 
@@ -57,7 +58,7 @@ def doors(items, lines, x0, y0, drives=None):
     rows = []
     others = [(spec, spec.ring + np.array([x0, y0])) for spec, _, _ in items if (spec.min_h or 0.0) <= 0.5]
     for number, (spec, gmin, gmax) in enumerate(items):
-        if spec.toll is not None:
+        if spec.toll is not None or spec.cls in ("grandstand", "pit_building"):
             continue
         no_door = False
         industry = industrial_kind(spec)
@@ -279,8 +280,17 @@ def road_tile_items(frame, tx, ty, md, ground, decks=None, skip=frozenset(), cou
     keys = roads.cells_of_tile(frame, tx, ty, margin=0.0)
     cds = [md.cell(k, layers=("buildings", "building_parts", "roads", "infrastructure", "water"), kind="demand")
            for k in keys]
+
+    def venue():
+        near = roads.cells_of_tile(frame, tx, ty, margin=VIEW_REACH_M)
+        cells = [md.cell(k, layers=("roads", "land_use"), kind="demand") for k in near]
+        targets, pits = venue_edges(frame, cells, x0, y0)
+        ways = way_lines(frame, [c.layers.get("roads") for c in cells], x0, y0, with_width=True)
+        return targets, pits, ways
+
     return tile_buildings(frame, x0, y0, x1, y1, [c.layers.get("buildings") for c in cds], ground,
                           own=box if hasattr(box, "owns") else None, uses=use_data(frame, md, keys, x0, y0),
+                          venue_context=venue,
                           country=country, worship=worship_boxes(frame, md, keys, x0, y0),
                           castles=castle_boxes(frame, md, keys, x0, y0),
                           part_layers=[c.layers.get("building_parts") for c in cds],

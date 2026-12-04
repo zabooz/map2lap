@@ -90,6 +90,11 @@ def roof_box(ring, direction=None, orientation=None):
     return c, u, hl, hw
 
 
+def mapped_roof_direction(value):
+    """A map-cell roof bearing as a JSON-serializable float, or None. Pure."""
+    return float(value) if value is not None and np.isfinite(value) and 0 <= value < 360 else None
+
+
 def skillion_axis(ring, direction=None, orientation=None):
     """Downhill unit vector and full wall-to-wall span of a single-pitch roof. Pure.
     For a roof without a ridge, the direction follows runoff (OSM roof:direction)."""
@@ -107,7 +112,8 @@ class Spec:
     """What is built for one footprint (decided by plan())."""
     __slots__ = ("ring", "floors", "floor_h", "height", "roof", "roof_mat", "facade", "band", "shop", "plain", "min_h", "wall", "house", "door", "windows", "front", "steeple", "stoop", "cutouts",
                  "sign", "porch", "cls", "seed", "deck", "pitch", "portal", "gring", "names", "plates", "plate",
-                 "castle", "toll", "architecture", "facade_pattern", "roof_height", "roof_direction", "roof_orientation", "paired_home", "inferred_shed")
+                 "castle", "toll", "architecture", "facade_pattern", "roof_height", "roof_direction", "roof_orientation", "paired_home", "inferred_shed",
+                 "grandstand_axis", "grandstand_rows", "grandstand_layout", "grandstand_height_mapped", "pit_fronts")
 
     def __init__(self, **kw):
         for k in self.__slots__:

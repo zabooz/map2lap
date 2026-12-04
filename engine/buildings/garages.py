@@ -260,7 +260,7 @@ GARAGE_DRIVE_W = 6.5        # m: a garage entrance's two lanes
 GARAGE_DRIVE_MAX_M = 25.0   # m from the outline to a road's edge at most
 
 
-def _clip_half(ring, p0, nrm, keep_ge):
+def _clip_half(ring, p0, nrm, keep_ge, min_area=2.0):
     """The part of the ring (k, 2) on one side of the line through p0 with normal nrm (Sutherland-Hodgman)."""
     out = []
     pts = list(ring[:-1]) if np.allclose(ring[0], ring[-1]) else list(ring)
@@ -277,7 +277,7 @@ def _clip_half(ring, p0, nrm, keep_ge):
     if len(out) < 3:
         return None
     r = np.array(out + [out[0]], np.float64)
-    return r if _area2(r) / 2 >= 2.0 else None
+    return r if _area2(r) / 2 >= min_area else None
 
 
 DECK_STAND_M = 2.0      # m: a deck this far over the ground under a footprint is what the building stands on ...

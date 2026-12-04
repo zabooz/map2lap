@@ -8,6 +8,7 @@ import mapgeom
 
 from .styles import oriented_box
 from .mesh import _inside
+from .industrial import pit_lane
 from .garages import _clip_half
 
 
@@ -16,6 +17,38 @@ ACROSS_W = 8.0              # m: a footprint at most this wide that a public roa
                             # the Dan Ryan as brick walls; a road crossing one runs only its width inside it)
 THROUGH_CLASSES = {"motorway", "trunk", "primary", "secondary", "tertiary", "residential", "unclassified",
                    "living_street"}
+
+
+def venue_edges(frame, cells, x0, y0):
+    """Local raceway and playing-area targets, and the mapped pit-lane segments. Pure."""
+    venues, pits, seen = [], [], set()
+    for cell in cells:
+        for layer, classes in (("roads", {"raceway"}), ("land_use", {"pitch", "track", "stadium"})):
+            features = cell.layers.get(layer)
+            if features is None or not len(features):
+                continue
+            cls = features.attrs.get("class")
+            if cls is None:
+                continue
+            for i in np.flatnonzero(np.isin(cls, tuple(classes))):
+                fid = features.ids[i]
+                if fid in seen:
+                    continue
+                seen.add(fid)
+                names = features.attrs.get("name")
+                pit = layer == "roads" and names is not None and pit_lane(names[i])
+                for part in features.parts(i):
+                    if not part or len(part[0]) < 2:
+                        continue
+                    x, y = mapgeom.enu_xy(features, frame, np.asarray(part[0]))
+                    xy = np.column_stack((x - x0, y - y0))
+                    if layer == "land_use":
+                        centre = xy[:-1].mean(axis=0)
+                        segments = [(centre, centre)]
+                    else:
+                        segments = list(zip(xy[:-1], xy[1:]))
+                    (pits if pit else venues).extend(segments)
+    return venues or pits, pits
 
 
 def tunnel_lines(frame, road_layers, x0, y0, margin=50.0, size=256.0):
@@ -350,9 +383,9 @@ def _ml_steep(ring, g, ways_xy):
     return not ways_xy or _line_dist(r.mean(0), ways_xy) > ML_FAR_FROM_WAY_M
 
 
-def way_lines(frame, road_layers, x0, y0, margin=ML_FAR_FROM_WAY_M + 20.0, size=256.0):
+def way_lines(frame, road_layers, x0, y0, margin=ML_FAR_FROM_WAY_M + 20.0, size=256.0, *, with_width=False):
     """Polylines (k, 2) relative to (x0, y0) of every mapped way near the tile (roads of any class, tracks, paths,
-    steps: _ml_steep's access test)."""
+    steps: _ml_steep's access test). With widths, return the ground-level carriageways and their half widths."""
     out = []
     for f in road_layers:
         if f is None or len(f.kind) == 0:
@@ -360,15 +393,45 @@ def way_lines(frame, road_layers, x0, y0, margin=ML_FAR_FROM_WAY_M + 20.0, size=
         bb = f.boxes(frame)
         near = np.flatnonzero((bb[:, 2] - x0 >= -margin) & (bb[:, 0] - x0 <= size + margin)
                               & (bb[:, 3] - y0 >= -margin) & (bb[:, 1] - y0 <= size + margin))
+        if with_width and len(near):
+            import roads as roadsmod
+            specs = roadsmod.road_specs(f)
         for i in near.tolist():
+            if with_width and specs[i] is None:
+                continue
             a = f.coord_off[f.ring_off[f.part_off[i]]]
             b = f.coord_off[f.ring_off[f.part_off[i + 1]]]
             ll = f.lonlat[a:b]
             if len(ll) < 2:
                 continue
             e, n = mapgeom.enu_xy(f, frame, ll)
-            out.append(np.stack([e - x0, n - y0], 1))
+            line = np.stack([e - x0, n - y0], 1)
+            if with_width:
+                out.append((line, specs[i].width / 2))
+            else:
+                out.append(line)
     return out
+
+
+def stand_over_way(ring, corridors):
+    """Whether a mapped carriageway reaches into the stand footprint or its proposed cut. Pure."""
+    low, high = ring.min(axis=0), ring.max(axis=0)
+    ends = np.roll(ring, -1, axis=0)
+    edges = np.ascontiguousarray(np.c_[ring, ends], np.float64)
+    for line, width in corridors:
+        a, b = line[:-1], line[1:]
+        near = ((np.maximum(a, b) + width >= low) & (np.minimum(a, b) - width <= high)).all(axis=1)
+        if not near.any():
+            continue
+        if road_through(ring, [line], step=.5) > 0.:
+            return True
+        segments = np.ascontiguousarray(np.c_[a[near], b[near]], np.float64)
+        for points, links in ((ring, segments), (np.r_[a[near], b[near]], edges)):
+            starts, stops = np.ascontiguousarray(links[:, :2]), np.ascontiguousarray(links[:, 2:])
+            if np.asarray(fast._ef.points_near_segments(np.ascontiguousarray(points, np.float64), starts, stops,
+                                                       np.full(len(links), width))).any():
+                return True
+    return False
 
 
 def bridge_lines(frame, road_layers, x0, y0, margin=50.0, size=256.0):

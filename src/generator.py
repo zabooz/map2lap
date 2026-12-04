@@ -1,4 +1,4 @@
-"""Route -> AC track: get the route from OSRM, build the tiles in the corridor (BeamNG.Earth), OBJ, the track folder
+"""Route -> AC track: calculate the route, build the tiles in the corridor (BeamNG.Earth), OBJ, the track folder
 in AC and the .kn5 with our own writer (obj_to_kn5.py, start at the beginning of the route). Drivable right away.
 
     python src/generator.py --name test_route --width 100 46.6624,14.6345 46.6580,14.6500
@@ -24,7 +24,7 @@ from pathlib import Path
 import numpy as np
 
 from track import build_tiles     # (first: sets the asphalt mesh switches and the server path)
-from app import buildoptions, circuitlap, debugapp, mapcache, mytracks, settings, system, trackcode, version
+from app import buildoptions, circuitlap, debugapp, mapcache, mytracks, raceway, settings, system, trackcode, version
 from app.paths import ROOT
 from scenery import dryness, farview, gates
 from track import aicorrections, aihints, ailinestate, aimargins, dnfparking, fastlane, make_obj, make_track_folder, obj_to_kn5, objectlist, parallel, route_race
@@ -131,10 +131,33 @@ def _osrm_route(points, extra_query=""):
     return data
 
 
-def route(points):
-    """OSRM route through points [(lat, lon), ...]: (coordinates [(lat, lon)], length m)."""
-    rt = _osrm_route(points)["routes"][0]
+def _route_geometry(answer):
+    """Coordinates [(lat, lon)] and length m from an OSRM answer. Pure."""
+    rt = answer["routes"][0]
     return [(lat, lon) for lon, lat in rt["geometry"]["coordinates"]], float(rt["distance"])
+
+
+def _raceway_course(points, answer):
+    """Look for mapped raceways beneath the (lat, lon) pins that OSRM snapped away from."""
+    pins = [(lat, lon if -180 <= lon < 180 else wrap_lon(lon)) for lat, lon in points]
+    return raceway.find(pins, answer.get("waypoints", []), os.path.join(ROOT, "cache", "mapdata", "raw"))
+
+
+def _open_route(points):
+    """Route coords, length and optional raceway graph and path used by the build."""
+    points = tuple(points)
+    answer = _osrm_route(points)
+    course = _raceway_course(points, answer)
+    if course is None:
+        return (*_route_geometry(answer), None, None)
+    path, _ = course.path()
+    return (*course.route(path), course, path)
+
+
+def route(points):
+    """Route through (lat, lon) pins: coordinates [(lat, lon)] and length m."""
+    coords, metres, _, _ = _open_route(points)
+    return coords, metres
 
 
 def _circuit_refusal(error):
@@ -172,8 +195,13 @@ _circuit_outward = lru_cache(maxsize=16)(_circuit_answer)
 
 def circuit_draft(points):
     """Coordinates and length of the open Circuit preview through (lat, lon) points."""
-    rt = _circuit_outward(tuple(points))["routes"][0]
-    return [(lat, lon) for lon, lat in rt["geometry"]["coordinates"]], float(rt["distance"])
+    points = tuple(points)
+    outward = _circuit_outward(points)
+    course = _raceway_course(points, outward)
+    if course is None:
+        return _route_geometry(outward)
+    path, _ = course.path()
+    return course.route(path)
 
 
 def _arrival_bearing(answer):
@@ -189,10 +217,13 @@ def _arrival_bearing(answer):
 
 
 def circuit_route(points: list[tuple[float, float]]) -> circuitlap.Lap:
-    """Keep the open route through the pins and append one OSRM return from the last pin to the first."""
+    """Keep the open route through the pins and append a return from the last pin to the first."""
     if len(points) < 2:
         raise circuitlap.NoLap("Set at least two pins")
     outward = _circuit_outward(tuple(points))
+    course = _raceway_course(points, outward)
+    if course is not None:
+        return course.lap()
     waypoints = outward["waypoints"]
     if waypoints[0]["location"] == waypoints[-1]["location"]:
         return circuitlap.lap(outward)
@@ -221,7 +252,7 @@ def extend(pts, ahead=FINISH_AFTER_M + RUNOUT_M, *, incoming=False):
     ux, uy = dx / n, dy / n
     try:
         ends = [(la1, lo1), (la1 + uy * ahead / m_lat, lo1 + ux * ahead / m_lon)]
-        ext, dist = route(ends[::-1] if incoming else ends)
+        ext, dist = _route_geometry(_osrm_route(ends[::-1] if incoming else ends))
         if incoming:
             ext = ext[::-1]
     except Exception:
@@ -484,6 +515,7 @@ def _build(points, width, name, title, log, clean, area, progress, cache_gb, upt
     else:
         progress("route", 0, 0)
         lap = None
+        raceway_course = None
         saved = line if isinstance(line, SavedLine) else None
         if saved is not None:
             log(f"Using saved {kind.capitalize()} line")
@@ -496,12 +528,12 @@ def _build(points, width, name, title, log, clean, area, progress, cache_gb, upt
             length = float(np.linalg.norm(np.diff(course, axis=0), axis=1).sum())
         elif line is None:
             if circuit:
-                log("Calculating circuit (OSRM) ...")
+                log("Calculating circuit ...")
                 lap = circuit_route(points)
                 pts, length = lap.coords, lap.length_m
             else:
-                log("Calculating route (OSRM) ...")
-                pts, length = route(points)
+                log("Calculating route ...")
+                pts, length, raceway_course, raceway_path = _open_route(points)
         else:
             log("Circuit as given (no OSRM)" if circuit else "Route as given (no OSRM)")
             pts, given = [list(p) for p in line[0][:line[1] + 1]], [list(p) for p in line[0][line[1] + 1:]]
@@ -522,6 +554,12 @@ def _build(points, width, name, title, log, clean, area, progress, cache_gb, upt
             ext = given
         elif loop:
             ext = []
+        elif raceway_course is not None:
+            ext = raceway_course.extend(raceway_path, FINISH_AFTER_M + RUNOUT_M)
+            incoming, further = raceway_course.approach(raceway_path, obj_to_kn5.STAGE_GRID_M,
+                                                       obj_to_kn5.MAX_GRID_M + fastlane.GRID_RUN_IN)
+            gate_approach_count = len(incoming)
+            approach = (incoming + further)[::-1]
         else:
             ext = extend(pts)
             incoming = extend(pts[::-1], obj_to_kn5.STAGE_GRID_M, incoming=True)
@@ -539,10 +577,10 @@ def _build(points, width, name, title, log, clean, area, progress, cache_gb, upt
             # terrain lattice and the physical gate even when the route stays identical.
             original = pts + ext + (approach[-gate_approach_count:] if gate_approach_count else [])
             centre_lats, centre_lons = np.asarray(original).T
-            if circuit:
+            if circuit or raceway_course is not None:
                 centre_lons = np.unwrap(centre_lons, period=360.0)
             lat0, lon0 = (centre_lats.min() + centre_lats.max()) / 2, (centre_lons.min() + centre_lons.max()) / 2
-            if circuit and not -180.0 <= lon0 < 180.0:
+            if not -180.0 <= lon0 < 180.0:
                 lon0 = wrap_lon(lon0)
             frame = geodesy.EnuFrame(lat0, lon0)
             e, n, _ = frame.geodetic_to_enu(lats, lons, np.zeros_like(lats))

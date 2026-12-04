@@ -9,6 +9,8 @@ are made up (buildings._front_fence: a front yard fence at 30 % of the houses). 
 - KINDS: pasture (posts with wire or wooden rails), garden (pickets or boards), chain link, bars (welded mesh,
   railing), wall (stone, brick, concrete, plaster; noise barriers; city walls), hedge; colour, height and post
   spacing hashed per line (its id).
+- Mapped tyre barriers use rows of stacked rubber. An untyped wall parallel and close to a raceway uses modular
+  barriers beside the course. Panels between the course and a grandstand can carry an inward-leaning catch fence.
 - They stand on the visible ground and collide (one invisible wall per panel, 1WALL_fencecol_), except retaining
   walls (the terrain's own step: only their top shows). Every piece keeps CLEAR_M from the carriageways' edges (OSM
   lines lie a metre or two off: a fence on the road would be a wall across it) and gates leave a gap.
@@ -25,9 +27,10 @@ import mapgeom
 import roads as roadsmod
 
 from scenery import groundcover, propsmesh
+from scenery.racebarriers import TYRES, tyre_lines as _tyre_lines, tyre_type
 
 MATERIAL = "fences"
-CLASSES = {"fence", "wall", "hedge", "retaining_wall", "city_wall"}
+CLASSES = {"fence", "wall", "hedge", "retaining_wall", "city_wall", "tecpro"} | TYRES
 GATES = {"gate", "swing_gate", "lift_gate", "sliding_gate", "kissing_gate", "entrance", "stile", "hampshire_gate",
          "bump_gate", "cattle_grid"}
 GATE_GAP_M = 1.8            # m: half the gap a gate leaves in its fence
@@ -35,17 +38,24 @@ CLEAR_M = 1.0               # m from a carriageway's edge (roads.road_specs widt
 REACH_M = 60.0              # m: fences further from every road are left out (an area of a city: thousands of km)
 SIDE_M = 3.0                # m to either side where the ground decides the kind
 CELL_M = 2.0                # m per cell of the comic ground sampled (groundcover.materials)
+RACE_WALL_REACH_M = 24.0    # m from the course edge: the near safety line beside a shoulder/runoff
+RUNOFF_WALL_REACH_M = 55.0  # m for a wider run-off when a service road immediately backs the wall
+BACK_ACCESS_REACH_M = 18.0  # m from wall to the edge of its own service strip, beyond the run-off
+STAND_REACH_M = 42.0        # m between a trackside barrier and the nearby rows it screens
+TYRE_RADIUS_M = .32         # a typical full-size road-car tyre stacked flat
+CATCH_HEIGHT_M, CATCH_LEAN_M = 2.65, .42   # tall mesh and short overhang above the barrier, toward the course
 
 # atlas cells (ATLAS x ATLAS of CELL px; RGBA: the meshes and gaps are cut out by the alpha test)
 ATLAS, CELL = 5, 256
 (POST_WOOD, POST_GREY, POST_DARK, PICKET_WOOD, PICKET_WHITE, BOARD_WOOD, BOARD_GREY, CHAIN_GREY, CHAIN_GREEN,
  MESH_GREEN, MESH_DARK, RAILING, STONE, BRICK, CONCRETE, PLASTER, NOISE_GREEN, NOISE_WOOD, HEDGE_A, HEDGE_B,
- CAP, RAIL_WOOD, WIRE) = range(23)
+ CAP, RAIL_WOOD, WIRE, RACE_RED, RACE_WHITE) = range(25)
 
 # kind -> (height range m, post spacing range m); a tagged height (clamped to HEIGHT_TAG) wins
 KINDS = {"pasture": ((1.0, 1.3), (3.0, 4.0)), "garden": ((0.9, 1.6), (2.0, 2.6)), "chain": ((1.6, 2.2), (2.5, 3.0)),
          "bars": ((1.0, 1.8), (2.5, 2.5)), "wall": ((1.2, 2.2), (3.0, 3.0)), "noise": ((3.0, 4.5), (4.0, 4.0)),
-         "hedge": ((1.2, 2.0), (3.0, 3.0)), "retaining": ((0.5, 0.9), (3.0, 3.0))}
+         "hedge": ((1.2, 2.0), (3.0, 3.0)), "retaining": ((0.5, 0.9), (3.0, 3.0)),
+         "tyres": ((.96, .96), (2.6, 2.6)), "tecpro": ((1.05, 1.05), (2.8, 2.8))}
 HEIGHT_TAG = (0.3, 6.0)
 
 # OSM fence_type / material -> kind; wall= and material -> look of a wall
@@ -71,7 +81,12 @@ def _hash(fid, salt):
 
 
 def _height(tags):
-    v = str(tags.get("height") or "").replace(",", ".")
+    return _dimension(tags, "height", HEIGHT_TAG)
+
+
+def _dimension(tags, key, limits):
+    """Mapped dimension in metres, within practical mesh limits. Pure."""
+    v = str(tags.get(key) or "").replace(",", ".")
     m = re.match(r"^\s*([0-9.]+)\s*(m|cm)?\s*$", v)
     if not m:
         return None
@@ -79,7 +94,7 @@ def _height(tags):
         h = float(m.group(1)) / (100.0 if m.group(2) == "cm" else 1.0)
     except ValueError:
         return None
-    return min(HEIGHT_TAG[1], max(HEIGHT_TAG[0], h))
+    return min(limits[1], max(limits[0], h))
 
 
 # --- atlas --------------------------------------------------------------------------------------------------
@@ -191,6 +206,9 @@ def make_atlas(path):
             r = int(rng.integers(5, 12))
             d.ellipse([x + a, y + b, x + a + r, y + b + r],
                       fill=(base[0] + c, base[1] + c, base[2] + c // 2, 255))
+    for k, colour in ((RACE_RED, (198, 40, 35)), (RACE_WHITE, (229, 229, 223))):
+        x, y = fill(k, colour)
+        grain(x, y, tuple(round(v * .90) for v in colour), 60)
     img.save(path)
     return path
 
@@ -238,6 +256,71 @@ def _slab(b, a, c, za, zc, lo, hi, half, k, top_k, taper=0.0, ends=(False, False
         b.quad((*C1, zc + lo), (*C0, zc + lo), (*c0, zc + hi), (*c1, zc + hi), k)
 
 
+def _race_colour(tags, station, default):
+    """Atlas swatch for a race barrier module, respecting mapped colour bands. Pure."""
+    palette = {"red": RACE_RED, "white": RACE_WHITE, "black": POST_DARK, "grey": POST_GREY, "gray": POST_GREY}
+    keys = str(tags.get("colour") or tags.get("color") or "").lower().split(";")
+    colours = [palette[v.strip()] for v in keys if v.strip() in palette]
+    return (colours or default)[station % len(colours or default)]
+
+
+def _tyre_stack(b, p, z, along, across, height, k):
+    """Rounded tread rings with a hollow top. Rings share vertices along each stack."""
+    turns = np.arange(10) * (2 * np.pi / 10)
+    ellipse = np.cos(turns)[:, None] * along + np.sin(turns)[:, None] * across
+    layers = max(1, round(height / .24))
+    profile = [(0., .89)]
+    for i in range(layers):
+        profile.extend([((i + .5) * height / layers, 1.), ((i + 1.) * height / layers, .89)])
+    profile.extend([(height, .48), (max(0., height - .22), .45)])
+    base = len(b.P)
+    for h, radius in profile:
+        b.P.extend(np.c_[p + ellipse * radius, np.full(len(ellipse), z + h)])
+        b.UV.extend(b._uv(k, .3 + .4 * (j % 2), h / height) for j in range(len(ellipse)))
+    sides = len(ellipse)
+    for i in range(len(profile) - 1):
+        for j in range(sides):
+            a, c = base + i * sides + j, base + i * sides + (j + 1) % sides
+            b.T.extend([(a, c, c + sides), (a, c + sides, a + sides)])
+
+
+def _tyre_panel(b, a, c, za, zc, height, radius, tags, station):
+    """Fill one map segment with contiguous columns scaled along the line to fit it."""
+    delta = c - a
+    length = np.linalg.norm(delta)
+    count = max(1, round(length / (2 * radius)))
+    along = delta / count * .49
+    across = np.array([-delta[1], delta[0]]) * (radius / length)
+    for i in range(count):
+        t = (i + .5) / count
+        colour = _race_colour(tags, int((station + t * length) // 2.5), (RACE_RED, RACE_WHITE))
+        _tyre_stack(b, a + t * delta, za + t * (zc - za), along, across, height, colour)
+
+
+def _tecpro(b, a, c, za, zc, height, half, tags):
+    """A tapered race barrier module with dark base and visible end joints."""
+    d = c - a
+    gap = d * min(.1, .025 / np.linalg.norm(d))
+    colour = _race_colour(tags, 0, (RACE_RED,))
+    _slab(b, a + gap, c - gap, za, zc, -.06, height * .16, half * .94, POST_DARK, colour, ends=(True, True))
+    _slab(b, a + gap, c - gap, za, zc, height * .12, height, half, colour, colour,
+          taper=half * .20, ends=(True, True))
+
+
+def _catch_fence(b, a, c, za, zc, base, towards, setback, last):
+    """Grounded posts behind the barrier, with a short return pointing toward the raceway."""
+    shoulder = base + CATCH_HEIGHT_M - .48
+    top = base + CATCH_HEIGHT_M
+    lean = CATCH_LEAN_M * towards
+    a, c = a - towards * setback, c - towards * setback
+    _band(b, a, c, za, zc, base - .08, shoulder, CHAIN_GREY)
+    b.quad((*a, za + shoulder), (*c, zc + shoulder), (*tuple(c + lean), zc + top),
+           (*tuple(a + lean), za + top), CHAIN_GREY, back=CHAIN_GREY)
+    for p, z in ((a, za), (c, zc)) if last else ((a, za),):
+        b.beam((*p, z - .10), (*p, z + shoulder), .041, POST_GREY)
+        b.beam((*p, z + shoulder), (*tuple(p + lean), z + top), .035, POST_GREY)
+
+
 # --- the lines ----------------------------------------------------------------------------------------------
 
 def _tags(attrs, i):
@@ -252,8 +335,8 @@ def _tags(attrs, i):
 
 
 def _roads(frame, md, tx, ty, urban, widths, open_tunnels=None):
-    """(segments (m, 4) ENU, half widths (m,), wild (m,): a motorway/trunk) of the carriageways near the tile."""
-    segs, hws, wild = [], [], []
+    """Segments, half widths and classes of nearby carriageways."""
+    segs, hws, classes = [], [], []
     margin = REACH_M + 20.0
     keys = roadsmod.cells_of_tile(frame, tx, ty, margin)
     cells = (md.cell(key, layers=("roads",), kind="demand").layers.get("roads") for key in keys)
@@ -267,10 +350,10 @@ def _roads(frame, md, tx, ty, urban, widths, open_tunnels=None):
     for spec, xy in roadsmod.outdoor_carriageways(frame, cells, urban, widths, opened):
         segs.append(np.column_stack((xy[:-1], xy[1:])))
         hws.append(np.full(len(xy) - 1, spec.width / 2))
-        wild.append(np.full(len(xy) - 1, spec.cls in WILD_ROADS))
+        classes.append(np.full(len(xy) - 1, spec.cls))
     if not segs:
-        return np.zeros((0, 4)), np.zeros(0), np.zeros(0, bool)
-    return np.concatenate(segs), np.concatenate(hws), np.concatenate(wild)
+        return np.zeros((0, 4)), np.zeros(0), np.zeros(0, str)
+    return np.concatenate(segs), np.concatenate(hws), np.concatenate(classes)
 
 
 def _edge_dist(pts, segs, hws):
@@ -289,6 +372,51 @@ def _edge_dist(pts, segs, hws):
     return out, idx
 
 
+def _projection(points, segments):
+    """Point to closest position on each corresponding segment, and its direction. Pure."""
+    start, delta = segments[:, :2], segments[:, 2:] - segments[:, :2]
+    length2 = np.maximum(np.einsum("ij,ij->i", delta, delta), 1e-12)
+    t = np.clip(np.einsum("ij,ij->i", points - start, delta) / length2, 0., 1.)
+    return start + t[:, None] * delta - points, delta / np.sqrt(length2)[:, None]
+
+
+def _race_panels(pts, segments, widths, classes, stands):
+    """Track-facing side, whether a panel parallels a nearby raceway, and whether it screens a stand. Pure."""
+    mid = (pts[:-1] + pts[1:]) / 2
+    delta = np.diff(pts, axis=0)
+    length = np.linalg.norm(delta, axis=1)
+    along = delta / np.maximum(length, 1e-9)[:, None]
+    normal = np.c_[-along[:, 1], along[:, 0]]
+    adjacent = np.zeros(len(mid), bool)
+    catch = adjacent.copy()
+    racing = classes == "raceway"
+    if not racing.any():
+        return normal, adjacent, catch
+    race = segments[racing]
+    dist, idx = _edge_dist(mid, race, widths[racing])
+    direction, track_axis = _projection(mid, race[idx])
+    towards = normal * np.where(np.einsum("ij,ij->i", direction, normal) >= 0., 1., -1.)[:, None]
+    # A crossing is a different object, even when it meets the raceway's edge at one point.
+    parallel = np.abs(np.einsum("ij,ij->i", along, track_axis)) >= .65
+    nearest_dist, nearest = _edge_dist(mid, segments, widths)
+    other, _ = _projection(mid, segments[nearest])
+    behind = np.einsum("ij,ij->i", other, towards) < -CLEAR_M
+    adjacent = parallel & (dist <= RACE_WALL_REACH_M) & (behind | racing[nearest] | (dist <= nearest_dist + CLEAR_M))
+    access = np.isin(classes[nearest], ("service", "track"))
+    adjacent |= parallel & (dist <= RUNOFF_WALL_REACH_M) & behind & access & (nearest_dist <= BACK_ACCESS_REACH_M)
+    if len(stands) and adjacent.any():
+        reach, closest = _edge_dist(mid, stands, np.zeros(len(stands)))
+        spectator, _ = _projection(mid, stands[closest])
+        catch = adjacent & (reach <= STAND_REACH_M) & (np.einsum("ij,ij->i", spectator, towards) < -CLEAR_M)
+    return towards, adjacent, catch
+
+
+def _stands_segments(rings):
+    """Footprint edges of nearby grandstands, as ENU segments. Pure."""
+    edges = [np.c_[r, np.roll(r, -1, axis=0)] for r in rings if len(r) >= 3]
+    return np.concatenate(edges) if edges else np.empty((0, 4))
+
+
 def _kind(cls, tags, ground, wild, fid):
     """(kind, look cell or None) of a barrier line from its class, OSM tags and the surroundings."""
     if cls == "hedge":
@@ -298,6 +426,10 @@ def _kind(cls, tags, ground, wild, fid):
                                           else CONCRETE)
     wall_t = str(tags.get("wall") or "").lower()
     mat = str(tags.get("material") or "").lower().split(";")[0]
+    if tyre_type(cls, tags):
+        return "tyres", None
+    if cls == "tecpro" or wall_t == "tecpro" or str(tags.get("crash_barrier", "")).lower() == "tecpro":
+        return "tecpro", None
     if cls in ("wall", "city_wall"):
         if wall_t == "noise_barrier":
             return "noise", None
@@ -315,16 +447,20 @@ def _kind(cls, tags, ground, wild, fid):
     return kind, None
 
 
-def build(frame, md, tx, ty, elev, urban=None, widths=None, marks=None, *, open_tunnels=None):
+def build(frame, md, tx, ty, elev, urban=None, widths=None, marks=None, *, open_tunnels=None, grandstands=()):
     """(visible mesh, collision mesh) of the tile's fences, walls and hedges, each None when there are none; elev(lat,
-    lon): the visible ground's height; open_tunnels(lat, lon): the grader's solved open sections near the tile."""
+    lon): the visible ground's height; grandstands: nearby drawn footprints in the frame;
+    open_tunnels(lat, lon): the grader's solved open sections near the tile."""
     x0, y0, x1, y1 = roadsmod.tile_bbox(tx, ty)
-    lines, gates, seen = [], [], set()
+    lines = list(_tyre_lines(frame, (x0, y0, x1, y1)))
+    gates, seen = [], set()
+    tyre_ids = {fid for _, fid, _, _ in lines}
     for key in roadsmod.cells_of_tile(frame, tx, ty, 10.0):
         f = md.cell(key, layers=("infrastructure",), kind="demand").layers.get("infrastructure")
         if f is None or len(f) == 0 or f.attrs.get("class") is None:
             continue
         sub, cls, xy = f.attrs["subtype"], f.attrs["class"], f.xy_in(frame)
+        sources = f.attrs.get("src_record")
         for i in range(len(f)):
             if sub[i] != "barrier":
                 continue
@@ -336,6 +472,8 @@ def build(frame, md, tx, ty, elev, urban=None, widths=None, marks=None, *, open_
                 continue
             if c not in CLASSES or fid in seen or f.kind[i] == mapgeom.POINT:
                 continue
+            if sources is not None and str(sources[i]).partition("@")[0] in tyre_ids:
+                continue
             seen.add(fid)
             for part in f.parts(i, xy):
                 if part and len(part[0]) >= 2:          # (an area: its outline)
@@ -345,7 +483,10 @@ def build(frame, md, tx, ty, elev, urban=None, widths=None, marks=None, *, open_
                         lines.append((c, fid, _tags(f.attrs, i), r))
     if not lines:
         return None, None
-    segs, hws, wild = _roads(frame, md, tx, ty, urban, widths, open_tunnels)
+    segs, hws, road_classes = _roads(frame, md, tx, ty, urban, widths, open_tunnels)
+    wild = np.isin(road_classes, tuple(WILD_ROADS))
+    has_raceway = (road_classes == "raceway").any()
+    stands = _stands_segments(grandstands)
     mats = groundcover.materials(frame, md, tx, ty, CELL_M)
     gates = np.asarray(gates, float).reshape(-1, 2)
     deco, col = Builder(), Builder()
@@ -382,11 +523,12 @@ def build(frame, md, tx, ty, elev, urban=None, widths=None, marks=None, *, open_
         ground = max(known)[1] if known and max(known)[0] * 3 >= len(g) else str(vals[cnt.argmax()])
         dist, ri = _edge_dist(mid, segs, hws)
         near_wild = bool(len(segs)) and bool((wild[ri] & (dist < WILD_M)).any())
-        if dist.min() > REACH_M:
-            continue
         kind, look = _kind(cls, tags, ground, near_wild, fid)
+        if dist.min() > REACH_M and kind not in ("tyres", "tecpro"):
+            continue
         (h0, h1), (s0, s1) = KINDS[kind]
         h = _height(tags) if kind != "retaining" else None
+        mapped_height = h
         if h is None:
             h = h0 + (h1 - h0) * _hash(fid, "h")
         if kind == "chain" and ground in BALL_GROUNDS:
@@ -406,6 +548,17 @@ def build(frame, md, tx, ty, elev, urban=None, widths=None, marks=None, *, open_
             clear &= gd >= GATE_GAP_M
         inside = (pts[:, 0] >= x0) & (pts[:, 0] < x1) & (pts[:, 1] >= y0) & (pts[:, 1] < y1)
         z = np.array([z_at(p) for p in pts])
+        if kind in ("wall", "tecpro") and has_raceway:
+            towards, alongside, catch = _race_panels(pts, segs, hws, road_classes, stands)
+        else:
+            towards = None
+            alongside = catch = np.zeros(len(pts) - 1, bool)
+        if not (kind == "wall" and cls == "wall" and not (tags.get("material") or tags.get("wall"))):
+            alongside[:] = False
+        if alongside.any() or kind in ("tyres", "tecpro"):
+            stationed = np.r_[0., np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))]
+            half = (_dimension(tags, "width", (.38, 2.4)) or 2 * TYRE_RADIUS_M) / 2
+            wide_clear, _ = _edge_dist((pts[:-1] + pts[1:]) / 2., segs, hws)
         wire = kind == "pasture" and v < 0.6
         post_k = POST_WOOD if kind in ("pasture", "garden") or (kind == "chain" and near_wild) else \
             POST_DARK if kind == "bars" else POST_GREY
@@ -416,6 +569,21 @@ def build(frame, md, tx, ty, elev, urban=None, widths=None, marks=None, *, open_
             za, zc = z[k], z[k + 1]
             first = k == 0 or not clear[k - 1]
             last = k + 2 >= len(pts) or not clear[k + 2]
+            panel_kind = "tecpro" if alongside[k] else kind
+            if panel_kind in ("tyres", "tecpro"):
+                # The centreline clearance already leaves room for a standard barrier's shell.
+                if min(pd[k], pd[k + 1], wide_clear[k]) < max(CLEAR_M, half + CLEAR_M / 2):
+                    continue
+                barrier_h = (mapped_height if mapped_height is not None else KINDS[panel_kind][0][0])
+                if panel_kind == "tyres":
+                    _tyre_panel(deco, a, c, za, zc, barrier_h, half, tags, stationed[k])
+                else:
+                    _tecpro(deco, a, c, za, zc, barrier_h, half, tags)
+                if catch[k]:
+                    _catch_fence(deco, a, c, za, zc, barrier_h, towards[k], half + .05, last or not catch[k + 1])
+                # The continuous collision face crosses the visible joints between modules.
+                _band(col, a, c, za, zc, -.3, barrier_h + (CATCH_HEIGHT_M if catch[k] else 0.), WIRE, back=False)
+                continue
             if kind in ("pasture", "garden", "chain", "bars"):
                 if first or kind != "bars":
                     _post(deco, a, za, h + (0.05 if kind != "garden" else 0.0), 0.06 if kind == "pasture" else 0.04,
@@ -454,8 +622,10 @@ def build(frame, md, tx, ty, elev, urban=None, widths=None, marks=None, *, open_
                       HEDGE_A if v < 0.5 else HEDGE_B, taper=0.12, ends=(first, last))
             elif kind == "retaining":                       # its top over the higher side
                 _slab(deco, a, c, za, zc, -1.0, h * 0.5, 0.25, look, CAP, ends=(first, last))
+            if catch[k]:
+                _catch_fence(deco, a, c, za, zc, h, towards[k], .35, last or not catch[k + 1])
             if kind != "retaining":                         # collision: one wall per panel (obj_to_kn5: double-sided)
-                col.quad((*a, za - 0.3), (*c, zc - 0.3), (*c, zc + h), (*a, za + h), WIRE)
+                _band(col, a, c, za, zc, -.3, h + (CATCH_HEIGHT_M if catch[k] else 0.), WIRE, back=False)
     return deco.mesh(), col.mesh()
 
 

@@ -16,7 +16,8 @@ from .looks import (
 from .architecture import architecture_values, architecture_pattern
 from .facade import FacadePattern
 from .looks import CIVIC_CLASSES
-from .styles import Spec, _area2, brick_share, oriented_box, region_style, roof_box, round_storage_ring, shed_count, skillion_axis
+from .styles import Spec, _area2, brick_share, mapped_roof_direction, oriented_box, region_style, roof_box, round_storage_ring, shed_count, skillion_axis
+from .grandstands import plan_grandstand
 
 ALPINE_HUT_M2 = 120.0        # an isolated building this small above the tree line (a summit shelter, a mountain hut) ...
 GARAGE_TAG_CLASSES = {"", "yes", "commercial", "garage", "garages", "parking", "parking_garage", "carport",
@@ -57,11 +58,20 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
     sid = attrs.get("seed_id")
     seed = look if look is not None else _hash01(sid, "plan") if sid is not None else \
         _hash01(round(float(c[0]) * 2), round(float(c[1]) * 2), round(area))
+    cls = (attrs.get("class") or attrs.get("use") or "").lower()   # (use: footprint_uses', when no class is mapped)
+    if cls == "grandstand":
+        return plan_grandstand(ring, attrs, seed)
+    if cls in ("pit_building", "pit_garage"):
+        cls = "pit_building"
+        # A double-height garage and an upper team/viewing level when the map omits dimensions.
+        height, floors = attrs.get("height"), attrs.get("num_floors")
+        attrs = {**attrs, "height": height if height is not None and np.isfinite(height) else 8.4,
+                 "num_floors": floors if floors is not None and np.isfinite(floors) else 2,
+                 "roof_shape": attrs.get("roof_shape") or "flat"}
     style = region_style(lat, lon, elevation_m=elevation_m)
     brick_fraction = style.brick if lat is not None else brick_share(lat, lon)
     _, _, hl, hw = oriented_box(ring)
     box_fill = area / max(4 * hl * hw, 1e-6)
-    cls = (attrs.get("class") or attrs.get("use") or "").lower()   # (use: footprint_uses', when no class is mapped)
     name = str(attrs.get("name") or "").lower()
     terminal = any(w in name for w in ("terminal", "concourse"))
     church = cls in CHURCH_CLASSES or any(w in name for w in ("church", "chapel", "cathedral"))
@@ -77,7 +87,7 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         dense and area < 260 and cls not in SHOP_CLASSES)))
     shed = (cls in SHED_CLASSES and not garage) or (area < 40 and not row)
     shop = cls in SHOP_CLASSES
-    industrial = cls in INDUSTRIAL_CLASSES and not (garage or terminal)
+    industrial = (cls in INDUSTRIAL_CLASSES or cls == "pit_building") and not (garage or terminal)
     storage = cls in ('silo', 'grain_silo', 'storage_tank')
     round_silo = cls in ('silo', 'grain_silo') and round_storage_ring(ring)
     paired_home = _whole_semidetached(cls, attrs, neighbours)
@@ -198,11 +208,8 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         shop = True
     if church:
         shop = False                                # (no shopfronts on a church, Cluj)
-    direction, orientation = attrs.get("roof_direction"), attrs.get("roof_orientation")
-    if direction is not None and (not np.isfinite(direction) or not 0 <= direction < 360):
-        direction = None
-    elif direction is not None:
-        direction = float(direction)    # (the map cells keep it as float32: the object list's JSON can't write that)
+    direction = mapped_roof_direction(attrs.get("roof_direction"))
+    orientation = attrs.get("roof_orientation")
     roof_h = 0.0
     if roof != "flat":
         roof_hw = hw
@@ -405,6 +412,10 @@ def plan(ring, attrs, neighbours=0, lat=None, lon=None, look=None, town=False, d
         windows, plain, shop = False, False, False
     if storage or cls in ('greenhouse', 'static_caravan', 'shelter', 'roof', 'carport'):
         windows, plain = False, True
+    if cls == "pit_building":
+        windows, plain, shop = False, True, False
+        if not mapped_facade:
+            wall = facade = custom_look(PANEL, fc or (.85, .86, .86))
     # blank walls only where the data says hall (a class, or footprint_uses' places and land use)
     if not (shed or barn or row or house or terminal or garage or church) and nf <= 2 \
             and (industrial or (roof == "flat" and area >= BIG_BOX_M2 and cls in BIG_BOX_CLASSES)):

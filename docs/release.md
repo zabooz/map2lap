@@ -56,6 +56,10 @@ Map2Lap and BeamNG.Earth MIT notices. Both archives also ship the parked car mod
 `assets/parked-cars`. The Library prepares vehicle packages from those models. Native library trees retain their TreeFX
 `.bin` in saved model bundles. Saved tracks keep their applied models independently of the generated cache.
 
+Both archives include `assets/osm-tyre-barriers.jsonl` for tyre barriers missing from Overture. Its header records
+the snapshot date and OpenStreetMap ODbL attribution. Refresh it with `tools/data/build_tyre_barriers.py` and the
+worldwide Overpass export requested by its `--query` option. Builds use the snapshot offline.
+
 Both start scripts stop on an installation copy error and keep `update/ready` and the downloaded files for retry on the
 next start. Windows retries each failed robocopy operation five times, two seconds apart; codes 8 and above fail the update.
 Errors stay visible, and the app starts only after every folder, top-level file and the starter itself has been copied.

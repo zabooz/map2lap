@@ -411,7 +411,7 @@ def drawn_ring(spec):
     porch go on these walls (on the map's outline they stood off a box wall at an angle, or inside it, only the
     door's frame showing: Stelvio pass)."""
     ring = spec.ring
-    if spec.roof != "flat" and not (spec.cls in ('silo', 'grain_silo', 'storage_tank')
+    if spec.cls != "grandstand" and spec.roof != "flat" and not (spec.cls in ('silo', 'grain_silo', 'storage_tank')
                                    and spec.roof == 'pyramidal' and round_storage_ring(ring)):
         c, u, hl, hw = oriented_box(ring)
         v = np.array([-u[1], u[0]])

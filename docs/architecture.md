@@ -29,8 +29,10 @@ A build from the command line keeps its work folder:
 Single steps run as modules from `src\`, e.g. `..\.venv\Scripts\python.exe -m track.kn5 <file.kn5>`.
 
 For a new Circuit, pass `--circuit` with the pins in driving order. OSRM supplies road geometry and node
-annotations. `app/circuitlap.py` checks that the return leg joins the start, reports the nearest pin for a U-turn
-and marks twice-driven stretches so the converter can place timing on an unambiguous crossing.
+annotations. If all pins snap closer to OSM raceways than to the OSRM route, `app/raceway.py` can route between
+them on the same raceway ways the builder draws. It follows mapped vertices, levels and one-way directions.
+Both routers supply directed edges to `app/circuitlap.py`, which checks the return to the start, identifies
+U-turns and marks twice-driven stretches so the converter can place timing on an unambiguous crossing.
 
 ## Generator page and Editor
 

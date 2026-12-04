@@ -35,6 +35,9 @@ and rendered-image checks live in `ui/e2e/`. Experimental texture-array code in 
 
 ## Loading and lifetime
 
+My tracks lists the installed builds and their versions before checking Editor records. Only the selected track gets a
+background check for the repair notice. Rebuild checks that track's current draft before asking whether to discard edits.
+
 The File panel's track picker searches the titles and folder names of installed Built and Edited tracks. The current
 track stays open while typing. A click on a result or Enter confirms the selection.
 The Inspector's Details tab shows the options recorded for that track's build. A dash marks an option missing from an older track.

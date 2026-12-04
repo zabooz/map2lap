@@ -57,7 +57,7 @@ class CircuitBuildTest(unittest.TestCase):
               mock.patch.object(generator, "area_tiles", return_value=[(0, 0)]),
               mock.patch.object(generator.parallel, "pool", return_value=pool),
               mock.patch.object(generator.make_obj, "main", return_value=(0, 0, 0, [])),
-              mock.patch.object(generator, "route", return_value=route_result,
+              mock.patch.object(generator, "_open_route", return_value=(*route_result, None, None) if route_result else None,
                                 side_effect=AssertionError("Unexpected open routing") if route_result is None else None),
               mock.patch.object(generator, "extend", side_effect=AssertionError("Unexpected Route run-off or approach"))):
             generator._build(PINS, 120.0, "test", "Test", log.append, False, area, None, None, "obj", line,

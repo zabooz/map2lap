@@ -669,7 +669,8 @@ def _editor_value(value):
 def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None, deck_mesh=None, bld=None,
                props=None, wires=None, park=None, tunnel_mesh=None, fuel=None,
                rail_mesh=None, garage_sound=(), wells=(), guardrail_rows=None, decals=True, footprints=None,
-               wall_objects=(), walk_builder=None, deck_ownership=None, road_ownership=None, joins=(), junctions=()):
+               wall_objects=(), walk_builder=None, deck_ownership=None, road_ownership=None, joins=(), junctions=(),
+               stand_cuts=()):
     """Write a tile's chunks (atomically), its sidewalk mesh (walks: build_tile's runs, if any:
     `walks_<a>_<tx>_<ty>.cdae`, announced in the tile as "walk": {shape, pos}) and its road mesh
     (road_mesh: roadmesh.build's result: `road_<a>_<tx>_<ty>.cdae`, "road": {shape, pos}; the mod then
@@ -791,6 +792,12 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
     if footprints:
         data["footprints"] = [[round(float(v), 2) for v in np.asarray(r, np.float64).ravel()] for r, _ in footprints]
         data["footprint_cls"] = [str(c) for _, c in footprints]
+    if len(stand_cuts):
+        cuts_path = os.path.join(out_dir, f"standcuts_{aid}_{tx}_{ty}.json")
+        cuts_tmp = staging.tmp_for(cuts_path)
+        with open(cuts_tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps(np.asarray(stand_cuts).round(5).tolist(), separators=(",", ":")))
+        staging.replace(cuts_tmp, cuts_path)
     tmp = staging.tmp_for(path)
     with open(tmp, "w") as f:
         f.write(json.dumps(data, separators=(",", ":")))    # json.dump to a file streams through the pure-Python encoder

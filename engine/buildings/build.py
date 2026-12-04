@@ -13,6 +13,7 @@ from .mesh import (
     drawn_ring
 )
 from .garages import _parking_deck, deck_plan
+from .grandstands import draw_grandstand
 from .utility import draw_utility
 from .industrial import draw_industrial
 from .frontages import draw_frontage, prepare_frontage
@@ -176,6 +177,10 @@ def build(specs_and_ground, lite=False, marks=None):
         if spec.cls == "toll_booth":        # a stock prop (toll_booth_rows)
             continue
         mat_idx = _Looks(spec.seed)
+        if spec.cls == "grandstand":
+            draw_grandstand(m, spec, gmin, gmax, mat_idx, lite=lite)
+            m.mark(None)
+            continue
         if spec.cls in BRIDGE_CLASSES:
             _steel_frame(m, spec, gmin, mat_idx[spec.facade if spec.facade in LOOKS else STEEL], lite)
             continue
@@ -309,6 +314,11 @@ def collision_mesh(specs_and_ground, starts=None):
             starts.append(m.n)
         if spec.toll is not None:
             draw_toll(m, spec.toll, gmin, collision=True)
+            continue
+        if spec.cls == "grandstand":
+            draw_grandstand(m, spec, gmin, gmax, _Looks(spec.seed), collision=True)
+            if spec.cutouts:
+                _cut_mesh_tail(m, start, spec.cutouts)
             continue
         if spec.cls in BRIDGE_CLASSES:          # its legs (the decks run between them)
             _steel_frame(m, spec, gmin, tok, True, legs_only=True)

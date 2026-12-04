@@ -203,6 +203,12 @@ For AC (`ground.py`, `make_obj.collision_prefix`):
   `rail` likewise with `railcol`.
 - **Guardrails** (tile key `guardrails`; in game forest models with collision): comic models (`propsmesh.rails`) as
   `nocol_guardrail_…`, plus one invisible vertical wall `1WALL_guardrailcol_…` per 3 m module.
+- **Raceway barriers** (`scenery/fences.py`) follow mapped lines. OSM tyre-barrier tags select procedural stacks,
+  with alternating red and white when the map omits colour. Untyped walls that follow a nearby raceway use modular
+  barriers. A service road behind the wall allows the rule to reach across a wider run-off area.
+  A wall with a nearby grandstand on its outer side can carry a catch fence with
+  the top inclined toward the course. The visual mesh uses `nocol_fence_…` and the continuous collision uses
+  `1WALL_fencecol_…`. Mapped access openings and carriageway clearance apply to both meshes.
 - **Smoother than BeamNG.Earth** where AC needs it (hard tyres and springs; BeamNG's soft body rolls over centimetre
   bumps): junction ends give way, abutments and the ground under a deck's ends from the lidar, decks meeting their
   approaches at their grade. Each rule's reason is in a comment at its place.

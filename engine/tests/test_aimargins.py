@@ -638,7 +638,7 @@ class SideMarginTest(unittest.TestCase):
               patch.object(generator, "ROOT", str(self.folder)),
               patch.object(generator.overturebuild, "choose", return_value=(generator.overturebuild.RELEASE, "test")),
               patch.object(generator.make_track_folder, "AC", str(self.folder)),
-              patch.object(generator, "route", return_value=(points, 220)),
+              patch.object(generator, "_open_route", return_value=(points, 220, None, None)),
               patch.object(generator, "extend", return_value=[]),
               patch.object(generator, "road_rules", return_value={"country": "", "left_hand": False, "mph": False}),
               patch.object(generator, "corridor_tiles", return_value=[(0, 0)]),

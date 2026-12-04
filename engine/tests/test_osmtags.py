@@ -261,7 +261,7 @@ class OnewayJoinTest(unittest.TestCase):
 
 class RacewayTest(unittest.TestCase):
     """GitHub #143: OpenStreetMap's raceways appended to Overture's roads (which have none), drawn as 12 m paved
-    roads unless mapped wider, never graded flat (an oval's banking is the terrain's)."""
+    roads unless their width is mapped, never graded flat (an oval's banking is the terrain's)."""
 
     def ways(self):
         return [{"id": 352070316, "name": "Speedway", "surface": "asphalt", "width": "18 m",
@@ -283,9 +283,21 @@ class RacewayTest(unittest.TestCase):
         sp = roads.road_specs(both)
         self.assertEqual(sp[3].kind, "paved")
         self.assertAlmostEqual(sp[3].width, 18.0, msg="the mapped width")
-        self.assertGreaterEqual(sp[1].width, roads.STYLE["raceway"][0])
+        self.assertEqual(sp[1].width, 12.0)
         self.assertTrue(roads.bridge_specs(both)[2] is not None, "a raceway bridge")
         self.assertEqual(len(both.parts(3)[0][0]), 3)
+
+    def test_width_with_lanes(self):
+        ways = self.ways()
+        ways[0]["width"] = "8 m"
+        raceways = osmtags.raceway_features(ways)
+        osmtags.join(raceways, {way["id"]: {"lanes": 1, "osm_oneway": "yes"} for way in ways})
+        ground = roads.road_specs(raceways)
+        bridge = roads.bridge_specs(raceways)
+        self.assertEqual(ground[0].lanes, 1)
+        self.assertEqual(ground[0].width, 12.0, "Monza's one-way start straight")
+        self.assertEqual(bridge[1].width, 12.0, "a bridge keeps the same width as the approach")
+        self.assertEqual(ground[2].width, 8.0, "an explicitly mapped width takes precedence")
 
     def test_not_graded(self):
         import grading
