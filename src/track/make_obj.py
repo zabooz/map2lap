@@ -1133,7 +1133,8 @@ def _scenery_tile(tx, ty, part_path):
         marks = []
         grader = _ctx["g"]
         deco, col = fences.build(frame, blockworker._s.md, tx, ty, elev, blockworker._s.surface.urban,
-                                 blockworker._s.widths, marks, open_tunnels=grader.open_tunnels if grader else None)
+                                 blockworker._s.widths, marks, open_tunnels=grader.open_tunnels if grader else None,
+                                 grandstands=[r for r, cls in zip(rings, rclasses) if cls == "grandstand"])
         of_deco, of_col = _marked_in_two(obj.listed, "fence", marks, deco, col)
         for name, mesh, vertex in ((f"nocol_fence_{tx}_{ty}", deco, of_deco), (f"1WALL_fencecol_{tx}_{ty}", col, of_col)):
             if mesh is not None:
