@@ -455,6 +455,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     P.walk_builder = walk_builder
     P.bld, P.props, P.wires, P.park, P.fuel, P.fuel_pads = bld, props, wires, park, fuel, fuel_pads
     P.footprints = buildingsmod.ground_rings(items, *box[:2], classes=True) if buildings and items else None
+    P.stand_cuts = buildingsmod.stand_earthwork(items, *box[:2]) if buildings and items else ()
     P.guardrail_rows, P.garage_sound, P.wells = guardrail_rows, garage_sound, oil_wells
     return P
 
@@ -503,7 +504,7 @@ def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, 
                               guardrail_rows=P.guardrail_rows, garage_sound=P.garage_sound,
                               wells=P.wells, footprints=P.footprints, wall_objects=P.wall_objects,
                               walk_builder=P.walk_builder, deck_ownership=P.downers, joins=P.joins, junctions=P.pads,
-                              road_ownership=P.road_owners) + (P.fuel_pads, P.wall_cuts)
+                              road_ownership=P.road_owners, stand_cuts=P.stand_cuts) + (P.fuel_pads, P.wall_cuts)
     mark("write")
     return out
 

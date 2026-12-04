@@ -26,7 +26,7 @@ The parts, each importing only the ones above it (tests/test_part_order.py):
 import sys
 import types
 
-from . import looks, facade, architecture, styles, mesh, utility, industrial, frontages, places, garages, sites, toll, build, planner, photo, tiles, doors, far
+from . import looks, facade, architecture, styles, mesh, utility, industrial, frontages, places, garages, sites, grandstands, toll, build, planner, photo, tiles, doors, far
 
 from .facade import FacadePattern
 from .architecture import ArchitectureProfile, architecture_values
@@ -49,6 +49,7 @@ from .places import (
 from .garages import (
     DECK_EDGE_M, DECK_LANE_M, DECK_SLAB_M, DECK_SLOPE, STAIR_TOWER_UP, _deck_layout, deck_plan, garage_drives, on_deck
 )
+from .grandstands import STAND_CUT_DEPTH_M, face_grandstand, stand_earthwork
 from .sites import (
     PASSAGE_CLEAR, PASSAGE_H, PASSAGE_W, THROUGH_CLASSES, _covers_garage, _ml_false, _ml_steep, _on_support, _passages,
     road_across, road_lines, road_through, tunnel_lines
@@ -72,7 +73,8 @@ class _Package(types.ModuleType):
     only here would change nothing and a test of it would pass without testing."""
 
     def __setattr__(self, name, value):
-        for part in (looks, facade, architecture, styles, mesh, utility, industrial, frontages, places, garages, sites, toll, build, planner, photo, tiles, doors, far,):
+        for part in (looks, facade, architecture, styles, mesh, utility, industrial, frontages, places, garages,
+                     grandstands, sites, toll, build, planner, photo, tiles, doors, far):
             if hasattr(part, name):
                 setattr(part, name, value)
         super().__setattr__(name, value)

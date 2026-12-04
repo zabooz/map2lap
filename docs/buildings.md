@@ -113,6 +113,24 @@ with at most six gates and 48 window/vent quads. Gates, doors and vents share th
 facade night-mask bays. Road-facing orientation no longer requests a retail storefront from the native wall emitter
 unless the building actually has a shop or belongs to the retail big-box classes.
 
+## Grandstands and pit buildings
+
+The `grandstand` class uses stepped seating shaped by sections through the footprint. Shared row lines stay
+continuous at offsets in the outline. The low side faces a nearby mapped raceway or playing area. The front
+edge follows a straight grade fitted to the ground, and the bank informs the tier rise when height is inferred.
+Terrain cuts clear the seating deck and blend into the bank where there is room. Cuts cross tile boundaries with
+the stand and stop at mapped carriageways. A carriageway crossing the footprint's interior retains its ground
+and the deck clears it. Steel supports carry the deck where it clears the terrain. A shallow deck, blue benches
+with closed undersides and aligned aisles form the near mesh. The collision and distant meshes use the sloped
+deck and any canopy.
+
+Mapped height and roof attributes set the overall dimensions. A stand with no mapped roof attributes is open to the sky.
+
+A named pit building beside a mapped pit lane gets garage doors on the long walls that face and run along the
+lane. An explicit pit building class also works with a missing lane. The panels reuse the industrial atlas
+and fit inside the footprint and mapped height. They are visual details of the building, while the race grid
+and pit positions are generated separately from the driven route.
+
 ## Small utility buildings and storage
 
 `shed`, `hut`, `cabin`, `service`, `toilets` and `static_caravan` get one fitted personnel door, with a few small

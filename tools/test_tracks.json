@@ -1,4 +1,41 @@
 {
+ "nuerburgring_t13_test": {
+  "title": "Nürburgring T13 Test",
+  "about": "Germany: the one-way Nordschleife from T13 across Hatzenbachstraße to Sabine-Schmitz-Kurve.",
+  "points": [
+   [
+    50.338024,
+    6.9503196
+   ],
+   [
+    50.3391233,
+    6.9478046
+   ]
+  ],
+  "width": 100.0,
+  "spots": [
+   [
+    "119-159",
+    "the Nordschleife deck over Hatzenbachstraße and its approaches"
+   ]
+  ],
+  "reference": {
+   "off_road_m": 0,
+   "over_deck_spots": 1,
+   "max_over_deck": 0.101,
+   "length_m": 404,
+   "over_05g_m": 43,
+   "lanes_over_05g_m": 102,
+   "max_g": 29.6,
+   "max_g_at_m": 153.0,
+   "edges_m": 6,
+   "transitions": 2,
+   "max_g_transition": 29.6,
+   "warp_m": 32,
+   "max_warp": 1.04,
+   "max_warp_at_m": 152.0
+  }
+ },
  "sahara_gravel_test": {
   "title": "Sahara Gravel Test",
   "about": "Libya: two bends of a 5.5 m road through bare ground with gravel collision",

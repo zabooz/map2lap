@@ -16,8 +16,10 @@ from .looks import (
 )
 from .styles import _area2, clean_ring, oriented_box, tree_line_m
 from .mesh import OVER_TUNNEL_CLEAR_M, _portal_lift, base_z, drawn_ring
+from .industrial import pit_building, pit_building_hint, pit_fronts
 from .places import castle_rings, church_rings, footprint_names, footprint_signs, footprint_uses, names_for, signs_for
 from .garages import deck_plan, on_deck
+from .grandstands import face_grandstand, fit_grandstand
 from .sites import _covers_garage, _ml_false, _ml_steep, _on_support, _passages, road_across, road_through
 from .build import _part_heights, _shared_walls, uncovered_area
 from .planner import plan
@@ -138,7 +140,7 @@ class _PartsOf:
 def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=(), west_town=False, roads_xy=None,
                    tunnels_xy=None, garages_xy=None, supports=None, bridges_xy=None, water_xy=None, decks=None,
                    ml_roads_xy=None, ways_xy=None, skip=frozenset(), min_size=None, own=None, uses=None,
-                   country=None, worship=(), castles=(), toll_context=None):
+                   country=None, worship=(), castles=(), toll_context=None, venue_context=None):
     """[(Spec, gmin, gmax)] of the buildings whose footprint centroid is in the tile [x0, x1) x [y0, y1) (own: the
     tile's box when it says which points are its own, roads.box_owns: a geotile's)
     (anchor frame), rings relative to (x0, y0). layers: mapgeom.Features of buildings (one per map cell; a
@@ -155,7 +157,8 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
     takes the class they give (footprint_uses), a shop or hall the names on its signs (names_for, invented ones in
     country's language: an ISO code), any building its other signs (signs_for: public buildings, hotels, pharmacies,
     offices). worship: worship_boxes relative to (x0, y0): the footprints they name are churches (church_rings);
-    castles: castle_boxes relative to (x0, y0): the footprints on a castle's site or a ruin's (castle_rings)."""
+    castles: castle_boxes relative to (x0, y0): the footprints on a castle's site or a ruin's (castle_rings).
+    venue_context(): sport targets, pit-lane segments and protected ways relative to (x0, y0), loaded for venues only."""
     parts_of = _PartsOf(frame, part_layers)     # building id -> [(ring in the anchor frame, (own height, bottom))]
     seen = set()
     rings, attrs, looks, mins = [], [], [], []
@@ -237,7 +240,8 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                     if r is None or _area2(r) / 2 < 4.0:
                         continue
                     rings.append(r)
-                    p_rshape = str(pat.get("roof_shape") or "").lower() or "flat"
+                    p_rshape = str(pat.get("roof_shape") or "").lower() or (
+                        str(at.get("roof_shape") or "").lower() if cls == "grandstand" else "flat")
                     roof_feature |= p_rshape in ("pyramidal", "onion", "dome", "spherical")
                     if pmh <= 0.5:
                         ground_parts.append(r)
@@ -393,6 +397,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
         up_all[ok] = np.asarray(frame.geodetic_to_enu(la_all[ok], lo_all[ok], g_all[ok])[2], np.float64)
     out = []
     planned = {}
+    venue = None
     for k, (ring, at, sh, look, mh) in enumerate(zip(rings, attrs, shared, looks, mins)):
         i0, i1 = (ends[k - 1] if k else 0), ends[k]
         if not ok[i0:i1].all():
@@ -403,8 +408,18 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
         # can lie in another country or below the snow-prone slope whose building it is planning.
         blat, blon = float(la_all[i0:i1].mean()), float(lo_all[i0:i1].mean())
         ground_m = float(g_all[i0:i1].mean())
+        stand = at.get("class") == "grandstand"
+        pit_hint = pit_building_hint(at)
+        if venue is None and (stand or pit_hint):
+            venue = venue_context() if venue_context else ((), (), ())
+        if pit_hint and pit_building(at, pit_fronts(ring, venue[1])):
+            at = dict(at, **{"class": "pit_building"})
         spec = plan(ring, at, int(sh) if look is None else 0, blat, blon, look, town, dense, west_town, alpine,
                     elevation_m=ground_m)
+        if stand:
+            face_grandstand(spec, venue[0])
+        elif spec.cls == "pit_building":
+            spec.pit_fronts = pit_fronts(drawn_ring(spec), venue[1])
         spec.toll = at.get('toll')
         if spec.toll is not None:
             spec.height, spec.roof = spec.toll['top'], 'flat'
@@ -427,6 +442,13 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                     continue
                 g = np.full(len(g), got[1])     # its floor on the deck (a pier's bait shop stood on the seabed)
         spec.gring = g              # the ground at each corner (door_ground: the door's, not the footprint's highest)
+        if stand:
+            def stand_ground(xy):
+                la, lo, _ = frame.enu_to_geodetic(xy[:, 0] + x0, xy[:, 1] + y0, 0.)
+                return frame.geodetic_to_enu(la, lo, elev(la, lo))[2]
+
+            fit_grandstand(spec, float(g.min()), float(g.max()), stand_ground, excavate=venue_context is not None,
+                           corridors=venue[2])
         if spec.toll is not None:
             tollsource.ground_layout(spec.toll, frame, elev, x0, y0)
         planned[k] = len(out)

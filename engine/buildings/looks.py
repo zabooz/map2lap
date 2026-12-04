@@ -316,6 +316,7 @@ STEEL = "bne_bridge_steel"  # (a LOOKS name: the corrugated-metal material, pain
 # were steel grey beside its orange cables)
 for _k, _c in __import__("bridgetypes").PAINTS.items():
     LOOKS[f"{STEEL}|{_k}"] = (METALWALL, tuple(v / 255.0 for v in _c))
+LOOKS["bne_grandstand_seats"] = (PANEL, (0.18, 0.36, 0.62))
 STEEL_LEG_MAX = 3.0         # m: a frame's legs at most this thick (a quarter of its short side)
 STEEL_BAY_M = 14.0          # m between a frame's bracing levels
 STEEL_TOP_SHARE = 0.85      # cross beams over the decks only from this share of the height up

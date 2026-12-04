@@ -1294,17 +1294,16 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             body = self._body()
             if self.path == "/api/route":
                 points = [tuple(p) for p in body["points"]]
-                if body.get("circuit_draft") or body.get("kind") == "circuit":
-                    try:
-                        if body.get("circuit_draft"):
-                            pts, length = generator.circuit_draft(points)
-                        else:
-                            lap = generator.circuit_route(points)
-                            pts, length = lap.coords, lap.length_m
-                    except circuitlap.NoLap as e:
-                        return self._send(400, {"error": str(e)})
-                else:
-                    pts, length = generator.route(points)
+                try:
+                    if body.get("circuit_draft"):
+                        pts, length = generator.circuit_draft(points)
+                    elif body.get("kind") == "circuit":
+                        lap = generator.circuit_route(points)
+                        pts, length = lap.coords, lap.length_m
+                    else:
+                        pts, length = generator.route(points)
+                except circuitlap.NoLap as e:
+                    return self._send(400, {"error": str(e)})
                 self._send(200, {"coords": pts, "length_m": length})
             elif self.path == "/api/name":            # suggestion for the track name (generator.auto_title)
                 self._send(200, {"title": generator.auto_title([tuple(p) for p in body.get("points") or []],

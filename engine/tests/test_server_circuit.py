@@ -43,6 +43,12 @@ class RoutePreviewTest(unittest.TestCase):
             status, answer = self.post_route(kind="circuit")
         self.assertEqual((status, answer), (400, {"error": message}))
 
+    def test_route_endpoint_answers_raceway_refusal(self):
+        message = "No raceway connection to pin 2 in driving direction"
+        with mock.patch.object(server.generator, "route", side_effect=circuitlap.NoLap(message)):
+            status, answer = self.post_route()
+        self.assertEqual((status, answer), (400, {"error": message}))
+
     def test_only_circuit_explains_osrm_http_refusals(self):
         for code, advice in (
             ("NoRoute", "No drivable lap through these pins: move them onto through roads"),

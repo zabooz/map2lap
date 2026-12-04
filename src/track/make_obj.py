@@ -753,10 +753,17 @@ def _init_scenery(tiles_dir, tex_dir):
     for p in glob.glob(os.path.join(tiles_dir, "wallcuts_*.json")):
         with open(p, encoding="utf-8") as f:
             walls += json.load(f)
+    stand_cuts = []
+    for p in sorted(glob.glob(os.path.join(tiles_dir, "standcuts_*.json"))):
+        with open(p, encoding="utf-8") as f:
+            floors = np.asarray(json.load(f), np.float64).reshape(-1, 3, 3)
+        if len(floors):
+            stand_cuts.append((floors[:, :, :2].min((0, 1)), floors[:, :, :2].max((0, 1)), floors))
     veg = vegetation.Vegetation(blockworker._s.md, os.path.join(ROOT, "cache"))
     veg.dem = dem               # (rocks by slope)
     _ctx["dry"] = dryness.load(tiles_dir) if anc.get("ground_quality", "sd") == "sd" else None
-    _ctx.update(anc=anc, tiles={tuple(t) for t in anc["tiles"]}, tiles_dir=tiles_dir, frame=frame, elev=elev, raw=raw, veg=veg, g=g, tex_dir=tex_dir, walls=walls)
+    _ctx.update(anc=anc, tiles={tuple(t) for t in anc["tiles"]}, tiles_dir=tiles_dir, frame=frame, elev=elev, raw=raw,
+                veg=veg, g=g, tex_dir=tex_dir, walls=walls, stand_cuts=stand_cuts)
 
 
 def main(tiles_dir=TILES, out_dir=OUT, log=print, progress=None):
@@ -893,6 +900,19 @@ def _adjacent_ground(tx, ty, tiles, volumes):
             yield axis, at, _terrain_borders(tx+dx, ty+dy)[axis, at]
 
 
+def _stand_volume(tx, ty, cuts):
+    """Local soil cuts under stands, including those whose footprint reaches from a farther tile. Pure."""
+    box = np.asarray(roadsmod.tile_bbox(tx, ty))
+    low, high = box[:2] - CELL, box[2:] + CELL
+    near = [floors for lo, hi, floors in cuts if np.all((hi >= low) & (lo <= high))]
+    if not near:
+        return None
+    floors = np.concatenate(near)
+    # Like a laid bridge slab, the cut lowers soil to the underside and closes its boundary with a rim.
+    return (floors, np.full((len(floors), 3), np.inf), np.empty((0, 2, 3)),
+            np.full((len(floors), 3), buildings.STAND_CUT_DEPTH_M), np.ones(len(floors), bool), (), ())
+
+
 def _touches_cut_buckets(floors, joins, axis, at):
     """Whether either row of terrain cells at the border shares the native cut's spatial buckets. Pure."""
     import fast
@@ -944,6 +964,9 @@ def _scenery_tile(tx, ty, part_path):
     # The centreline owns a road tile. An oblique end row or a wide pad can reach across its boundary.
     nearby = [_structure_tile(tiles_dir, anc["aid"], tx+dx, ty+dy) for dx in (-1,0,1) for dy in (-1,0,1)]
     volumes = [v for v, _, _, _ in nearby if len(v[0])]
+    stand_volume = _stand_volume(tx, ty, _ctx.get("stand_cuts", ()))
+    if stand_volume is not None:
+        volumes.append(stand_volume)
     paint_rows = [row for _, _, _, rows in nearby for row in rows]
     _, junctions, pad_owners, _ = _structure_tile(tiles_dir, anc["aid"], tx, ty)
     if junctions:
