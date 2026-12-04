@@ -235,3 +235,23 @@ def _feature_length_m(feats, i):
                 c = math.cos(math.radians(float(np.mean(r[:, 1]))))
                 total += float(np.hypot(np.diff(r[:, 0]) * c, np.diff(r[:, 1])).sum()) * 111320.0
     return total
+
+
+# A piece of a segment between its map ranges (ground between two bridges, a short tunnel, the metres before its first
+# bridge) is built at any length the map gives it. Only a piece the map's float32 fractions cannot tell from none is
+# left out: one float32 step below 1.0 is 1.5 mm on a 24.5 km segment, 9.5 mm on 160 km. A share of the segment as the
+# least piece would drop real road on long ones: the Transfăgărășan's 24 m between two stream bridges (one 24.5 km
+# segment, 0.1 % of it), Grafenstein's first 3.65 m of motorway before its bridge (4.41 km). Fails on segments over
+# ~160 km, where a rounding gap passes as a piece of a centimetre or two.
+PIECE_MIN_M = 0.01
+
+
+def piece_min(feats, i):
+    """The least share of feature i's length that is built as a piece of it (PIECE_MIN_M); 1.0 for a feature without
+    length. Kept on feats."""
+    memo = feats.__dict__.setdefault("_piece_min", {})
+    got = memo.get(i)
+    if got is None:
+        L = _feature_length_m(feats, i)
+        got = memo[i] = PIECE_MIN_M / L if L > 0 else 1.0
+    return got

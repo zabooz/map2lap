@@ -30,15 +30,15 @@ from .style import (
     OVERLAP, ROADS_IN_GROUND, SEND_M, SIDEWALK, SIDEWALK_CLASSES, SIMPLIFY_Z_M, DECK_SIMPLIFY_Z_M, DECK_ROWS_KEPT_M, STYLE, Spec, TILE, URBAN_ARTERIAL,
     VERSION, look_of, surface_material_kind, terrain_surface
 )
-from .tags import _feature_length_m, _level_ranges, _osm, _rule_value, tag_level_ranges
+from .tags import PIECE_MIN_M, _feature_length_m, _level_ranges, _osm, _rule_value, piece_min, tag_level_ranges
 from .specs import (
-    DUAL_MIN_MEDIAN_M, EDGE_STRIP_M, MIN_PART, MOTORWAY_RURAL_M, PARKING_M, RING_EXTRA_LANE_M, RING_JUNCTIONS, RING_LANE_M, SHOULDER_M,
+    DUAL_MIN_MEDIAN_M, EDGE_STRIP_M, MOTORWAY_RURAL_M, PARKING_M, RING_EXTRA_LANE_M, RING_JUNCTIONS, RING_LANE_M, SHOULDER_M,
     PARKING_MAX_KMH, _road_specs, carriageway, dual_cap, edge_margin, is_ring, motorway_shoulder, parking_speed, parks,
     road_specs, rural_motorway,
     surface_kind, surface_token, unbuilt
 )
 from .levels import (
-    GAP_DECK_ON, LIDAR_GAPS_ON, LIDAR_GAP_REACH_M, PORTAL_EXTEND_MAX_M, TUNNEL_PORTAL_CLEAR_M, UNDERPASS_MAX_M,
+    GAP_DECK_ON, LIDAR_GAPS_ON, LIDAR_GAP_REACH_M, MIN_PART, PORTAL_EXTEND_MAX_M, TUNNEL_PORTAL_CLEAR_M, UNDERPASS_MAX_M,
     URBAN_CLASS, _feature_boxes, _parts_by_level, _parts_by_level_new, _structure_width, bridge_parts, bridge_specs,
     gallery_parts, ground_parts, level_ranges, lidar_gap_candidates, rule_level_ranges_near, sub_polyline, tunnel_parts,
     tunnel_specs

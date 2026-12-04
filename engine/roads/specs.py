@@ -7,7 +7,7 @@ from .style import (
     BUILT, COBBLE, COBBLE_ALIASES, EDGE_LINE, GRAVEL, LANE_W, LANE_W_DEFAULT, LINK_LANE_M, LINK_M, MEASURE_MAX,
     MEASURE_SKIP, ONEWAY_STYLE, OSM_LANES, OSM_WIDTH_M, PAVED, SIDEWALK_CLASSES, STYLE, Spec, UNPAVED, URBAN_ARTERIAL
 )
-from .tags import _facts_load, _facts_store, _osm, _rule_value, raw_level_ranges
+from .tags import _facts_load, _facts_store, _osm, _rule_value, piece_min, raw_level_ranges
 
 
 # Carriageway = driving width + parking lanes on city streets or paved edge strips on rural roads
@@ -65,7 +65,6 @@ URBAN_STEP_M = 10.0             # m between the points those shares are taken at
 # a primary. Fails where a street really enters a town within such a piece: it switches one piece later.
 SHORT_PIECE_M = 3 * URBAN_STEP_M
 PIECE_JOIN_M = 2.5              # m between a piece's end and its neighbour's (map nodes shared or nearly)
-MIN_PART = 1e-3     # parts shorter than this share of a segment are dropped
 
 
 def surface_token(surface):
@@ -396,7 +395,7 @@ def _road_specs(feats, urban_fn, left_hand):
             out.append(None)
             continue
         rngs = raw_level_ranges(feats, i)        # (raw: _skew_decks reads these specs)
-        if rngs and sum(b - a for a, b, _ in rngs) > 1.0 - MIN_PART:     # entirely off the ground
+        if rngs and sum(b - a for a, b, _ in rngs) > 1.0 - piece_min(feats, i):     # entirely off the ground
             out.append(None)
             continue
         width = _rule_value(rules.get("width"), i)

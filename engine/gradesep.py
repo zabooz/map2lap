@@ -133,9 +133,9 @@ def _pieces(feats, i, kind):
     their ends are deck ends)."""
     rngs = roads.tag_level_ranges(feats, i)
     L = roads._feature_length_m(feats, i) if rngs else 0.0
-    out, at = [], 0.0
+    out, at, least = [], 0.0, roads.piece_min(feats, i)
     for a, b, k in rngs:
-        if a - at > roads.MIN_PART:
+        if a - at > least:
             out.append((kind, at, a, False))
         if k == "bridge":
             out.append((None, a, b, True))
@@ -144,7 +144,7 @@ def _pieces(feats, i, kind):
         elif kind == 0:
             out.append((3, a, b, False))        # (any length: _underpasses measures the tunnel it is part of)
         at = max(at, b)
-    if 1.0 - at > roads.MIN_PART:
+    if 1.0 - at > least:
         out.append((kind, at, 1.0, False))
     return out
 

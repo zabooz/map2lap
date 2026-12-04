@@ -197,6 +197,17 @@ class GapTest(unittest.TestCase):
         self.assertEqual(len(roads.level_ranges(f, 0)), 2)
 
 
+class LongSegmentPiecesTest(unittest.TestCase):
+    def test_short_ground_piece_on_a_long_segment(self):
+        """The 24 m of ground between two bridges of a 24.5 km segment are a ground piece of the crossing line."""
+        length = 24545.0
+        f = features([[(0.0, 0.0), (length, 0.0)]], ["primary"],
+                     flags=[(0, "is_bridge", 1000.0 / length, 1015.7 / length),
+                            (0, "is_bridge", 1039.7 / length, 1087.5 / length)])
+        ground = [(b - a) * length for k, a, b, deck in gradesep._pieces(f, 0, 0) if not deck]
+        self.assertTrue(any(abs(m - 24.0) < 0.05 for m in ground), ground)
+
+
 class JoinedTest(unittest.TestCase):
     def test_a_span_past_a_line_s_end_goes_on_along_the_next(self):
         # the upper road is two segments joined 3 m past the crossing: the span covers both sides

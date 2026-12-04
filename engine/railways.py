@@ -528,12 +528,12 @@ def _pieces(feats, i):
         return [("ground", roads.ground_parts(feats, i))]
     L = roads._feature_length_m(feats, i)
     off = [(a, b, k) for a, b, k in rngs if not (k == "tunnel" and (b - a) * L < SHORT_TUNNEL_M)]
-    ground, at = [], 0.0
+    ground, at, least = [], 0.0, roads.piece_min(feats, i)
     for a, b, _k in off:
-        if a - at > roads.MIN_PART:
+        if a - at > least:
             ground.append((at, a))
         at = max(at, b)
-    if 1.0 - at > roads.MIN_PART:
+    if 1.0 - at > least:
         ground.append((at, 1.0))
     out = {"ground": [], "bridge": []}
     for part in feats.parts(i):
@@ -542,7 +542,7 @@ def _pieces(feats, i):
                 continue
             for kind, spans in (("ground", ground), ("bridge", [(a, b) for a, b, k in off if k == "bridge"])):
                 for a, b in spans:
-                    if b - a > roads.MIN_PART:
+                    if b - a > least:
                         r = ring if (a, b) == (0.0, 1.0) else roads.sub_polyline(ring, a, b)
                         if len(r) >= 2:
                             out[kind].append(r)

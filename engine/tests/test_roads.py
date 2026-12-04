@@ -829,6 +829,48 @@ class BuildTileTest(unittest.TestCase):
                      flags=[(0, "is_bridge", 0.5, 0.5007)])
         self.assertEqual(roads.BridgeProfiles.levels_of(f, 0), [1.0])
 
+    def test_short_ground_piece_between_bridges_on_a_long_segment(self):
+        """The Transfăgărășan is one 24.5 km segment with a tunnel (no _deck_gaps): the 24 m of ground between two stream
+        bridges stay a ground piece, as on a short segment. A share of the segment as the least piece dropped them:
+        grass between the decks."""
+        for length in (1200.0, 24545.0):
+            f = features([[(0, 0), (length, 0)]], ["primary"],
+                         flags=[(0, "is_bridge", 1000.0 / length, 1015.7 / length),
+                                (0, "is_bridge", 1039.7 / length, 1087.5 / length),
+                                (0, "is_tunnel", 1100.0 / length, 1150.0 / length)])
+            pieces = [float(np.ptp(p[:, 0])) * M_LON for p in roads.ground_parts(f, 0)]
+            self.assertTrue(any(abs(m - 24.0) < 0.05 for m in pieces), (length, pieces))
+
+    def test_short_ground_piece_at_a_segment_end(self):
+        """A 4.41 km motorway segment starts 3.65 m before its bridge (Grafenstein): those 3.65 m are its first ground
+        piece."""
+        length = 4410.0
+        f = features([[(0, 0), (length, 0)]], ["motorway"], flags=[(0, "is_bridge", 3.65 / length, 60.0 / length)])
+        first = roads.ground_parts(f, 0)[0]
+        self.assertAlmostEqual(float(first[0, 0] - LON) * M_LON, 0.0, places=3)
+        self.assertAlmostEqual(float(np.ptp(first[:, 0])) * M_LON, 3.65, delta=0.01)
+
+    def test_no_ground_piece_between_ranges_one_float32_step_apart(self):
+        """A bridge ending one float32 step (1.5 mm on 24.5 km) before a tunnel starts leaves no ground piece there."""
+        length = 24545.0
+        a = np.float32(0.5)
+        b = np.nextafter(a, np.float32(1.0))
+        f = features([[(0, 0), (length, 0)]], ["primary"],
+                     flags=[(0, "is_bridge", 0.4, float(a)), (0, "is_tunnel", float(b), 0.6)])
+        pieces = [float(np.ptp(p[:, 0])) * M_LON for p in roads.ground_parts(f, 0)]
+        self.assertEqual(len(pieces), 2, pieces)
+        self.assertTrue(all(m > 100.0 for m in pieces), pieces)
+
+    def test_long_segment_with_a_short_ground_piece_is_a_road(self):
+        """A 24.5 km segment that is bridge but for its last 20 m keeps its road spec (those 20 m are built); a segment
+        bridge from end to end has none."""
+        length = 24545.0
+        f = features([[(0, 0), (length, 0)], [(0, 50), (length, 50)]], ["primary", "primary"],
+                     flags=[(0, "is_bridge", 0.0, (length - 20.0) / length), (1, "is_bridge", 0.0, 1.0)])
+        specs = roads.road_specs(f)
+        self.assertIsNotNone(specs[0])
+        self.assertIsNone(specs[1])
+
     def test_partial_bridge_kept_and_decked(self):
         # 400 m street with a mapped bridge on 40-60 % of it: ground parts drawn, the
         # bridge part a deck between the two abutments' heights (the ground slopes 5 % east)

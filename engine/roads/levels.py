@@ -8,8 +8,8 @@ import numpy as np
 import osmtags
 
 from .style import LINK_M, OSM_LANES, OSM_WIDTH_M, STYLE, Spec, log
-from .tags import _cell_load, _facts_store, _osm, _rule_value, raw_level_ranges
-from .specs import MIN_PART, carriageway, road_specs, surface_kind, surface_token, unbuilt
+from .tags import _cell_load, _facts_store, _osm, _rule_value, piece_min, raw_level_ranges
+from .specs import carriageway, road_specs, surface_kind, surface_token, unbuilt
 
 
 # a road crossing a tunnel at a flatter angle counts as crossing at this sine (the reach along the tunnel is / the
@@ -105,12 +105,12 @@ def _feature_boxes(feats):
 
 def _raw_ground_parts(feats, j):
     """Feature j's on-ground pieces from its raw_level_ranges (_skew_decks: level_ranges of the others would recurse)."""
-    pieces, at = [], 0.0
+    pieces, at, least = [], 0.0, piece_min(feats, j)
     for a, b, _ in raw_level_ranges(feats, j):
-        if a - at > MIN_PART:
+        if a - at > least:
             pieces.append((at, a))
         at = max(at, b)
-    if 1.0 - at > MIN_PART:
+    if 1.0 - at > least:
         pieces.append((at, 1.0))
     out = []
     for part in feats.parts(j):
@@ -486,6 +486,7 @@ def _deck_gaps(feats, i, rngs):
 LIDAR_GAPS_ON = os.environ.get("BNE_LIDAR_GAPS", "on") != "off"
 LIDAR_GAP_TOUCH_M = 1.0     # m: a ground piece's end this near a deck piece's end goes on from it
 LIDAR_GAP_REACH_M = 150.0   # m of a ground piece measured from that end at most
+MIN_PART = 1e-3             # a measured elevated stretch shorter than this share of its segment is no deck
 
 
 def _ll_metres(lat):
@@ -673,19 +674,20 @@ def _parts_by_level(feats, i, want):
 
 def _parts_by_level_new(feats, i, want, rngs=None):
     rngs = level_ranges(feats, i) if rngs is None else rngs
+    least = piece_min(feats, i)
     if want == "ground":
         pieces, at = [], 0.0
         for a, b, _ in rngs:
-            if a - at > MIN_PART:
+            if a - at > least:
                 pieces.append((at, a))
             at = max(at, b)
-        if 1.0 - at > MIN_PART:
+        if 1.0 - at > least:
             pieces.append((at, 1.0))
     else:
         # A real bridge must survive whatever its parent road's length: Oberstattgutbach's 9.18 m deck
         # occupies only 0.071% of a 12.9 km feature. Ground already omits that range, so dropping it leaves a hole.
         pieces = [(a, b) for a, b, k in rngs
-                  if k == want and b > a and (want == "bridge" or b - a > MIN_PART)]
+                  if k == want and b > a and (want == "bridge" or b - a > least)]
     out = []
     for part in feats.parts(i):
         for ring in part:

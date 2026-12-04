@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import railways  # noqa: E402
 import roads  # noqa: E402
-from test_roads import FRAME, features  # noqa: E402
+from test_roads import FRAME, M_LON, features  # noqa: E402
 
 
 def flat(xy):
@@ -20,6 +20,19 @@ def flat(xy):
 
 
 class RailwayTest(unittest.TestCase):
+    def test_short_pieces_on_a_long_line(self):
+        """A 24.5 km line with a 15.7 m bridge, 24 m of ground and a 47.8 m bridge: all three are built (a share of the
+        line as the least piece dropped the ground and the short bridge)."""
+        length = 24545.0
+        f = features([[(0.0, 0.0), (length, 0.0)]], ["standard_gauge"], subtypes=["rail"],
+                     flags=[(0, "is_bridge", 1000.0 / length, 1015.7 / length),
+                            (0, "is_bridge", 1039.7 / length, 1087.5 / length)])
+        got = dict(railways._pieces(f, 0))
+        ground = [float(np.ptp(p[:, 0])) * M_LON for p in got["ground"]]
+        bridge = [float(np.ptp(p[:, 0])) * M_LON for p in got["bridge"]]
+        self.assertTrue(any(abs(m - 24.0) < 0.05 for m in ground), ground)
+        self.assertEqual(len(bridge), 2, bridge)
+
     def test_distant_bridge_of_a_nearby_feature_is_not_profiled(self):
         # One feature crosses the tile, but its last 100 m is a bridge 5 km away.
         f = features([[(-100.0, 100.0), (5000.0, 100.0), (5100.0, 100.0)]],
