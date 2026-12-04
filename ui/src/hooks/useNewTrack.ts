@@ -227,7 +227,7 @@ export function useNewTrack(onTouch: () => void, onShowNew: () => void, onMove: 
     setPoints(ps => ps.filter(q => q.id !== id));
   };
 
-  const clear = () => {
+  const clearSelection = () => {
     touch();
     setPoints([]);
     setArea(null);
@@ -236,9 +236,15 @@ export function useNewTrack(onTouch: () => void, onShowNew: () => void, onMove: 
     nameAsk.current++;       // (a name still arriving for the cleared selection is no longer wanted)
   };
 
+  const clear = () => {
+    clearSelection();
+    titleAuto.current = true;
+    setTitleState("");
+  };
+
   const setMode = (m: Mode) => {
     setModeState(m);
-    clear();
+    clearSelection();
   };
 
   const setTitle = (value: string) => {
@@ -280,7 +286,7 @@ export function useNewTrack(onTouch: () => void, onShowNew: () => void, onMove: 
   /** A pasted track code: its pins and corridor or its area, and its name. */
   const applyCode = (c: CodeContent) => {
     onShowNew();
-    clear();
+    clearSelection();
     setModeState(c.area ? "area" : c.kind === "circuit" ? "circuit" : "route");
     setOptionsState({terrain_cell_m: c.terrain_cell_m ?? 2, parked_cars: c.parked_cars ?? true, tree_spacing_m: c.tree_spacing_m ?? 0, ground_quality: c.ground_quality ?? "sd",
                      auto_stitch: c.auto_stitch ?? false});

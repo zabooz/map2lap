@@ -106,14 +106,21 @@ test("after two pins, map clicks add stops without an extra search field", async
   await expect(page.getByLabel("Finish", {exact: true})).not.toHaveValue("");
 });
 
-test("Clear all takes it all away", async ({page}) => {
+test("Clear all resets the route and re-enables automatic naming", async ({page}) => {
   await page.goto("/");
+  const name = page.getByLabel("Track name");
+  await name.fill("My own");
   await clickMap(page, 0.3, 0.3);
   await clickMap(page, 0.6, 0.6);
+  await expect(card(page)).toContainText("1.00 km");
   await button(page, "Clear all").click();
   await expect(pins(page)).toHaveCount(0);
+  await expect(name).toHaveValue("");
   await expect(card(page)).toContainText("Set a route");
   await expect(button(page, "Clear all")).toBeDisabled();
+  await clickMap(page, 0.35, 0.35);
+  await clickMap(page, 0.65, 0.65);
+  await expect(name).toHaveValue("Testtown Route");
 });
 
 test("a track code sets the track, a wrong one says so", async ({page}) => {
@@ -156,6 +163,7 @@ test("an area: drawn, resized by a corner, cleared; while there is none the map 
   await button(page, "Clear area").click();
   await expect(card(page)).toContainText("Draw an area");
   await expect(handles(page)).toHaveCount(0);
+  await expect(page.getByLabel("Track name")).toHaveValue("");
 });
 
 test("the track modes share one row in Route, Circuit, Area order", async ({page}) => {
