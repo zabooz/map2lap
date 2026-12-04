@@ -105,6 +105,9 @@ def carriageway(cls, kind, urban, rule_width=None, oneway=False, lanes=None, kmh
     if rule_width is not None:
         return rule_width
     w = STYLE.get(cls, STYLE["unknown"])[0]
+    if cls == "raceway":
+        # A raceway's lane count gives no road-lane width: Monza maps its start straight as one lane.
+        return w
     if oneway and cls in ONEWAY_STYLE:
         w = ONEWAY_STYLE[cls]
     if lanes:
@@ -134,7 +137,7 @@ def rural_motorway(spec):
 def edge_margin(spec):
     """m of a drawn carriageway beside its driving lanes on each side, parking aside: a rural road's edge strip or
     a rural motorway's shoulder (carriageway), 0 in towns."""
-    if spec.urban or spec.kind not in BUILT or spec.cls == "service":
+    if spec.urban or spec.kind not in BUILT or spec.cls in ("service", "raceway"):
         return 0.0
     return motorway_shoulder(spec) if rural_motorway(spec) else EDGE_STRIP_CLASS_M.get(spec.cls, EDGE_STRIP_M)
 

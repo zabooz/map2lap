@@ -36,6 +36,43 @@
    "max_warp_at_m": 152.0
   }
  },
+ "monza_start_straight_test": {
+  "title": "Monza Start Straight Test",
+  "about": "Italy: Monza's start straight is mapped with one lane and no width, beside the separate pit lane.",
+  "points": [
+   [
+    45.61857958,
+    9.28111707
+   ],
+   [
+    45.61965246,
+    9.28128857
+   ]
+  ],
+  "width": 100.0,
+  "spots": [
+   [
+    "20-100",
+    "the start straight beside the pit lane"
+   ]
+  ],
+  "reference": {
+   "off_road_m": 0,
+   "over_deck_spots": 1,
+   "max_over_deck": 0.045,
+   "length_m": 270,
+   "over_05g_m": 57,
+   "lanes_over_05g_m": 80,
+   "max_g": 16.86,
+   "max_g_at_m": 175.0,
+   "edges_m": 15,
+   "transitions": 2,
+   "max_g_transition": 16.86,
+   "warp_m": 19,
+   "max_warp": 1.08,
+   "max_warp_at_m": 186.0
+  }
+ },
  "sahara_gravel_test": {
   "title": "Sahara Gravel Test",
   "about": "Libya: two bends of a 5.5 m road through bare ground with gravel collision",
