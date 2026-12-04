@@ -3,9 +3,9 @@
 export type WithError<T> = T & {error?: string};
 
 /** The JSON at url, or null when the server cannot be reached. */
-export async function get<T>(url: string): Promise<T | null> {
+export async function get<T>(url: string, signal?: AbortSignal): Promise<T | null> {
   try {
-    return (await (await fetch(url)).json()) as T;
+    return (await (await fetch(url, {signal})).json()) as T;
   } catch {
     return null;
   }

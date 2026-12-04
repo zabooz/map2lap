@@ -116,20 +116,38 @@ test("My tracks combines track type and search", async ({page}) => {
   await expect(page.getByRole("combobox", {name: "Track", exact: true})).toHaveValue("beta");
 });
 
-test("My tracks: a track whose Editor files no longer fit it says a rebuild repairs it", async ({page, backend}) => {
-  await page.route("**/api/tracks", async route => {
-    const response = await route.fetch();
-    const data = await response.json();
-    Object.assign(data.tracks.find((t: {name: string}) => t.name === "beta"), {repair: true, draft: 0});
-    await route.fulfill({json: data});
+test("My tracks lists tracks while the selected track's Editor state loads", async ({page, backend}) => {
+  const checking = Promise.withResolvers<void>();
+  const checked = Promise.withResolvers<void>();
+  const requests: string[] = [];
+  await page.route("**/api/tracks/*/editor-state", async route => {
+    const name = new URL(route.request().url()).pathname.split("/")[3];
+    requests.push(name);
+    if (name !== "alpha") return route.continue();
+    checking.resolve();
+    await checked.promise;
+    await route.fulfill({json: {repair: true, draft: 0}});
   });
   await page.goto("/");
-  await page.getByTestId("nav-my-tracks").click();
-  await page.locator("#pane-mine").getByRole("button").filter({hasText: "Beta Test"}).click();
+  await expect(page.getByTestId("nav-my-tracks")).toContainText("3");
+  expect(requests).toEqual([]);
+  await page.evaluate(() => localStorage.setItem("map2lap.tab", "mine"));
+  await page.reload();
+  try {
+    await expect.poll(() => requests).toEqual(["alpha"]);
+    const list = page.getByTestId("my-tracks-list").getByRole("button");
+    await expect(list).toHaveCount(3);
+    await expect(list.filter({hasText: "Gamma Old"})).toContainText("old");
+    await expect(card(page)).toContainText("Alpha Test");
+    await expect(card(page)).not.toContainText("Needs rebuild");
+  } finally {
+    checked.resolve();
+  }
+  await checking.promise;
   await expect(card(page)).toContainText("Needs rebuild");
   await expect(card(page)).toContainText("rebuild it to repair it");
   await button(page, "Rebuild").click();
-  await expect.poll(backend.calls).toContainEqual(["build", "beta", "Beta Test"]);
+  await expect.poll(backend.calls).toContainEqual(["build", "alpha", "Alpha Test"]);
 });
 
 test("My tracks: rebuild, copy, Play and delete", async ({page, backend}) => {

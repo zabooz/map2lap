@@ -362,7 +362,7 @@ test("a track with unsaved changes stays under Built, and warns before a build",
   const asked: string[] = [];
   page.removeAllListeners("dialog");
   page.on("dialog", d => { asked.push(d.message()); void d.dismiss(); });
-  await Promise.all([page.waitForResponse("**/api/tracks"), page.getByTestId("nav-my-tracks").click()]);     // (the list with its count of changes)
+  await page.getByTestId("nav-my-tracks").click();
   await page.locator("#pane-mine button", {hasText: "Beta Test"}).click();
   await page.locator("#go").click();
   await expect.poll(() => asked.length).toBe(1);

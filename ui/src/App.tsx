@@ -29,7 +29,7 @@ import {usePlay} from "./hooks/usePlay";
 import {useRelease} from "./hooks/useRelease";
 import {useSettings} from "./hooks/useSettings";
 import {useStored} from "./hooks/useStored";
-import {useTracks} from "./hooks/useTracks";
+import {fetchTrackEditorState, useTrackEditorState, useTracks} from "./hooks/useTracks";
 import type {BuildOptions, EditorLoadStatus, Mode, Tab, TimedMode, Track, TrackGroup} from "./types";
 
 const EditorScene = lazy(() => import("./editor/EditorScene"));
@@ -77,6 +77,7 @@ export function App() {
   const [acknowledgedCspVersion, setAcknowledgedCspVersion] = useStored<string>("map2lap.acknowledgedCspVersion", "");
   const [picks, setPicks] = useState<Record<TrackGroup, string | null>>({built: null, edited: null});
   const [showResult, setShowResult] = useState(true);   // false: the selection is newer than the last build's result
+  const [checkingRebuild, setCheckingRebuild] = useState(false);
   const [move, setMove] = useState<MapMove | null>(null);
   const buildLog = useRef<HTMLPreElement>(null);
   const [rebuildOptions, setRebuildOptions] = useState<Record<string, Partial<BuildOptions & {width: number}>>>({});
@@ -110,6 +111,7 @@ export function App() {
   const shownTracks = groupTracks.filter(t => (trackFilter === "all" || trackMode(t) === trackFilter)
     && (t.title.toLowerCase().includes(query) || t.name.toLowerCase().includes(query)));
   const picked = mine ? shownTracks.find(t => t.name === picks[group]) ?? shownTracks[0] : undefined;
+  const pickedEditor = useTrackEditorState(picked);
   const pick = picked?.name ?? null;
   const showBuildOptions = tab === "new" || (mine && group === "built" && !!picked);
   const options: BuildOptions = mine ? {terrain_cell_m: picked?.terrain_cell_m ?? 2, parked_cars: picked?.parked_cars ?? true,
@@ -157,13 +159,27 @@ export function App() {
     chooseTab("edit");
   };
 
+  const rebuild = async (target: Track) => {
+    setCheckingRebuild(true);
+    try {
+      const state = await fetchTrackEditorState(target.name);
+      if (!state) {
+        alert("Could not check the track's Editor changes. Try rebuilding again.");
+        return;
+      }
+      const n = state.draft;
+      const warning = `“${target.title}” has ${n} unsaved ${n === 1 ? "change" : "changes"} in the Editor.\n\nRebuilding discards these changes and their Undo history. Rebuild this track?`;
+      if (!n || confirm(warning)) await start("/api/rebuild", {name: target.name, ...options, ...(target.area ? {} : {width})});
+    } finally {
+      setCheckingRebuild(false);
+    }
+  };
+
   const onGo = () => {
     if (busy) void build.stop();
     else if (picked?.edited) editPickedTrack();
     else if (mine) {
-      const warning = picked?.draft ? `This track has ${picked.draft} unsaved ${picked.draft === 1 ? "change" : "changes"} in the Editor.\n\nRebuilding discards these changes and their Undo history. Rebuild this track?` : null;
-      if (picked && (!warning || confirm(warning))) void start("/api/rebuild", {name: picked.name, ...options,
-        ...(picked.area ? {} : {width})});
+      if (picked) void rebuild(picked);
     }
     else void start("/api/build", track.buildBody());
   };
@@ -185,8 +201,9 @@ export function App() {
     }
   };
 
-  const goDisabled = status.state === "stopping" || (!busy && (!acOk || !(mine ? picked : track.selection?.ok)));
-  const goText = busy ? (status.state === "stopping" ? "Stopping …" : "Stop build") : !mine ? "Build track" : group === "edited" ? "Edit" : "Rebuild";
+  const goDisabled = status.state === "stopping" || (!busy && (checkingRebuild || !acOk || !(mine ? picked : track.selection?.ok)));
+  const goText = busy ? (status.state === "stopping" ? "Stopping …" : "Stop build") : !mine ? "Build track"
+    : group === "edited" ? "Edit" : checkingRebuild ? "Checking …" : "Rebuild";
   const goTitle = busy ? undefined : !acOk ? NO_AC : !mine ? undefined : group === "edited" ? "Open it in the Editor" : "Build it again with this version and replace it";
 
   const startPlay = (name: string, kind?: Mode, abTiming?: boolean) => {
@@ -269,7 +286,7 @@ export function App() {
             <div id="actions" className={`${styles.actions}${mine ? ` ${styles.mine}` : ""}`}>
               {mine && group === "built" && (
                 <button title={acOk ? "Keep this track and build a new one next to it" : NO_AC}
-                        disabled={busy || !picked || !acOk}
+                        disabled={busy || checkingRebuild || !picked || !acOk}
                         onClick={() => {      // (the new one is a build: it will stand under Built)
                           if (picked) void start("/api/rebuild", {name: picked.name, copy: true, ...options,
                             ...(picked.area ? {} : {width})}).then(refused => { if (!refused) setGroup("built"); });
@@ -296,7 +313,7 @@ export function App() {
           {hint && <div data-testid="map-hint" className={styles.hint}>{hint}</div>}
         </div>
         {tab !== "edit" && <aside data-testid="track-details" className={styles.details} aria-label="Track details">
-          <StatusCard status={status} showResult={showResult} tab={tab} mode={track.mode} group={group} picked={picked}
+          <StatusCard status={status} showResult={showResult} tab={tab} mode={track.mode} group={group} picked={picked} repair={pickedEditor?.repair}
                       installed={installed} title={track.title.trim()} selection={track.selection} width={track.width}
                       options={options} hasTracks={groupTracks.length > 0} version={version}
                       playButton={playButton} footer={!busy && !result && picked && (

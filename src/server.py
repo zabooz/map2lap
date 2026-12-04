@@ -728,9 +728,8 @@ _unreadable_told = set()    # (editor_state: each track's fault once in the cons
 
 def editor_state(ac, name):
     """{"draft": the Editor changes of the track name in the AC folder ac (trackedits.changes), "repair": its paint record
-    no longer fits its kn5 (tracknative.Stale), a Rebuild repairs that} for the track list. Other Editor records it can't read
-    (a kn5 being written): one broken change, so its Rebuild asks first. Either way the console says why, once, and the list
-    goes on with all the other tracks."""
+    no longer fits its kn5 (tracknative.Stale), a Rebuild repairs that} for the selected track. Other Editor records it can't read
+    (a kn5 being written): one broken change, so its Rebuild asks first. Either way the console says why once."""
     try:
         return {"draft": trackedits.changes(ac, name), "repair": False}
     except tracknative.Stale as error:
@@ -1068,10 +1067,11 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             self._send(200, settings_view())
         elif self.path == "/api/tracks":
             ac = settings.ac_path()
-            tracks = [{**t, "build_files": has_build_files(t["name"]), **editor_state(ac, t["name"])} for t in mytracks.listing(ac)]
+            tracks = mytracks.listing(ac)
             if tracks:
                 times = personalbest.fastest_by_track(os.path.join(system.documents(ac), "Assetto Corsa"))
                 for track in tracks:
+                    track["build_files"] = has_build_files(track["name"])
                     if track["kind"] == "route" and not track.get("area_m") and track["kn5_bytes"]:
                         name = track["name"]
                         track["ab_timing"] = _has_ab_timing(os.path.join(ac, "content", "tracks", name, name + ".kn5"))
@@ -1079,6 +1079,8 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                         model, elapsed = best
                         track["best_lap"] = {"car": car_name(model), "time_ms": elapsed}
             self._send(200, {"tracks": tracks, "car": play_car()[1]})
+        elif (selected := re.fullmatch(r"/api/tracks/([a-z0-9_]+)/editor-state", self.path)):
+            self._send(200, editor_state(settings.ac_path(), selected[1]), headers={"Cache-Control": "no-store"})
         elif self.path == "/api/cars":
             last = last_car()
             self._send(200, {"cars": cars(), "last": car_name(last) if last else None})

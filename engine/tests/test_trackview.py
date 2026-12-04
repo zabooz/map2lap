@@ -335,9 +335,7 @@ class WebFileTest(unittest.TestCase):
 
 
 class TrackListRequestTest(unittest.TestCase):
-    """The track list over HTTP: a track whose paint records no longer fit its kn5 stays in it beside all the others, marked
-    for a rebuild, the Editor says the same in plain words, and the console names it once. Before, the request ended without
-    an answer and the page showed no track at all (a report of 2026-11-29: an old track beside a new build)."""
+    """The track list and the selected track's Editor state over HTTP."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -365,19 +363,28 @@ class TrackListRequestTest(unittest.TestCase):
         return path
 
     def listed(self):
-        """The list's (draft, repair) by track and what the console said, for two requests (the page asks again on every
-        focus)."""
+        """Check that the list only reads build metadata, then read each track's Editor state twice."""
         import contextlib
         import io
         said = io.StringIO()
+        with mock.patch.object(server, "editor_state", wraps=server.editor_state) as check:
+            with urllib.request.urlopen(self.url, timeout=10) as r:
+                tracks = json.load(r)["tracks"]
+            check.assert_not_called()
+        self.assertEqual({"fresh", "old"}, {t["name"] for t in tracks})
+        for track in tracks:
+            self.assertNotIn("draft", track)
+            self.assertNotIn("repair", track)
         with contextlib.redirect_stdout(said):
             answers = []
             for _ in range(2):
-                try:
-                    with urllib.request.urlopen(self.url, timeout=10) as r:
-                        answers.append({t["name"]: (t["draft"], t["repair"]) for t in json.loads(r.read())["tracks"]})
-                except (ConnectionError, urllib.error.URLError) as e:
-                    self.fail(f"/api/tracks gave no answer: {e!r}")
+                states = {}
+                for track in tracks:
+                    name = track["name"]
+                    with urllib.request.urlopen(f"{self.url}/{name}/editor-state", timeout=10) as r:
+                        state = json.load(r)
+                    states[name] = (state["draft"], state["repair"])
+                answers.append(states)
         self.assertEqual(answers[0], answers[1])
         return answers[0], said.getvalue()
 

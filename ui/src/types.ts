@@ -9,6 +9,7 @@ export type TrackGroup = "built" | "edited";
 export type TerrainCell = 1 | 2;
 export interface BuildOptions {terrain_cell_m: TerrainCell; parked_cars: boolean; tree_spacing_m: number; ground_quality: "sd" | "hd"; auto_stitch: boolean;}
 export interface BestLap {car: string; time_ms: number;}
+export interface TrackEditorState {draft: number; repair: boolean;}
 
 export interface Track extends Partial<BuildOptions> {
   name: string;
@@ -19,8 +20,6 @@ export interface Track extends Partial<BuildOptions> {
   build_files: boolean;
   edited?: boolean;             // saved in the Editor: never built again in its place, never old
   saved?: number | null;        // the Editor's last Save, seconds
-  draft?: number;
-  repair?: boolean;             // its Editor files no longer fit it: a Rebuild repairs it
   outdated: boolean;
   current_copy: string | null;
   area: Box | null;
