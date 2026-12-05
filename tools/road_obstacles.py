@@ -178,6 +178,53 @@ def lane_limits(path, side, height, lo, hi, markers):
     return -brink[:, 0], brink[:, 1]
 
 
+def on_deck_shelf(walls, lanes, deck, centre, side):
+    """Are all touching concrete faces on the verified shelf outside this road's actual bridge deck? Pure."""
+    from roadmesh import PARAPET_W
+    from track import obj_to_kn5
+    if not len(deck) or not len(walls):
+        return False
+    # The approach can widen exactly at a skew abutment between metre stations.
+    # Check each complete face in the built bridge's own frame, including its
+    # end cap. The actual slab edge must agree with the archived traffic width.
+    seam = aicorridor.ROAD_SEAM
+    exterior = np.zeros(len(walls), bool)
+    for line, width in lanes:
+        half = width / 2
+        for a, b in zip(line[:-1], line[1:]):
+            delta = b-a
+            length = np.linalg.norm(delta[[0, 2]])
+            if length <= seam:
+                continue
+            axis = delta[[0, 2]] / length
+            normal = axis[::-1]*[1, -1]
+            own = centre[[0, 2]] - a[[0, 2]]
+            if abs(normal @ side) < np.sqrt(.5) or abs(own @ normal) > half:
+                continue
+            t = np.clip((own @ axis)/length, 0., 1.)
+            if abs(centre[1] - (a[1]+t*delta[1])) > aicorridor.BRIDGE_LIP_M + seam:
+                continue
+            relative = walls[:, :, [0, 2]] - a[[0, 2]]
+            along, cross = relative @ axis, relative @ normal
+            for sign in (-1, 1):
+                offset = sign*cross
+                candidate = ((along >= -seam) & (along <= length+seam) & (offset >= half)
+                             & (offset <= half+PARAPET_W+seam)).all(axis=1)
+                for index in np.flatnonzero(candidate & ~exterior):
+                    # Just inside the end avoids a rounding slit between two OBJ tiles.
+                    u = np.clip(along[index].mean()/length, min(.5,seam/length), max(.5,1-seam/length))
+                    pos = a + u*delta
+                    cuts = aicorridor._cuts(deck, pos, normal)
+                    on = (abs(cuts[:, :, 1]) <= .15 + .2*abs(cuts[:, :, 0])).any(axis=1)
+                    across = cuts[on, :, 0]
+                    span = obj_to_kn5._containing_span(zip(across.min(axis=1), across.max(axis=1)), join_tol=seam)
+                    if span and abs((span[1] if sign > 0 else -span[0])-half-PARAPET_W) <= 2*seam:
+                        exterior[index] = True
+        if exterior.all():
+            return True
+    return False
+
+
 def in_curb_bay(car, spot, centre, side, lo, hi, kerbs):
     """Does the entire AC collision body fit this ENU curbside spot outside the driving lanes? Pure."""
     import parking
@@ -304,7 +351,7 @@ def coverage(stations, heights):
     return {**{k: float(metres[status == k].sum()) for k in ('full', 'partial', 'missing')}, 'gaps': gaps}
 
 
-def obstructions(stations, road, offsets, meshes, parked=None):
+def obstructions(stations, road, offsets, meshes, classify=None):
     """Continuous car-body clearance above a sampled route ribbon: one report per mesh and contact run.
     The ribbon has XYZ points from one edge to the other at each station. Offsets are signed metres
     from the route at these points. Sloping floor and roof follow each triangle of the ribbon. Pure."""
@@ -326,9 +373,12 @@ def obstructions(stations, road, offsets, meshes, parked=None):
             i = np.lexsort((group[:, 1], np.round(group[:, 2], 4)))[-1]
             m, _, inside, _ = group[i]
             hit = dict(mesh=name, m=float(m), height=float(group[:, 1].max()), inside=float(inside))
-            if parked and name.startswith('1WALL_carcol_'):
+            if classify and name.startswith(('1WALL_carcol_', '1WALL_deck_con')):
                 ids = np.unique(group[:, 3].astype(int))
-                if parked(name, triangles, ids, m):
+                region = classify(name, triangles, ids, m)
+                if region == 'shelf':
+                    continue
+                if region == 'parking':
                     hit['parking'] = True
             out.append(hit)
     return sorted(out, key=lambda row: row['m'])

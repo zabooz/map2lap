@@ -722,16 +722,22 @@ def report_surface(track, start, end, step=1.0, installed=False):
         print(f"  {a:8.0f}-{b:<8.0f} {v[0] or 'nothing':28} " + " ".join(f"{k:7}" for k in v[1:]) + flag)
 
 
-def _parking_spots(archive):
-    """Accepted curbside ENU parking rectangles in a retained or installed tile's build facts."""
+def _clearance_facts(archive):
+    """Curbside spots and fixed bridge lanes from a retained or installed tile's build facts."""
+    from roads.deckmesh import DECK
     if archive:
         try:
             z, facts = editorinfo._read_archive(archive)
             with z:
-                return np.asarray([row for row in facts.get('build', {}).get('park', []) if len(row) == 4], float)
+                built = facts.get('build', {})
+                spots = np.asarray([row for row in built.get('park', []) if len(row) == 4], float)
+                lanes = [(np.array(c['n'])[:, [0, 2, 1]]*[1, 1, -1], c['w'])
+                         for c in built.get('editor', {}).get('chunks', [])
+                         if c.get('fixed') and c.get('m') == DECK['m'] and c.get('n') and c.get('w')]
+                return spots, lanes
         except (OSError, KeyError, TypeError, ValueError, zipfile.BadZipFile):
             pass
-    return np.empty((0, 4))
+    return np.empty((0, 4)), []
 
 
 def _obstacles(track, installed, box, stations, px, pz, nx, nz, h, lo, hi, terrain, surfaces, meshes, markers, selection):
@@ -782,22 +788,33 @@ def _obstacles(track, installed, box, stations, px, pz, nx, nz, h, lo, hi, terra
                         if abs(best - near[i]) < CLIMB_M:
                             height[i, col] = best
     ribbon = np.stack([xz[:, :, 0], height, xz[:, :, 1]], axis=2)
-    @functools.lru_cache(maxsize=4)
-    def nearby_bays(name):
-        tile = "_".join(name.removeprefix('1WALL_carcol_').split("_")[:2])
-        spots = _parking_spots(archives.get(tile))
-        if not len(spots):
-            return spots, []
-        # A sidewalk may be split at a tile border while the parking bay crosses it.
-        kerbs = [tri for kind, tri in markers if kind.startswith('1KERB_walkcol_')]
-        return spots, np.concatenate(kerbs) if kerbs else []
+    @functools.lru_cache(maxsize=12)
+    def facts(tile):
+        return _clearance_facts(archives.get(tile))
 
-    def parked(name, triangles, ids, m):
-        spots, kerbs = nearby_bays(name)
+    @functools.lru_cache(maxsize=2)
+    def parts(prefix):
+        nearby = [tri for kind, tri in markers if kind.startswith(prefix)]
+        return np.concatenate(nearby) if nearby else np.empty((0, 3, 3))
+
+    def classify(name, triangles, ids, m):
         i = min(int(np.searchsorted(stations, m)), len(stations)-1)
-        return road_obstacles.cars_in_bays(triangles, ids, spots, ribbon[i, n], side[i], lo[i], hi[i], kerbs)
+        if name.startswith('1WALL_carcol_'):
+            tile = "_".join(name.removeprefix('1WALL_carcol_').split("_")[:2])
+            spots, _ = facts(tile)
+            if road_obstacles.cars_in_bays(triangles, ids, spots, ribbon[i, n], side[i], lo[i], hi[i],
+                                           parts('1KERB_walkcol_')):
+                return 'parking'
+        else:
+            pos = np.array([np.interp(m, stations, field) for field in ribbon[:, n].T])
+            tx, ty = np.floor(pos[[0, 2]]*[1,-1]/TILE_M).astype(int)
+            lanes = [lane for dx in (-1, 0, 1) for dy in (-1, 0, 1)
+                     for lane in facts(f'{tx+dx}_{ty+dy}')[1]]
+            if road_obstacles.on_deck_shelf(triangles[ids], lanes, parts('1ROAD_deck'), pos, side[i]):
+                return 'shelf'
+        return None
 
-    return road_obstacles.obstructions(stations, ribbon, offsets, meshes, parked), road_obstacles.coverage(stations, height)
+    return road_obstacles.obstructions(stations, ribbon, offsets, meshes, classify), road_obstacles.coverage(stations, height)
 
 
 def measure(track, start=None, end=None, installed=False):

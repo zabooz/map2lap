@@ -177,6 +177,19 @@ class FullCarriageway(unittest.TestCase):
         self.assertFalse(road_obstacles.in_curb_bay(car, spot, np.array([0., -1.5, 0.]), np.array([0., 1.]),
                                                     -4., 4., curb))
 
+    def test_parapet_at_exact_abutment_uses_its_own_built_deck_edge(self):
+        import road_obstacles
+        line = np.array([[0., 0., 0.], [2., 0., 0.]])
+        deck = strip(0., 2., -4.95, 4.95)
+        cap = np.array([[[1.8, .14, 4.57], [2., .13, 4.57], [2., .18, 4.95]]])
+        def on_shelf(wall=cap, actual=deck, y=0., across=np.array([0., 1.])):
+            return road_obstacles.on_deck_shelf(wall, [(line, 9.)], actual, np.array([2.02, y, 0.]), across)
+        self.assertTrue(on_shelf())
+        self.assertFalse(on_shelf(cap - [0., 0., .20]))  # A wall entering the actual 9-m-wide road.
+        self.assertFalse(on_shelf(actual=strip(0., 2., -5.95, 5.95)))  # The editor changed the deck.
+        self.assertFalse(on_shelf(y=-1.))
+        self.assertFalse(on_shelf(across=np.array([1., 0.])))
+
     def test_slab_extension_supporting_a_parapet_is_outside_the_lanes(self):
         import road_obstacles
         path = np.array([[0., 0.], [1., 0.]])
