@@ -814,8 +814,13 @@ class BridgeProfiles:
                       MIN_BRIDGE_HEADROOM_M, [(comp[i], round(h, 2)) for i, h in deficits[:3]])
         _simple_add(self.frame, _tilting_parts(lines, zs, [pool[k][0].width for k in comp]))
         simple = _simple_chain(lines)           # (a single deck or a twin bridge only)
-        if head is not None and simple:     # on lidar: meeting its approaches' grades
-            zs, laid = self._tangent(lines, zs, required + rails + water, deck_road_clear(depth, head), joints)
+        # Meeting its approaches' grades: on lidar read off the ground where no road's plan ends at it; on the coarse
+        # model only between two roads' plans (the ground's grade there is the data's error: _tangent's from_ground).
+        # Left as solved on the coarse model, the Transfăgărășan's decks over its streams fell against the road on both
+        # sides (22974 m: +12 % before it, -25 % to -55 % at its far end: 24 G).
+        if simple:
+            zs, laid = self._tangent(lines, zs, required + rails + water, deck_road_clear(depth, head), joints,
+                                     from_ground=head is not None)
             # a part laid between its real ends at their grades keeps that: a measured profile eased between them
             # (other data, another height reference) only humps it
             if all(laid):
@@ -923,7 +928,7 @@ class BridgeProfiles:
             out.append(zz)
         return out
 
-    def _tangent(self, lines, zs, crossings=(), clear=DECK_ROAD_CLEAR, joints=()):
+    def _tangent(self, lines, zs, crossings=(), clear=DECK_ROAD_CLEAR, joints=(), from_ground=True):
         """(zs with each part whose both ends are abutments (no other part ends there, the graded ground at the end
         within DECK_BANK_ON_M of it) laid as tangent_profile between its ends: their heights kept, the grade of the
         road leading onto each end (TANGENT_AT_M past it) taken, lifted over what it must clear (_deck_needs of
@@ -932,7 +937,8 @@ class BridgeProfiles:
         Where a road ends at both ends (road_end) both heights and both grades are that road's and nothing is read off
         the ground: the deck and the road meet at one point of the map at one height, and the ground, graded from those
         same roads, follows the deck (under_deck_ground) instead of lifting it. Read off the ground, the deck took the
-        ground's error at the joint, and a bank left under it humped it 10 cm over a stream on a mountain road."""
+        ground's error at the joint, and a bank left under it humped it 10 cm over a stream on a mountain road.
+        from_ground False (the coarse model): an end no road ends at leaves its part as solved."""
         ends = np.array([np.asarray(ln, np.float64)[e, :2] for ln in lines for e in (0, -1)]).reshape(-1, 2)
         out, laid = [], []
         for k, (ln, z) in enumerate(zip(lines, zs)):
@@ -957,6 +963,8 @@ class BridgeProfiles:
                     grades.append(got[1])
                     roads_ += 1
                     continue
+                if not from_ground:
+                    break
                 outw = -f if e == 0 else f
                 c = xy[e] + outw[None] * TANGENT_AT_M[:, None]
                 g = self._ground(np.r_[xy[e][None], c])

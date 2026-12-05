@@ -642,6 +642,34 @@ class JointBanksTest(unittest.TestCase):
         self.assertIsNone(grading.joint_banks(self.side(-1), self.side(1)[:10], self.L))
 
 
+class JointBanksAnyElevationTest(unittest.TestCase):
+    """Both banks are filled as one stretch whatever the elevation's resolution: on the coarse model each bank filled on
+    its own left the Transfăgărășan's 10 m deck at 21173 m between a +20 % approach 2.5 m over the road's line and one
+    1.8 m under it, and the deck laid between them fell at 74 % (19 G)."""
+
+    def ends(self, coarse):
+        L = JointBanksTest.L
+        whole = 400.0 + L
+        f = features([[(-200, 0), (L + 200, 0)]], ["tertiary"],
+                     flags=[(0, "is_bridge", 200.0 / whole, (200.0 + L) / whole)], ids=["road"])
+        g = grading.Grader(FRAME, FakeMD(f), JointBanksTest().elev)
+        read = grading.road_end_reader(g)
+        out = []
+        with unittest.mock.patch.object(grading._Planner, "_coarse", lambda self, key: coarse):
+            for x, ahead in ((0.0, -1.0), (L, L + 1.0)):
+                la, lo, _ = FRAME.enu_to_geodetic(np.array([x, ahead]), np.zeros(2), 0.0)
+                out.append(read(la, lo)[0] - grading.ROAD_LIFT)
+        return out
+
+    def test_both_ends_on_the_joint_curve(self):
+        t = JointBanksTest()
+        jf = grading.joint_banks(t.side(-1), t.side(1), t.L)
+        curve = grading.profiles._hermite(np.array([0.0, t.L]), *jf.curve)
+        for coarse in (False, True):
+            with self.subTest(coarse=coarse):
+                np.testing.assert_allclose(self.ends(coarse), curve, atol=0.05)
+
+
 class JointBanksPlannerTest(unittest.TestCase):
     """The planner reads a single bridge's two approaches from the map and the elevation: the same fill for either."""
 

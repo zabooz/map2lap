@@ -713,6 +713,26 @@ class DeckRulesTest(unittest.TestCase):
 
 
 class BridgeProfilesTest(unittest.TestCase):
+    def test_deck_between_its_roads_on_coarse_elevation_too(self):
+        """A deck whose two ends are roads takes their heights and grades on the coarse model as on lidar: the grades
+        come from the roads' plans, not from the ground. Solved alone on coarse data the Transfăgărășan's decks over its
+        streams fell against the road on both sides (22974 m: +12 % before, -25 % and -55 % at its far end, 24 G)."""
+        import roads
+        from test_roads import features
+        f = features([[(-100, 0), (100, 0)]], ["primary"], flags=[(0, "is_bridge", 0.45, 0.55)], ids=["road"])
+        flat = lambda la, lo: np.full(np.shape(la), 10.0)
+
+        def road_end(la, lo):               # the road at 10 m + 8 % of x: its height and grade along f
+            x = FRAME.geodetic_to_enu(np.asarray(la), np.asarray(lo), np.zeros(2))[0]
+            return 10.0 + 0.08 * float(x[0]), 0.08 * float(np.sign(x[1] - x[0]))
+        for coarse in (False, True):
+            with self.subTest(coarse=coarse), unittest.mock.patch("railways.COARSE_AT", lambda la, lo: coarse):
+                bp = roads.BridgeProfiles(FRAME, lambda key: f, flat)
+                bp.road_end = road_end
+                [(_fid, _spec, xy, z, _lon)] = bp.parts([f], (-128, -128, 128, 128))
+                np.testing.assert_allclose(z, 10.0 + 0.08 * xy[:, 0], atol=0.02,
+                                           err_msg="laid between its roads' heights at their grade")
+
     @unittest.mock.patch("railways.COARSE_AT", lambda la, lo: True)    # (6 m of clearance: the coarse model's)
     def test_chain_across_cells_and_clearance(self):
         import mapcells

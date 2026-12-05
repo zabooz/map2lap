@@ -235,7 +235,9 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
             coarse = COARSE_EASE_ON and self._coarse(key)
             fine = self._fine(key)
             across = None
-            if JOINT_FILL_ON and ABUT_FILL_ON and fine and under is not None and under.any():
+            # (on any elevation: on the coarse model each bank filled on its own left the Transfăgărășan's 10 m deck at
+            # 21173 m between ends 4.3 m apart against their grades, the deck laid between them at 74 %)
+            if JOINT_FILL_ON and ABUT_FILL_ON and under is not None and under.any():
                 try:
                     across = self._joint_fills(ends_xy, under)
                 except Exception as e:      # each bank its own fill rather than no grading

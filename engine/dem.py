@@ -231,6 +231,7 @@ class Dem:
         # (z, x, y) -> the provider that served the tile ("mapterhorn" / "aws-terrarium"; None: no
         # data, zeros), for the data credits (credits.py). A few bytes per tile ever loaded.
         self.served = {}
+        self._lidar13s = {}             # (x, y) of a z13 tile -> has Mapterhorn it (_lidar13)
         self.hrdem = hrdemmod.Hrdem(os.path.join(cache_dir, "hrdem"), self.fetcher) if HRDEM else None
         self.lidarbc = lidarbcmod.LidarBC(os.path.join(cache_dir, "lidarbc"), self.fetcher) if LIDARBC else None
         self.lidarbc_served = set()     # tile keys with LidarBC heights in them
@@ -446,8 +447,9 @@ class Dem:
 
     def coarse_at(self, lat, lon):
         """Is the elevation at (lat, lon) only the coarse global model (Mapterhorn's file list has nothing deeper than
-        GLOBAL_ZOOM under its z6 tile: no lidar, ~30 m Copernicus and the like)? False when unknown (no list yet) or
-        where the opt-in Canadian lidar reads. grading.ease_coarse."""
+        GLOBAL_ZOOM under its z6 tile, or none under the z13 tile at (lat, lon): no lidar, ~30 m Copernicus and the
+        like)? False when unknown (no list yet, the z13 tile not to be had) or where the opt-in Canadian lidar reads.
+        grading.ease_coarse."""
         idx = self._coverage()
         if idx is None:
             return False
@@ -455,11 +457,27 @@ class Dem:
         lat = max(-MAX_LAT, min(MAX_LAT, float(lat)))
         x = int((float(lon) + 180.0) / 360.0 * n) % n
         y = int((1.0 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2.0 * n)
-        if idx.get((x, max(0, min(n - 1, y))), GLOBAL_ZOOM) > GLOBAL_ZOOM:
+        if idx.get((x, max(0, min(n - 1, y))), GLOBAL_ZOOM) > GLOBAL_ZOOM and self._lidar13(lat, lon) is not False:
             return False
         if (self.lidarbc is not None or HRDEM_NEAR) and hrdemmod.covers(GLOBAL_ZOOM, *_tile_xy(lat, lon, GLOBAL_ZOOM)):
             return False
         return True
+
+    def _lidar13(self, lat, lon):
+        """Has Mapterhorn the z13 tile at (lat, lon)? None when it cannot be asked. Kept per tile.
+        A z6 tile listed with lidar is ~600 km wide and the lidar may cover only part of it: the Transfăgărășan's
+        (most of Romania) is listed to z16, its z13 tile is a 404 and the loader reads z12 there (~13 m pixels). The
+        lidar starts at z13 (the list's min_zoom; _deepest_lidar's ancestors), so without it nothing deeper is there.
+        A z13 tile (~3.4 km at 45 N) only partly over lidar still counts as lidar."""
+        key = _tile_xy(lat, lon, GLOBAL_ZOOM + 1)
+        got = self._lidar13s.get(key)
+        if got is None:
+            try:
+                got = self._download(MAPTERHORN, GLOBAL_ZOOM + 1, *key) is not None
+            except netfetch.FetchError:
+                return None
+            self._lidar13s[key] = got
+        return got
 
     def _listed(self, z, x, y):
         """False when Mapterhorn's file list says it has no tile (z, x, y) (z > GLOBAL_ZOOM); True otherwise."""

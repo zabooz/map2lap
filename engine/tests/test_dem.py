@@ -218,6 +218,62 @@ class CoverageTest(unittest.TestCase):
             demmod._coverage.update(saved)
 
 
+class CoarseAtTest(unittest.TestCase):
+    """coarse_at answers for the point, not for its z6 tile: the Transfăgărășan's z6 tile (most of Romania) is listed
+    to z16, but the z13 tile under its bridges is a 404 (the loader falls back to z12, ~13 m pixels)."""
+
+    DOC = {"items": [{"name": "planet.pmtiles", "min_zoom": 0, "max_zoom": 12},
+                     {"name": "6-36-22.pmtiles", "min_zoom": 13, "max_zoom": 16}]}
+
+    class Fetcher(TerrariumFetcher):
+        def get(self, url, *, kind="demand", headers=None):
+            import json
+            import netfetch
+            if url == demmod.COVERAGE_URL:
+                class R:
+                    body = json.dumps(CoarseAtTest.DOC).encode()
+                return R()
+            self.calls.append(url)
+            if "/13/4656/2927." in url:
+                raise netfetch.NotFound("no lidar here")
+            if "mapterhorn" in url and self.down:
+                raise netfetch.HostUnavailable("down")
+            return super().get(url, kind=kind, headers=headers)
+
+    def setUp(self):
+        self.saved = dict(demmod._coverage)
+        demmod._coverage.update(index=None, at=-1e18, failed=False)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.f = self.Fetcher()
+        self.f.down = False
+        self.dem = demmod.Dem(self.tmp.name, fetcher=self.f)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+        demmod._coverage.clear()
+        demmod._coverage.update(self.saved)
+
+    def test_no_lidar_under_the_point(self):
+        self.assertTrue(self.dem.coarse_at(45.60, 24.61), "z13 tile 4656/2927: 404")
+
+    def test_lidar_under_the_point(self):
+        self.assertFalse(self.dem.coarse_at(46.50, 26.00), "its z13 tile is there")
+
+    def test_asked_once_per_z13_tile(self):
+        self.dem.coarse_at(45.60, 24.61)
+        n = len(self.f.calls)
+        self.assertTrue(self.dem.coarse_at(45.601, 24.611))
+        self.assertEqual(len(self.f.calls), n)
+
+    def test_unknown_when_it_cannot_be_asked(self):
+        self.f.down = True
+        self.assertFalse(self.dem.coarse_at(46.50, 26.00), "as without a file list: not coarse")
+
+    def test_unlisted_z6_tile_coarse_without_asking(self):
+        self.assertTrue(self.dem.coarse_at(-10.0, 24.61))
+        self.assertEqual(self.f.calls, [])
+
+
 class FillHolesTest(unittest.TestCase):
     def test_small_hole_filled_sea_kept(self):
         a = np.full((64, 64), -1.5, np.float32)
