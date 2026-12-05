@@ -743,10 +743,62 @@ def _in_box(p, box):
     return box[0] <= p[0] < box[2] and box[1] <= p[1] < box[3]
 
 
-def build(frame, md, tx, ty, ground, blockers, marks=None):
+def _touches_stroke(polygon, start, end, radius):
+    """Does the convex ENU footprint touch the ground paint's round-ended segment? Pure."""
+    import mapgeom
+    direction = end - start
+    length = np.linalg.norm(direction)
+    axis = direction / length if length else np.array([1., 0.])
+    xy = (polygon - start) @ np.column_stack((axis, axis[::-1]*[-1., 1.]))
+    # The stripe is a rectangle between the endpoints plus a disc at each end.
+    inside = mapgeom._clip_edge(xy, 0, 0., True)
+    if len(inside):
+        inside = mapgeom._clip_edge(inside, 0, length, False)
+    if len(inside) and inside[:, 1].min() <= radius and inside[:, 1].max() >= -radius:
+        return True
+    edges = np.roll(xy, -1, axis=0) - xy
+    length2 = np.maximum((edges*edges).sum(axis=1), 1e-20)
+    for x in (0., length):
+        offset = xy - [x, 0.]
+        t = np.clip(-(offset*edges).sum(axis=1)/length2, 0., 1.)
+        if (np.linalg.norm(offset + t[:, None]*edges, axis=1) <= radius).any():
+            return True
+    return False
+
+
+def _blocks_road(points, faces, road_footprints, road_floors, terrain_faces):
+    """Does this fountain's ENU mesh enter car space above a mapped lane or a structure floor?"""
+    from track import aicorridor
+    obstacles = points[faces][:, :, [0, 2, 1]]
+    lo, hi = points[:, :2].min(axis=0), points[:, :2].max(axis=0)
+
+    def contacts(floors):
+        xy = floors[:, :, :2]
+        near = ((xy.max(axis=1) >= lo) & (xy.min(axis=1) <= hi)).all(axis=1)
+        for floor in floors[near]:
+            _, polygons = aicorridor.prism_contacts(floor[:, [0, 2, 1]], obstacles, 0., aicorridor.CAR_HEIGHT,
+                                                    polygons=True)
+            yield from polygons
+
+    if any(next(contacts(floors), None) is not None for floors in road_floors):
+        return True
+    strokes = []
+    for lines, widths in road_footprints:
+        near = ((lines.max(axis=1) + widths[:, None] >= lo) & (lines.min(axis=1) - widths[:, None] <= hi)).all(axis=1)
+        strokes.extend(zip(lines[near], widths[near]))
+    if not strokes:
+        return False
+    # Pavement physics also applies on parking areas and plazas. Only the part
+    # of each contact polygon covered by a mapped ground road is a travel lane.
+    return any(_touches_stroke(poly[:, [0, 2]], start, end, radius)
+               for poly in contacts(terrain_faces()) for (start, end), radius in strokes)
+
+
+def build(frame, md, tx, ty, ground, blockers, marks=None, *, road_footprints=(), road_floors=(), terrain_faces=None):
     """{object prefix: mesh (P, UV, T)} of tile (tx, ty) in the anchor frame: "nocol_pool", "nocol_play",
     "nocol_sport", "nocol_graves", "1WALL_tower", "1WALL_fountain" (only those with something in them). ground(x, y) -> heights (arrays);
-    blockers: the buildings as drawn (rings) round the tile."""
+    blockers: the buildings as drawn (rings) round the tile. Ground road paint and structure floors
+    keep mapped fountains out of the vehicle space; terrain_faces gives the finished terrain triangles in ENU."""
     box = roadsmod.tile_bbox(tx, ty)
     blockers = [np.asarray(r, float).reshape(-1, 2) for r in (blockers or ())]
     out = {}
@@ -839,13 +891,24 @@ def build(frame, md, tx, ty, ground, blockers, marks=None):
         if kind in FLAT_FOUNTAINS:
             continue
         z = float(ground(np.array([c[0]]), np.array([c[1]]))[0])
-        mark("1WALL_fountain", b)
+        first, face = len(b.P), len(b.T)
         if cls == "fountain" and kind not in PEDESTALS:
             ring = _outer(parts) if f.kind[i] == 3 else None
+            if f.kind[i] == 3 and ring is None:
+                continue
             fountain(b, ring, c if ring is None else ring.mean(0), ground)
         elif str(tags.get("man_made", "")).lower() == "water_well":
             trough(b, float(c[0]), float(c[1]), z, _hash(f.ids[i], "yaw") * 2 * math.pi)
         else:
             pedestal(b, float(c[0]), float(c[1]), z)
+        if len(b.T) == face:
+            continue
+        # A map point may fall in a travel lane. A plaza or another road level
+        # at the same XY can still hold its mapped fountain.
+        if _blocks_road(np.asarray(b.P[first:]), np.asarray(b.T[face:])-first,
+                        road_footprints, road_floors, terrain_faces):
+            del b.P[first:], b.UV[first:], b.T[face:]
+            continue
+        marks.setdefault("1WALL_fountain", []).append(first)
     out["1WALL_fountain"] = b.mesh()
     return {k: m for k, m in out.items() if m is not None}

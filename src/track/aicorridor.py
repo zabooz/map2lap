@@ -25,6 +25,57 @@ AI_FLOOR_SEAM_M = 0.001
 BRIDGE_LIP_M = .04
 
 
+def prism_contacts(floors, obstacles, low, high, *, polygons=False):
+    """Indices and highest contact points of obstacle triangles inside a road triangle's vertical clearance.
+    AC XYZ; one floor for all obstacles or one per obstacle, low/high metres above its sloping face.
+    With polygons return all clipped vertices, shorter rows padded with their last point. Pure."""
+    obstacles = np.asarray(obstacles, dtype=float).reshape(-1, 3, 3)
+    floors = np.broadcast_to(np.asarray(floors, dtype=float), obstacles.shape)
+    a, b, c = floors.transpose(1, 0, 2)
+    ab, ac = b - a, c - a
+    area = ab[:, 0]*ac[:, 2] - ab[:, 2]*ac[:, 0]
+    valid = abs(area) > 1e-10
+    area = np.where(valid, area, 1.)[:, None]
+    d = obstacles - a[:, None]
+    u = (d[:, :, 0]*ac[:, None, 2] - d[:, :, 2]*ac[:, None, 0]) / area
+    v = (ab[:, None, 0]*d[:, :, 2] - ab[:, None, 2]*d[:, :, 0]) / area
+    above = d[:, :, 1] - u*ab[:, None, 1] - v*ac[:, None, 1]
+    planes = np.stack([u, v, 1-u-v, above-low, high-above], axis=1)
+    ids = np.flatnonzero(valid & (planes.max(axis=2) >= -1e-9).all(axis=1))
+    # Clip in barycentric coordinates of the obstacle. A thin vertical wall or a slanted
+    # roof may cross the whole car even when all three of its vertices lie outside it.
+    weights = np.broadcast_to(np.eye(3), (len(ids), 3, 3))
+    for k in range(5):
+        if not len(ids):
+            break
+        dist = (weights * planes[ids, k, None]).sum(axis=2)
+        inside = dist >= -1e-9
+        if inside.all():
+            continue
+        next_dist = np.roll(dist, -1, axis=1)
+        crosses = inside != np.roll(inside, -1, axis=1)
+        t = np.divide(dist, dist-next_dist, out=np.zeros_like(dist), where=crosses)
+        cut = weights + t[:, :, None]*(np.roll(weights, -1, axis=1) - weights)
+        points = np.stack([weights, cut], axis=2).reshape(len(ids), -1, 3)
+        keep = np.stack([inside, crosses], axis=2).reshape(len(ids), -1)
+        count = keep.sum(axis=1)
+        alive = count > 0
+        ids = ids[alive]
+        # Retain polygon order and pad with the final vertex for shorter polygons.
+        keep, count = keep[alive], count[alive]
+        order = np.argsort(~keep, axis=1, stable=True)
+        columns = np.minimum(np.arange(count.max(initial=0)), count[:, None]-1)
+        order = np.take_along_axis(order, columns, axis=1)
+        weights = np.take_along_axis(points[alive], order[:, :, None], axis=1)
+    if not len(ids):
+        return ids, np.empty((0, 0, 3) if polygons else (0, 3))
+    if polygons:
+        return ids, weights @ obstacles[ids]
+    highest = (weights * above[ids, None]).sum(axis=2).argmax(axis=1)
+    at = weights[np.arange(len(ids)), highest]
+    return ids, (at[:, :, None] * obstacles[ids]).sum(axis=1)
+
+
 def _swept_polygons(points, along, reach):
     """Across/height polygons of triangles clipped to the longitudinal reach on both sides. Pure."""
     # Project the part of each triangle inside the longitudinal sweep. Include even a thin pole

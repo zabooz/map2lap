@@ -1010,7 +1010,7 @@ def _scenery_tile(tx, ty, part_path):
         shapes.append(("deck_junction", junctions))
     approach_strips = []
     roadside = seating.sites(frame, blockworker._s.md, tx, ty, log)
-    road_footprints = [] if roadside else None
+    road_footprints = []
     P, UV, ggroups, _ = ground.build(frame, anc["aid"], tx, ty, _ctx["g"], blockworker._s.dem, anc["dem_zoom"],
                                      depth, blockworker._s.md, TEX_SRC, _ctx["tex_dir"],
                                      os.path.join(_ctx["tex_dir"], f"{gmat}.jpg"), log, _ctx["walls"],
@@ -1202,6 +1202,11 @@ def _scenery_tile(tx, ty, part_path):
         la, lo, _ = frame.enu_to_geodetic(np.asarray(x, float), np.asarray(y, float), 0.0)
         z = np.array([elev(float(a), float(b)) for a, b in zip(np.atleast_1d(la), np.atleast_1d(lo))])
         return frame.geodetic_to_enu(la, lo, z)[2]
+
+    @functools.cache
+    def terrain_faces():
+        return parking_points[np.concatenate(list(ggroups.values()))] if ggroups else np.empty((0, 3, 3))
+
     printed = {}
     if roadside:
         surface = buildscenery.parking_ground(parking_points, ggroups, on_ground)
@@ -1213,7 +1218,10 @@ def _scenery_tile(tx, ty, part_path):
         tris.update(counts)
     try:                        # pools, playgrounds, graves, silos, tanks, masts (leisure.py), standing on our ground
         marks = {}
-        for prefix, mesh in leisure.build(frame, blockworker._s.md, tx, ty, on_ground, rings, marks).items():
+        floors = [v[0] for v, *_ in nearby if len(v[0])]
+        for prefix, mesh in leisure.build(frame, blockworker._s.md, tx, ty, on_ground, rings, marks,
+                                          road_footprints=road_footprints, road_floors=floors,
+                                          terrain_faces=terrain_faces).items():
             vertex = _marked(obj.listed, LEISURE_KINDS[prefix], mesh, marks.get(prefix, []))
             obj.add(f"{prefix}_{tx}_{ty}", leisure.MATERIAL, *mesh, owners=vertex[mesh[2][:, 0]])
             tris["leisure"] = tris.get("leisure", 0) + len(mesh[2])

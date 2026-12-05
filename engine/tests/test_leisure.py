@@ -2,6 +2,8 @@
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 
@@ -117,6 +119,42 @@ class PitchLayoutTest(unittest.TestCase):
 
 
 class FountainTest(unittest.TestCase):
+    def test_only_fountains_clear_of_the_driven_surface_are_exported(self):
+        # A ten-metre road and then an elevated deck across a public square.
+        lane = [(np.array([[[0., 10.], [50., 10.]]]), np.array([5.]))]
+        deck = np.array([[(15., 25., 4.), (20., 25., 4.), (20., 45., 4.)],
+                         [(15., 25., 4.), (20., 45., 4.), (15., 45., 4.)]])
+        points = [(10., 13.14), (20., 15.20), (30., 15.50), (17., 30.), (17., 40.), (54.3, 14.3)]
+        sites = SimpleNamespace(ids=list(range(len(points))), kind=[1]*len(points), attrs={})
+        items = [(sites, i, "drinking_water", [[np.array([p])]]) for i, p in enumerate(points)]
+        def features(_frame, _md, _tx, _ty, _layer, classes, *_args):
+            return items if classes == leisure.FOUNTAIN_CLASSES else []
+        def ground(x, y):
+            return np.where(np.asarray(y) > 35., 4., 0.)
+        with patch.object(leisure, "_features", features), patch.object(leisure, "_pitches", return_value=[]):
+            marks = {}
+            mesh = leisure.build(None, None, 0, 0, ground, [], marks,
+                                 road_footprints=lane, road_floors=[deck],
+                                 terrain_faces=lambda: np.array([[(0., 0., 0.), (100., 0., 0.), (0., 100., 0.)]]))["1WALL_fountain"]
+        xyz = mesh[0]
+        starts = marks["1WALL_fountain"]
+        centres = [(piece[:, :2].min(0) + piece[:, :2].max(0)) / 2
+                   for piece in np.split(xyz, starts[1:])]
+        # Even the bowl of a tap whose stem is outside the edge can block a car.
+        # A tap beyond the rounded asphalt end also stays on the square.
+        np.testing.assert_allclose(centres, [points[2], points[3], points[5]])
+
+    def test_collapsed_mapped_basin_leaves_no_object_mark(self):
+        broken = SimpleNamespace(ids=[1], kind=[3], attrs={})
+        ring = np.array([[10., 10.], [11., 10.], [12., 10.], [10., 10.]])
+        def features(_frame, _md, _tx, _ty, _layer, classes, *_args):
+            return [(broken, 0, "fountain", [[ring]])] if classes == leisure.FOUNTAIN_CLASSES else []
+        with patch.object(leisure, "_features", features), patch.object(leisure, "_pitches", return_value=[]):
+            marks = {}
+            mesh = leisure.build(None, None, 0, 0, lambda x, y: np.zeros_like(x), [], marks)
+        self.assertNotIn("1WALL_fountain", mesh)
+        self.assertNotIn("1WALL_fountain", marks)
+
     def test_a_point_fountain_basin_and_column(self):
         b = leisure.Builder()
         leisure.fountain(b, None, np.array([10.0, 20.0]), lambda x, y: np.zeros(np.size(x)))
