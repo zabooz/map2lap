@@ -845,7 +845,7 @@ def ab_gates(objs, route, timing, log=print):
     mode reads them as a stage; rally and hill climb tracks use them), across the road at timing["start_m"] /
     ["finish_m"] along the route (generator.build). Without road there the start line moves up to 50 m forward, the
     finish line up to 50 m back; returns the nodes, [] without road (then the lap line stays). With timing["gates"]
-    (gates.py: band and gantry) exactly there, from post to post."""
+    (gates.py: band and gantry) use the saved timing segment across the stage."""
     if timing.get("gates"):
         nodes = []
         for prefix, kind in (("AC_AB_START", "start"), ("AC_AB_FINISH", "finish")):

@@ -1,8 +1,8 @@
 """Visible timing lines: a checkered band across the road, two posts beside it and a banner over it.
-The road width at the line is sampled in the terrain texture (the painted road, _Tex).
+Open stages use the retained carriageway paint and the physical edges of decks at the line.
 
 Also decides exactly where the lines are (anchor.json timing["gates"]): obj_to_kn5.ab_gates puts AC_AB_START/FINISH on
-the same points, so the clock starts and stops exactly at the band. As there: without road at timing["start_m"] the
+the same band, so the clock starts and stops on the stage carriageway. As there: without road at timing["start_m"] the
 start moves up to 50 m forward, the finish up to 50 m back. On a circuit the visible "START · FINISH" follows
 the converter's checked AC_TIME_0 line.
 
@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from app import paths
-from track import build_tiles, make_obj, obj_to_kn5
+from track import build_tiles, editorinfo, make_obj, obj_to_kn5
 
 roadsmod = build_tiles.roadsmod
 
@@ -141,6 +141,68 @@ def _span(objs, c, left):
     return out
 
 
+def _painted_spans(ground, centre, side, paint):
+    """Intervals of the retained road paint on ground faces at this gate level. Pure given paint."""
+    if paint is None:
+        return []
+    intervals = sorted(obj_to_kn5._road_intervals(ground, centre, side, own_level=True))
+    spans = []
+    # Only the connected ground supports need sampling, even at a junction with distant roads.
+    merged = []
+    for lo, hi in intervals:
+        if merged and lo <= merged[-1][1] + 1e-8:
+            merged[-1][1] = max(hi, merged[-1][1])
+        else:
+            merged.append([lo, hi])
+    for lo, hi in merged:
+        if hi <= lo:
+            continue
+        x = np.linspace(lo, hi, max(2, int(np.ceil((hi-lo) / TEX_STEP)) + 1))
+        painted = paint(centre[[0, 2]] + x[:, None] * side) == 1
+        cut = np.flatnonzero(np.diff(np.r_[False, painted, False]))
+        for first, stop in cut.reshape(-1, 2):
+            start = (x[first] + x[max(0, first-1)]) / 2
+            end = (x[stop-1] + x[min(len(x)-1, stop)]) / 2
+            spans.append((start, end))
+    return spans
+
+
+def _stage_widths(objs, paint, c, fwd):
+    """The stage band widths and post distances, using the pavement at the gate and under both post feet. Pure given paint."""
+    from track import aicorridor
+
+    centre = c[[0, 2, 1]] * [1, 1, -1]
+    forward = fwd[[0, 2, 1]] * [1, 1, -1]
+    side = np.cross([0., 1., 0.], forward)[[0, 2]]
+    decks = {k: v for k, v in objs.items() if k.startswith(aicorridor.BUILT)}
+    ground = {k: v for k, v in objs.items() if k.startswith(("1ROAD_ground", "1GRAVEL_ground"))}
+    footprint = []
+    for depth in (0., -POST_W/2, POST_W/2):
+        at = centre + depth * forward
+        built = list(obj_to_kn5._road_intervals(decks, at, side, own_level=True))
+        painted = _painted_spans(ground, at, side, paint)
+        if depth == 0.:
+            levels = obj_to_kn5.road_levels(decks, at[0], at[2])
+            road = (obj_to_kn5._containing_span(built, aicorridor.ROAD_SEAM)
+                    if any(abs(h - at[1]) < aicorridor.ROAD_SEAM for h in levels) else None)
+            if road is None:
+                road = obj_to_kn5._containing_span(painted, aicorridor.ROAD_SEAM)
+            if road is None:
+                return None, None
+        footprint.extend(built + painted)
+    lo, hi = road
+    left, right = hi + POST_GAP, lo - POST_GAP
+    # A narrow median can put a post on the neighbouring lane despite clearing its own.
+    # Check the whole post width and keep its clearance beyond any such lane.
+    for a, b in sorted(footprint):
+        if a < left + POST_W/2 and b > left - POST_W/2:
+            left = b + POST_GAP
+    for a, b in sorted(footprint, reverse=True):
+        if a < right + POST_W/2 and b > right - POST_W/2:
+            right = a - POST_GAP
+    return (hi, -lo), (left, -right)
+
+
 def _font(px):
     for name in FONTS:
         try:
@@ -191,7 +253,7 @@ def make_textures(tex_dir):
     img.save(os.path.join(tex_dir, "gate_post.png"))
 
 
-def _gate(kind, objs, ground, c, fwd, obj, tex_dir, tex=None, span=None):
+def _gate(kind, objs, ground, c, fwd, obj, tex_dir, tex=None, span=None, post_span=None):
     """Band, posts and banner of one line into obj; returns (left, right) up to the posts (m)."""
     up = np.array([0.0, 0.0, 1.0])
     left = np.cross(up, fwd)
@@ -222,7 +284,7 @@ def _gate(kind, objs, ground, c, fwd, obj, tex_dir, tex=None, span=None):
     obj.add(f"nocol_gate_band_{kind}", "gate_band", P, np.array(UV), T)
 
     # posts beside the road (foot on grass or road, dug in a little), banner from post to post
-    lh, rh = lw + POST_GAP, rw + POST_GAP
+    lh, rh = (lw + POST_GAP, rw + POST_GAP) if post_span is None else post_span
     posts, frame, banner = _Mesh(), _Mesh(), _Mesh()
     for e in (c + left * lh, c - left * rh):
         g = _height(ground, e[0], e[1], ("1GRASS_", "1ROAD_", "1GRAVEL_"))
@@ -368,9 +430,12 @@ def build(tiles_dir, obj_dir, log=print):
                 with open(anc_path, "w", encoding="utf-8") as f:
                     json.dump(anc, f)
             return None
-        lh, rh = _gate(kind, ground, ground, c, fwd, obj, tex_dir, tex)
+        span, post_span = _stage_widths(ground, editorinfo.road_paint(near, log), c, fwd)
+        lh, rh = _gate(kind, ground, ground, c, fwd, obj, tex_dir, tex, span, post_span)
+        # Only the stage band triggers timing, even if a narrow median puts its mast beyond a second road.
+        timing_left, timing_right = span if span is not None else (lh, rh)
         placed[kind] = {"pos": [float(c[0]), float(c[2]), float(-c[1])], "fwd": [float(fwd[0]), 0.0, float(-fwd[1])],
-                        "left": lh, "right": rh}       # (AC: x east, y up, z = -north)
+                        "left": timing_left, "right": timing_right}       # (AC: x east, y up, z = -north)
     obj.close()
     if pin_start:
         timing["start_m"] = actual_start
@@ -384,6 +449,6 @@ def build(tiles_dir, obj_dir, log=print):
     with open(os.path.join(obj_dir, "track.mtl"), "a", encoding="utf-8") as f:
         for m in MATERIALS:
             f.write(f"newmtl {m}\nKd 1 1 1\nmap_Kd textures/{m}.png\n\n")
-    log(f"Start and finish: road {placed['start']['left'] + placed['start']['right'] - 2 * POST_GAP:.1f} m and "
-        f"{placed['finish']['left'] + placed['finish']['right'] - 2 * POST_GAP:.1f} m wide")
+    log(f"Start and finish: timing lines {placed['start']['left'] + placed['start']['right']:.1f} m and "
+        f"{placed['finish']['left'] + placed['finish']['right']:.1f} m wide")
     return path
