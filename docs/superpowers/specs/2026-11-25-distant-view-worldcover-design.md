@@ -72,7 +72,7 @@ height instead of where the glaciers are. This breaks "map data first" and "thin
 
 - `tools/check.py`.
 - In AC, before and after at the same spots and time of day: `heiligenblut_test` (the table was tuned there), and
-  one track outside the Alps (`otto_bridge_test`, Wyoming; `perth_tonkin_morley_test`, Western Australia).
+  one track outside the Alps (for example `zerkten` in the Moroccan High Atlas).
 
 ## Left to the builder
 

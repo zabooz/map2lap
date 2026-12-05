@@ -1,5 +1,5 @@
 """One pass/fail check of the whole repo: the unit tests, each file in its own process (a crash in the native module
-ends only that file), and a build of one short test track up to the kn5 (gates, distant view and kn5 have no unit
+ends only that file), and a build of one test route up to the kn5 (gates, distant view and kn5 have no unit
 tests; measure.py --build stops before them). Failures listed in KNOWN don't fail the check; a new one does, and a
 KNOWN one that passes again is reported so its entry can go.
 
@@ -25,7 +25,7 @@ os.environ["MAP2LAP_STRICT"] = "1"     # (a mesh not entered in track.objectlist
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))     # (the project folder)
 TESTS = os.path.join(HERE, "engine", "tests")
-TRACK = "perth_tonkin_morley_test"
+TRACK = "guillaumes_daluis"
 FILE_TIMEOUT_S = 900                # s per test file: the slowest take about a minute; past this it hangs
 BUILD_TIMEOUT_S = 1800
 

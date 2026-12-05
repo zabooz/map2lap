@@ -182,7 +182,7 @@ kernel accepts the spacing as an argument. Road centre lines and the source elev
 For example, in Bash, use existing test tracks:
 
 ```bash
-BNE_AC_GRID_M=1 .venv/bin/python tools/measure.py perth_tonkin_morley_test heiligenblut_test --install
+BNE_AC_GRID_M=1 .venv/bin/python tools/measure.py guillaumes_daluis heiligenblut_test --install
 ```
 
 Use the same switch with `--kn5` or a later build of the same kept files. It is included in the code key, so the two

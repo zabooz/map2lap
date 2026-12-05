@@ -101,21 +101,6 @@
    "max_warp_at_m": 11271.0
   }
  },
- "perth_tonkin_morley_test": {
-  "title": "Perth Tonkin Morley Test",
-  "about": "Area around the Tonkin Highway and Morley Drive bridges and nearby houses: inspect both bridge decks and building geometry in the Editor",
-  "area": [
-   -31.8918,
-   115.9158,
-   -31.8864,
-   115.9222
-  ],
-  "width": 100.0,
-  "reference": {
-   "bridge_triangles": 3092,
-   "building_triangles": 95738
-  }
- },
  "guillaumes_daluis": {
   "title": "Guillaumes – Daluis Test",
   "about": "Alpes-Maritimes, France: the D2202 through the Gorges de Daluis, 8.7 km: tunnels with bent portals, two one-way carriageways meeting at a portal, IGN road heights.",

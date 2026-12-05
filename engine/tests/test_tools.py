@@ -276,7 +276,7 @@ class AIRaceTest(unittest.TestCase):
 class AreaMapSpotTest(unittest.TestCase):
     def test_area_build_has_no_route_to_draw(self):
         with unittest.mock.patch.object(map_spot.measure, '_route', side_effect=FileNotFoundError):
-            map_spot.draw_route(unittest.mock.Mock(), None, 'perth_tonkin_morley_test', (0, 0), 100)
+            map_spot.draw_route(unittest.mock.Mock(), None, 'area_without_route', (0, 0), 100)
 
 
 def row(t, s=100.0, kmh=50.0, vert=0.0, off=0.0, susp=(0.01, 0.01, 0.03, 0.03)):

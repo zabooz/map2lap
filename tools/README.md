@@ -30,7 +30,7 @@ line here (`engine/tests/test_tools.py`).
 | Which bridge and tunnel ends would the Auto-Stitch build option stitch on an installed track, and why is one skipped? | `auto_stitch.py <track> <its retained build folder> <report.json>` |
 | Which bridge part is here: does it tilt or lie level and why, what meets at its ends, is a pad paved there and why? | `heights.py <track> --from <m> --to <m> --decks` |
 | A spot's G, steps, ground over a deck, against the reference | `measure.py <track> [--from <m> --to <m>]` |
-| Rebuild and compare all test routes and the Perth test area | `measure.py --all --long --build`. Use `--install` to drive them in AC. Add `--reference` only to replace the stored comparison values. |
+| Rebuild and compare all test routes | `measure.py --all --long --build`. Use `--install` to drive them in AC. Add `--reference` only to replace the stored comparison values. |
 | Holes in the ground, in the whole built area | `measure.py <track> --holes`, `check_drive.py` |
 | Why does a wall between two roads stand there or not: each test per segment; does ground stand in front of its cut line? | `heights.py <track> --from <m> --to <m> --walls`, `measure.py <track> --walls` |
 | A road beside the route: its profile, the ground across it, what it lies on | `heights.py <track> --from <m> --to <m> --road <name or id>` |
