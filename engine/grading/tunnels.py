@@ -281,6 +281,24 @@ class _Tunnels:
             self._chains = t
         return self._chains
 
+    def _open_deck_ends(self, owner, xy):
+        """Ends of an open tunnel floor adjoining a mapped bridge on its carriageway."""
+        points = xy[[0, -1], :2]
+        lat, lon, _ = self.frame.enu_to_geodetic(*points.T, 0.)
+        joined = []
+        for point, home in zip(points, mapcells.cells_of(lat, lon)):
+            cell = self._cell_enu(home, ground=False)
+            # The gallery and the deck share a mapped endpoint. Allow the same
+            # centimetre rounding between frames as the portal-to-deck solver.
+            nearby = np.flatnonzero(np.linalg.norm(cell["ends"] - point, axis=1) < .10)
+            decks = {cell["bridge_ids"][cell["end_of"][i]] for i in nearby}
+            matches = owner in decks
+            if decks and not matches:
+                feats = self.md.cell(home, layers=("roads",), kind="demand").layers.get("roads")
+                matches = any(roadsmod.bridges._joined_at(feats, owner, fid, self.frame, point) for fid in decks)
+            joined.append(matches)
+        return tuple(joined)
+
     def _tunnel_view(self):
         """The canonical chains expressed in this planner's frame."""
         get = getattr(getattr(self, "store", None), "tunnel_store", None)

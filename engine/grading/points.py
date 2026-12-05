@@ -62,6 +62,13 @@ def _past_segments(p):
         end, u, zp, g, b = got
         under = getattr(p, "under", (False, False))[e]
         d = np.arange(VERTEX_STEP if under else 0.0, p.half + T_MAX + VERTEX_STEP, VERTEX_STEP)
+        if p.tunnel and p.abut[e] and not under:
+            # Gallery stations come from the tunnel solver. Balance its shorter
+            # terminal face with a segment of the same length across the deck.
+            line = p.xy if e == 0 else p.xy[::-1]
+            arc = np.r_[0., np.linalg.norm(np.diff(line, axis=0), axis=1).cumsum()]
+            reach = p.half + T_MAX
+            d = np.r_[arc[:np.searchsorted(arc, reach)], np.arange(arc[-1] + VERTEX_STEP, reach, VERTEX_STEP), reach]
         if len(d) < 2:
             continue
         pts = end[None] + d[:, None] * u[None]

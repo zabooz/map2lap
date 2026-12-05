@@ -1474,6 +1474,42 @@ class FailingMD:
 
 
 class GraderTest(unittest.TestCase):
+    def test_open_gallery_meets_a_bridge_at_its_floor_grade(self):
+        import osmtags
+        data = features([[(-80., 0.), (80., 0.)]], ["trunk"], widths=[(0, 5.5)],
+                        levels=[(0, 1., .3, .5), (0, -1., .5, .8)],
+                        flags=[(0, "is_bridge", .3, .5), (0, osmtags.GALLERY_FLAG, .5, .8)])
+
+        def ground(lat, lon):
+            east, _, _ = FRAME.geodetic_to_enu(lat, lon, 0.)
+            return 950. - .12 * np.asarray(east)
+
+        g = grading.Grader(FRAME, FakeMD(data), ground)
+        plan = next(p for _, p in g._cell_plans(mapcells.cell_of(LAT, LON)) if p.tunnel)
+        px, py = plan.xy[0]
+        self.assertAlmostEqual(grading.grade_points(np.array([px]), np.array([py]), plan.z[:1], [plan])[0],
+                               plan.z[0], delta=.04)
+
+    def test_gallery_and_deck_on_distinct_ways_require_a_shared_node(self):
+        import osmtags
+        data = features([[(-40., 0.), (0., 0.)], [(0., 0.), (40., 0.)]], ["trunk", "trunk"],
+                        levels=[(0, 1.), (1, -1.)], flags=[(0, "is_bridge"), (1, osmtags.GALLERY_FLAG)])
+        for same_node in (True, False):
+            data.rules["connectors"] = rules([(0, "deck", 1., 1.), (1, "deck" if same_node else "other", 0., 0.)])
+            g = grading.Grader(FRAME, FakeMD(data), lambda la, lo: np.full_like(la, 100.))
+            plan = next(p for _, p in g._cell_plans(mapcells.cell_of(LAT, LON)) if p.tunnel)
+            self.assertEqual(plan.abut, (same_node, False))
+
+    def test_open_floor_abutment_balances_a_short_terminal_face(self):
+        arc = np.r_[0., .5 + 3.125 * np.arange(15)]
+        line = np.column_stack((arc, 0 * arc))
+        spec = roads.Spec(5.5, "paved", False, "trunk")
+        for rev in (False, True):
+            p = grading.tunnel_plan(line[::-1] if rev else line, 100. - .12 * (arc[::-1] if rev else arc), spec)
+            p.abut = (not rev, rev)
+            z = grading.grade_points(np.zeros(1), np.zeros(1), np.full(1, 100.), [p])
+            self.assertAlmostEqual(z[0], 100., delta=.005)
+
     def test_failed_fetch_not_retried_at_once(self):
         md = FailingMD()
         g = grading.Grader(FRAME, md, lambda la, lo: np.zeros(np.shape(la)))

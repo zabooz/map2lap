@@ -344,7 +344,9 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
             for fid, spec, xy, z, kind in secs:
                 if kind == 0:
                     plan = tunnel_plan(xy, z, spec)
-                    connect_floor(plan, fid.split("#")[0].rsplit(".", 1)[0], ends, None)
+                    owner = fid.split("#")[0].rsplit(".", 1)[0]
+                    plan.abut = self._open_deck_ends(owner, xy)
+                    connect_floor(plan, owner, ends, None)
                     plans.append((fid + TUNNEL_TAG, plan))
             opens = [(xy, spec) for _f, spec, xy, _z, k in secs if k == 0]
         else:
