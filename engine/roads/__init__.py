@@ -51,7 +51,7 @@ from .tiles import (
 )
 from .walks import (
     MEDIAN_CURB_W, MEDIAN_SLAB_M, _arterial, _blocker_segments, _on_level, _seg_dist, centre_colour, clip_polyline,
-    cut_outside, densify, extras, has_median, has_sidewalks, median_side, median_width, offset_polyline, simplify,
+    cut_outside, densify, edge_line, extras, has_median, has_sidewalks, median_side, median_width, offset_polyline, simplify,
     walk_sides
 )
 from .decks import (

@@ -237,6 +237,14 @@ def sidewalk_stop(spec, fid, other, ofid):
     return other.width / 2
 
 
+def edge_line(spec, style):
+    """Inset to the centre of the painted road edge and stripe width, or None without a stripe. Pure."""
+    if spec.kind != "paved" or (spec.urban and has_sidewalks(spec)) or spec.cls not in (style.edge_classes or EDGE_LINE_CLASSES):
+        return None
+    inset = motorway_shoulder(spec) if rural_motorway(spec) else EDGE_LINE["inset"]
+    return inset, style.edge_motorway if spec.cls == "motorway" else style.edge
+
+
 def extras(spec, pts, lon, left_hand=False, country=None, osm=None):
     """The sidewalk / gutter / marking polylines of one road: [(look dict with m / tl / p, width, pts)].
     pts: its centreline (k, 3) in the anchor frame (a whole ground part: its broken lines' dashes start their cycle at
@@ -351,14 +359,13 @@ def extras(spec, pts, lon, left_hand=False, country=None, osm=None):
             # (u runs from the ribbon's left to its right: the road is on the right of the left side's, so the right
             # side's runs backwards)
             out.append(({**EDGE_DECAL, "side": side}, dw, line if side > 0 else line[::-1].copy()))
-    if kind == "paved" and (not urban or not has_sidewalks(spec)) and cls in (st.edge_classes or EDGE_LINE_CLASSES):
+    if edge := edge_line(spec, st):
         # no curb: edge lines
         # the right edge white; a one-way carriageway's left edge yellow where the country says so (MUTCD 3B.09:
         # divided roads, ramps); wider on motorways (TSRGD 1012, RMS: 0.20-0.30 m)
-        ew = st.edge_motorway if motorway else st.edge
+        inset, ew = edge
         travel_left = 1 if getattr(spec, "dir", 0) >= 0 else -1      # (dir < 0: one way against the line)
         for side in (1, -1):
-            inset = motorway_shoulder(spec) if rural_motorway(spec) else EDGE_LINE["inset"]
             mat = st.left_edge if (st.left_edge and spec.oneway and side == travel_left) else "line_white"
             mark("edge", mat, ew, offset_polyline(pts, side * (w / 2 - inset)), side=side)
     return out

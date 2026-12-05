@@ -142,11 +142,11 @@ def _clear(p, others, own):
     return bool(others.clear(p, own, CLEAR_OTHER_M))
 
 
-def _roadside_clear(q, base, height, others, fid):
+def _roadside_clear(q, base, height, others, fid, margin):
     """Whether a post at XY q clears the roads, including returning stretches of its own road. Pure."""
     if not _clear(q, others, fid):
         return False
-    if others.clear(q, None, SIGN_CLEAR_M):
+    if others.clear(q, None, margin):
         return True
     # One mapped way can switch back above its own roadside pole. Keep the
     # shaft and the driving space above each returning carriageway separate.
@@ -158,7 +158,7 @@ def _roadside_clear(q, base, height, others, fid):
         d = delta[:, :2]
         t = np.clip(((q-start[:, :2])*d).sum(1) / np.maximum((d*d).sum(1), 1e-12), 0., 1.)
         feet = start + t[:, None]*delta
-        near = np.linalg.norm(feet[:, :2]-q, axis=1) < half + SIGN_CLEAR_M
+        near = np.linalg.norm(feet[:, :2]-q, axis=1) < half + margin
         if np.any(near & (feet[:, 2] + LIDAR_HEADROOM_M >= base)
                   & (feet[:, 2] <= base + height + DECK_HEADROOM_M)):
             return False
@@ -656,7 +656,7 @@ def under_decks(rows, decks, wires=None):
 
 
 def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=False, decks=(),
-          signals=None, buried=0.0, region=None, lighting=None):
+          signals=None, buried=0.0, region=None, lighting=None, country=None):
     """Rows [group, x, y, z, yaw, scale, height, rank] (trees.lua's tile rows) of the lamps and poles of a
     tile box (x0, y0, x1, y1). roads: build_tile's (fid, spec, centreline (k, 3), lon); walks: its sidewalk
     runs (dicts with fid, pts, side, w); decks: the bridge decks over the tile [(centreline (k, 3), half
@@ -746,7 +746,9 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
                 lambda out: _yaw(-out[0], -out[1]) + BENCH_YAW)
             put(G_BIN, BIN_SPACING, _h01(fid, side, "bin") * BIN_SPACING, 0.7, 1.1, lambda out: _yaw(-out[0], -out[1]))
     rows.extend(junction_props(roads, box, curb_h, left_hand, decks, signals))
-    for fid, spec, line, _ in roads:
+    import markings
+    from roads import edge_line
+    for fid, spec, line, lon in roads:
         if fid in lit or len(line) < 2:
             continue
         # a street in built-up land (spec.urban: the land cover; the tile's `town` is only "not a dense core", true in
@@ -778,12 +780,18 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
         P, D = _at(line, s)
         lamp_h = HIGHWAY_LAMP_H["na" if _na(region) else None] if highway and not spec.link else LAMP_H[G_LAMP]
         height = poleprofile.POLE_HEIGHT if poles else lamp_h
+        # The shaft's half diagonal can project towards the next lane at any yaw.
+        # On roads with an edge line, cars travel inside its inner edge.
+        margin = (poleprofile.POLE_SHAFT_M if poles else poleprofile.LAMP_SHAFT_M) / math.sqrt(2.)
+        if edge := edge_line(spec, markings.style(country, lon)):
+            inset, stripe = edge
+            margin -= inset + stripe/2
         run = []
         for k, (p, d) in enumerate(zip(P, D)):
             n = np.array([-d[1], d[0]]) * side
             q = p[:2] + n * (spec.width / 2 + (POLE_OFF_M if poles else LAMP_EDGE_M))
             inside = _owns(box, q[0], q[1])
-            if not _roadside_clear(q, p[2], height, others, fid):
+            if not _roadside_clear(q, p[2], height, others, fid, margin):
                 if len(run) > 1 and wires is not None:
                     wires.extend(_own_spans(run, box))
                 run = []

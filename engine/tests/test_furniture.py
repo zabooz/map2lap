@@ -92,6 +92,9 @@ class PoleTest(unittest.TestCase):
         self.assertTrue(lower_poles(25.))
         self.assertTrue(lower_poles(-25.))
         self.assertEqual(lower_poles(4.5), [])
+        # A pole whose shaft stands on the shoulder of the returning road can stay.
+        line[2:, 1] = side * 10.8
+        self.assertTrue(lower_poles(4.5))
 
     def test_poles_and_wires_on_country_roads(self):
         wires = []

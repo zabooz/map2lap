@@ -1,6 +1,7 @@
 """Shared model attachment dimensions: mast meshes and cable layouts meet at the same points."""
 
 POLE_HEIGHT = 9.2
+POLE_SHAFT_M, LAMP_SHAFT_M = 0.26, 0.20    # square collision shafts, metres per side
 POLE_OFFSETS = (-.8, 0., .8)
 CROSSARM_DROP, CROSSARM_THICKNESS = .6, .12
 POLE_INSULATOR = .24

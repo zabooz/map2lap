@@ -444,14 +444,14 @@ def build(groups, rows, marks=None):
         elif g == "pylon":                                  # (own objects, visible further away: pylons)
             continue
         elif g == "pole":                                   # wooden pole with cross arm
-            solid.box(x, y, z - 0.3, 0.26, 0.26, h + 0.3, yaw, WOOD)
+            solid.box(x, y, z - 0.3, poleprofile.POLE_SHAFT_M, poleprofile.POLE_SHAFT_M, h + 0.3, yaw, WOOD)
             solid.box(x, y, z + h - poleprofile.CROSSARM_DROP, 1.8, .12, poleprofile.CROSSARM_THICKNESS, yaw, WOOD)
             for off, bottom, top in poleprofile.pole_attachments(h):
                 px, py = x + math.cos(yaw) * off, y + math.sin(yaw) * off
                 _insulator(deco, (px, py, z + bottom), (px, py, z + top), .11)
         elif g == "streetlight":                            # the row's yaw points its arm at its own road
             a = yaw
-            solid.box(x, y, z - 0.3, 0.2, 0.2, h + 0.3, a, METAL)
+            solid.box(x, y, z - 0.3, poleprofile.LAMP_SHAFT_M, poleprofile.LAMP_SHAFT_M, h + 0.3, a, METAL)
             ax, ay = x + math.cos(a) * 0.8, y + math.sin(a) * 0.8
             deco.box(ax, ay, z + h - 0.2, 1.6, 0.12, 0.12, a, METAL)
             hx, hy = x + math.cos(a) * 1.6, y + math.sin(a) * 1.6
