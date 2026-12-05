@@ -1,4 +1,5 @@
 """Height probes must not turn collapsed OBJ triangles into driving surfaces."""
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -16,6 +17,18 @@ def strip(x0, x1, z0, z1, h0, h1):
     a, b = [x0, h0, z0], [x1, h0, z0]
     c, d = [x1, h1, z1], [x0, h1, z1]
     return [[a, b, d], [d, b, c]]
+
+
+class RegisteredRoutes(unittest.TestCase):
+    def test_irohazaka_identifiers_follow_the_driving_direction(self):
+        routes = json.loads(Path(measure.TEST_TRACKS).read_text(encoding="utf-8"))
+        for direction in ("uphill", "downhill"):
+            with self.subTest(direction=direction):
+                entry = routes[f"irohazaka_{direction}"]
+                self.assertEqual(entry["title"], f"Irohazaka {direction.title()}")
+                # Lake Chūzenji is the higher, western end of both routes.
+                westbound = entry["points"][-1][1] < entry["points"][0][1]
+                self.assertEqual(westbound, direction == "uphill")
 
 
 class HeightProbe(unittest.TestCase):

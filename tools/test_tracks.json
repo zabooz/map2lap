@@ -197,7 +197,7 @@
    "max_warp_at_m": 19050.0
   }
  },
- "irohazaka_downhill": {
+ "irohazaka_uphill": {
   "title": "Irohazaka Uphill",
   "about": "Japan: the uphill Irohazaka road from the Nikkō side toward Lake Chūzenji, with one-way mountain hairpins.",
   "points": [
@@ -229,7 +229,7 @@
    "max_warp_at_m": 35.0
   }
  },
- "irohazaka_uphill": {
+ "irohazaka_downhill": {
   "title": "Irohazaka Downhill",
   "about": "Japan: the downhill Irohazaka road from Lake Chūzenji toward Nikkō, with one-way mountain hairpins.",
   "points": [
