@@ -105,6 +105,18 @@ class DatumTest(unittest.TestCase):
 
 @unittest.skipUnless(NATIVE, "earthfast roadz kernels")
 class KernelTest(unittest.TestCase):
+    def test_partial_survey_anchors_only_the_station_nearest_its_measured_end(self):
+        # One surveyed mouth of a Daluis tunnel gave ten metres of identical floor heights.
+        q = np.c_[np.arange(-6., 35., 2.), np.zeros(21)]
+        qdir = np.tile([1., 0.], (len(q), 1))
+        seg = np.array([[0.3, 1., 25.2, 1.]])
+        for heights, station in (([804.3, np.nan], 0.), ([np.nan, 808.7], 26.)):
+            with self.subTest(station=station):
+                z, d = ef.roadz_match(q, qdir, seg, np.array([heights]), np.ones(1, np.uint8), 6., 0.85)
+                np.testing.assert_array_equal(q[np.isfinite(z), 0], [station])
+                self.assertAlmostEqual(z[np.isfinite(z)][0], np.nanmax(heights))
+                self.assertTrue(np.isinf(d[np.isnan(z)]).all())
+
     def test_match_parallel_and_direction(self):
         # a source line 3 m north of the map road, rising 1 m in 100 m; a crossing line (north-south) at 2 m is not it
         q = np.c_[np.arange(0.0, 101.0, 10.0), np.zeros(11)]

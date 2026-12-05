@@ -18,7 +18,8 @@ from .levels import PORTAL_EXTEND_MAX_M, TWIN_FRONT_STEP_M, gallery_parts, groun
 from .tiles import _along, _chunk, split
 from .walks import clip_polyline, densify, extras, simplify
 from .rows import attach_rows, continuations, end_leg
-from .decks import CONCRETE_WALL_CLASSES, SECTION_MIN_M, STACK_STEP_M, TUNNEL_COVER, UNDER_DECK, _EndJoin, cover_roads, portal_cover
+from .decks import (CONCRETE_WALL_CLASSES, DECK_CURVE_K, SECTION_MIN_M, STACK_STEP_M, TUNNEL_COVER,
+                    UNDER_DECK, _EndJoin, cover_roads, portal_cover)
 from .bridges import BridgeProfiles, DECK_STEP
 from .sharedtube import strip_samples, tile_rows, twin_tunnels
 from .deckmesh import _deck_look, _deck_tilt
@@ -279,6 +280,39 @@ def _surveyed_portal(app):
     if app is not None and len(app) > 3 and np.isfinite(app[3][0]):
         return float(app[3][0])
     return None
+
+
+def _surveyed_bore(s, anchors, approaches):
+    """Interpolate the bore's height anchors along s, meeting the grade of surveyed portal approaches. Pure."""
+    known = np.flatnonzero(np.isfinite(anchors))
+    floor = np.interp(s, s[known], anchors[known])
+    if len(known) < 2:
+        return floor
+    curves = []
+    for direction, app in zip((1, -1), approaches):
+        if _surveyed_portal(app) is None or not len(app[0]) or app[0][0] <= 0. or not np.isfinite(app[3][1]):
+            continue
+        at, other = known[::direction][:2]
+        span = abs(s[other] - s[at])
+        if span <= 0.:
+            continue
+        chord = (anchors[other] - anchors[at]) / span
+        inward = (app[3][0] - app[3][1]) / app[0][0]
+        # A monotone Hermite tangent preserves the rise between observations.
+        # At Daluis a straight unknown bore met a nearly level road at a 15% kink.
+        tangent = np.clip(inward, min(0., 3. * chord), max(0., 3. * chord))
+        change = tangent - chord
+        reach = min(span, DECK_CURVE_K * abs(change))
+        if reach > 0.:
+            curves.append((at, change, reach))
+    # Where the two curves meet in one unmeasured span, use a single Hermite
+    # cubic. Overlapping shorter corrections can reverse a monotone rise.
+    shared = len(known) == 2 and sum(reach for _, _, reach in curves) > s[-1] - s[0]
+    for at, change, reach in curves:
+        distance = abs(s - s[at])
+        extent = s[-1] - s[0] if shared else reach
+        floor += change * distance * np.maximum(0., 1. - distance / extent) ** 2
+    return floor
 
 
 def approach_floor(s, g, before=None, after=None):
@@ -676,7 +710,7 @@ class TunnelProfiles(BridgeProfiles):
         if self.solution_dir is None:
             return self._solve_chain(comp, pool, ground)
         keys = sorted(comp)
-        digest = hashlib.sha256(f"floor-4:{self.region}".encode())
+        digest = hashlib.sha256(f"floor-5:{self.region}".encode())
         for key in keys:
             digest.update(str(key).encode())
             digest.update(np.ascontiguousarray(pool[key][1], np.float64).tobytes())
@@ -734,8 +768,7 @@ class TunnelProfiles(BridgeProfiles):
             heights = surveys[k].copy()
             if np.isfinite(heights).any() or all(_surveyed_portal(app) is not None for app in apps):
                 heights[[0, -1]] = pins
-                ok = np.isfinite(heights)
-                floor = np.interp(s, s[ok], heights[ok])
+                floor = _surveyed_bore(s, heights, apps)
             else:
                 surface = g.copy()
                 surface[[0, -1]] = pins

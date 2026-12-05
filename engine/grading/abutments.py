@@ -15,8 +15,8 @@ from .settings import (
     WATER_MAX_LIFT, fell_back
 )
 from .snap import shoulder
-from .profiles import joint_banks, profile_sigma
-from .bridges import _is_link, approach_add, bridge_chain, bridge_chain_ends_free, bridge_lifts
+from .profiles import COARSE_BRIDGE_CELL_M, AcrossDeckProfile, joint_banks, profile_sigma
+from .bridges import _is_link, approach_add, bridge_chain_indices, bridge_chain_ends_free, bridge_lifts
 
 
 class _Abutments:
@@ -106,22 +106,60 @@ class _Abutments:
         """joint_banks of bridge line (k, 2) from its two approaches: at each end the one ground part ending there (none, or
         more, a junction at the bridge's end: None, each bank keeps its own fill), read in that end's own cell so every
         cell asking gets the same, the elevation every PROFILE_STEP along it from that end, ABUT_FAR_M of it at least."""
-        sides = []
+        length = float(np.hypot(*np.diff(line, axis=0).T).sum())
+        coarse = length <= COARSE_BRIDGE_CELL_M
+        sides, samples, cells, sigmas = [], [], [], []
         for p in (line[0], line[-1]):
             la, lo, _ = self.frame.enu_to_geodetic(np.array([p[0]]), np.array([p[1]]), 0.0)
-            cell = self._cell_enu(mapcells.cells_of(np.asarray(la, np.float64), np.asarray(lo, np.float64))[0])
-            touch = [np.asarray(g, np.float64)[:, :2] for g, _half, _cls in cell["ground"]
+            key = mapcells.cells_of(np.asarray(la, np.float64), np.asarray(lo, np.float64))[0]
+            coarse = coarse and self._coarse(key)
+            cell = self._cell_enu(key)
+            cells.append(cell)
+            touch = [i for i, (g, _half, _cls) in enumerate(cell["ground"])
                      if min(np.hypot(*(np.asarray(g)[0, :2] - p)), np.hypot(*(np.asarray(g)[-1, :2] - p))) <= APPROACH_TOUCH_M]
             if len(touch) != 1:
                 return None
-            g = touch[0] if np.hypot(*(touch[0][0] - p)) <= np.hypot(*(touch[0][-1] - p)) else touch[0][::-1]
+            j = touch[0]
+            g, half, _ = cell["ground"][j]
+            g = np.asarray(g, np.float64)[:, :2]
+            if np.hypot(*(g[0] - p)) > np.hypot(*(g[-1] - p)):
+                g = g[::-1]
             arc = np.r_[0.0, np.cumsum(np.hypot(*np.diff(g, axis=0).T))]
             if arc[-1] < ABUT_FAR_M:
                 return None
-            d = np.arange(0.0, min(float(arc[-1]), ABUT_FAR_M + JOINT_LOCAL_M) + 1e-9, PROFILE_STEP)
-            la, lo, _ = self.frame.enu_to_geodetic(np.interp(d, arc, g[:, 0]), np.interp(d, arc, g[:, 1]), 0.0)
+            reach = ABUT_FAR_M + JOINT_LOCAL_M
+            if coarse:
+                sigma = cell["ground_ids"][j][2]
+                sigmas.append(sigma)
+                reach = max(reach, 3 * sigma + PROFILE_STEP)
+                coarse = arc[-1] + length >= reach
+            d = np.arange(0.0, min(float(arc[-1]), reach) + 1e-9, PROFILE_STEP)
+            xy = np.column_stack([np.interp(d, arc, v) for v in g.T])
+            samples.append((xy, half, 0))
+            la, lo, _ = self.frame.enu_to_geodetic(xy[:, 0], xy[:, 1], 0.0)
             sides.append(np.asarray(self.elev(np.asarray(la, np.float64), np.asarray(lo, np.float64)), np.float64).ravel())
-        return joint_banks(sides[0], sides[1], float(np.hypot(*np.diff(line, axis=0).T).sum()))
+        # Both plans must use the same smoothing window across the bridge.
+        joint = joint_banks(*sides, length, coarse=coarse and len(set(sigmas)) == 1)
+        if isinstance(joint, AcrossDeckProfile) and not self._unconstrained_span(line, length, cells, samples):
+            return joint_banks(*sides, length)
+        return joint
+
+    def _unconstrained_span(self, line, length, cells, samples):
+        """May this short bridge take its through-road profile from the DEM at its two approaches?"""
+        import roadz
+        # A mapped underpass needs its clearance. Crossings at either terminal are the approaches.
+        crossed = [g for cell in cells for g, _, _ in cell["ground"]]
+        crossed.extend(g for cell in cells for g in cell["rail_ground"])
+        if any(1e-6 < arc < length - 1e-6 for _, arc, _ in roadsmod._crossings([line], crossed)):
+            return False
+        # A surveyed road or surveyed deck supplies its own heights on this hillside.
+        provider = roadz.PROVIDER
+        if provider is not None and provider.enabled:
+            for xy, half, level in [*samples, (line, OBS_HALF_M, 1)]:
+                z = provider.observed(self.frame, xy, half, level)
+                if z is not None and np.isfinite(z).any():
+                    return False
+        return True
 
     def _enu_lines(self, rings):
         """Lon/lat polylines rings in the frame's ENU metres ((k, 2) each), with one conversion call."""
@@ -273,7 +311,7 @@ class _Abutments:
                         # (and the tracks on the ground: a road bridge's approaches rise over them as over a road,
                         #)
                         rail_g += [np.asarray(r, np.float64) for r in rings if len(r) >= 2]
-        bridges, ground_l, ends, end_of, bcls, ground_ids = [], [], [], [], [], []
+        bridges, ground_l, ends, end_of, bcls, ground_ids, bridge_ids = [], [], [], [], [], [], []
         bw = []                 # (the decks' half widths)
         items = sorted(parts.items())
         if items:               # (the frame's conversion once for every part: it is per call)
@@ -288,6 +326,7 @@ class _Abutments:
                 end_of += [len(bridges), len(bridges)]
                 ends += [line[0], line[-1]]
                 bridges.append(line)
+                bridge_ids.append(fid)
                 bw.append(float(getattr(sp, "width", 0.0) or 0.0) / 2)      # (UNDER_HUMP_*)
                 cls = getattr(sp, "cls", None)
                 bcls.append(cls + "_link" if cls is not None and _is_link(sp) else cls)
@@ -303,13 +342,14 @@ class _Abutments:
             for ring, out_ in [(r, rail_xy) for r in rail] + [(r, rail_gxy) for r in rail_g]:
                 out_.append(rxy[k0:k0 + len(ring)])
                 k0 += len(ring)
-        return {"bridges": bridges, "bridge_cls": bcls, "ground": ground_l, "ground_ids": ground_ids, "end_of": end_of,
+        return {"bridges": bridges, "bridge_ids": bridge_ids, "bridge_cls": bcls, "ground": ground_l,
+                "ground_ids": ground_ids, "end_of": end_of,
                 "ends": np.asarray(ends, np.float64).reshape(-1, 2), "rail_bridges": rail_xy, "rail_ground": rail_gxy,
                 "bridge_w": bw}
 
     def _ground_table(self, keys, cs):
         """The ground road parts of the cells keys (cs: their _cell_enu), each once (the first copy, by its first point
-        and length), in their order: (lines, half widths, boxes' lo (n, 2), hi (n, 2), first points, last points).
+        and length), in their order: (lines, half widths, boxes' lo (n, 2), hi (n, 2), first points, last points, feature ids).
         Kept per cell set (every bridge end near them asks: a loop over each part per end was most of
         _lift_approaches)."""
         mk = tuple(str(k) for k in keys)
@@ -318,15 +358,16 @@ class _Abutments:
             got = memo.get(mk)
         if got is not None and all(a is b for a, b in zip(got[0], cs)):
             return got[1]
-        lines, halves, seen = [], [], set()
+        lines, halves, ids, seen = [], [], [], set()
         for c in cs:
-            for line, half, _cls in c["ground"]:
+            for (line, half, _cls), ident in zip(c["ground"], c["ground_ids"]):
                 key = (round(float(line[0, 0]), 1), round(float(line[0, 1]), 1), len(line))
                 if key in seen:
                     continue
                 seen.add(key)
                 lines.append(line)
                 halves.append(half)
+                ids.append(ident[0])
         f64 = np.float64
         if lines:
             tab = (lines, halves, np.array([ln.min(0) for ln in lines], f64), np.array([ln.max(0) for ln in lines], f64),
@@ -334,6 +375,7 @@ class _Abutments:
         else:
             z = np.zeros((0, 2), f64)
             tab = (lines, halves, z, z, z, z)
+        tab += (ids,)
         with self.lock:
             if len(memo) > 64:
                 memo.clear()
@@ -350,7 +392,8 @@ class _Abutments:
         hit = np.flatnonzero(d <= APPROACH_TOUCH_M)
         if not len(hit):
             return None
-        bridge = hc["bridges"][hc["end_of"][int(hit[0])]]
+        j = hc["end_of"][int(hit[0])]
+        bridge = hc["bridges"][j]
         # the bridge's own cells (a few, it is short): the roads crossing under it and the parts it joins
         lam, lom, _ = self.frame.enu_to_geodetic(bridge[:, 0], bridge[:, 1], 0.0)
         pad = 50.0 / 111320.0
@@ -358,21 +401,31 @@ class _Abutments:
         keys = sorted(set(mapcells.cells_for_points(lam, lom, pad, padlon)) | {home}, key=str)
         cs = [self._cell_enu(k) for k in keys]
         bridges = [b for c in cs for b in c["bridges"]]
+        bridge_ids = [fid for c in cs for fid in c["bridge_ids"]]
         lo_b, hi_b = bridge.min(0) - APPROACH_MAX_RUN - 50.0, bridge.max(0) + APPROACH_MAX_RUN + 50.0
         ground, others, approaches = [], [], []
-        chain = bridge_chain(bridge, bridges)
+        chain_indices = bridge_chain_indices(bridge, bridges)
+        chain = [bridges[i] for i in chain_indices]
         spans = [bridge] + chain        # (a road under any part of the chain is spanned, not beside the ramp: #138)
         blo = np.min([b.min(0) for b in spans], axis=0)
         bhi = np.max([b.max(0) for b in spans], axis=0)
-        lines, halves, lo_l, hi_l, first, last = self._ground_table(keys, cs)
+        lines, halves, lo_l, hi_l, first, last, ids = self._ground_table(keys, cs)
         near = np.flatnonzero(~((hi_l < lo_b).any(1) | (lo_l > hi_b).any(1)))   # (the rest nowhere near the bridge)
         tch = np.minimum(np.hypot(first[near, 0] - xy[0], first[near, 1] - xy[1]),
                          np.hypot(last[near, 0] - xy[0], last[near, 1] - xy[1])) <= APPROACH_TOUCH_M
         box = ~((hi_l[near] < blo).any(1) | (lo_l[near] > bhi).any(1))
         inbox = np.flatnonzero(box)     # (which of them cross under the chain: one kernel call for all)
         crossing = np.zeros(len(near), bool)
-        for n, cr in zip(inbox, roadsmod._crossings_by(spans, [lines[near[n]] for n in inbox])):
+        deck_ids = [hc["bridge_ids"][j]] + [bridge_ids[i] for i in chain_indices]
+        def cells(k):
+            return self.md.cell(k, layers=("roads",), kind="demand").layers.get("roads")
+        below = roadsmod.road_crossings(spans, deck_ids, [lines[near[n]] for n in inbox],
+                                        [ids[near[n]] for n in inbox], self.frame, cells)
+        road_hits = [[] for _ in spans]
+        for n, cr in zip(inbox, below):
             crossing[n] = bool(cr)
+            for hit in cr:
+                road_hits[hit[0]].append(hit)
         for n, i in enumerate(near):
             line, half = lines[i], halves[i]
             ground.append(line)
@@ -393,7 +446,7 @@ class _Abutments:
             la_, lo_, _ = self.frame.enu_to_geodetic(p[:, 0], p[:, 1], 0.0)
             return np.asarray(self.elev(la_, lo_), np.float64)
         best = None
-        for end, lift in bridge_lifts(bridge, bridges, ground, z_at, chain, rails):
+        for end, lift in bridge_lifts(bridge, bridges, ground, z_at, chain, rails, road_hits):
             if np.hypot(*(end - xy)) <= APPROACH_TOUCH_M:
                 best = lift
                 break

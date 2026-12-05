@@ -43,6 +43,47 @@ def hill(xy):
 
 
 class Profile(unittest.TestCase):
+    def test_curves_from_both_steep_approaches_preserve_a_continuous_climb(self):
+        s = np.arange(201.)
+        heights = np.full(len(s), np.nan)
+        heights[[0, -1]] = 100., 110.
+        d = np.array([4.])
+        before = (d, None, None, [100., 99.4])
+        after = (d, None, None, [110., 110.6])
+        floor = roads.tunnels._surveyed_bore(s, heights, (before, after))
+        self.assertTrue(np.all(np.diff(floor) >= 0.))
+
+    def test_surveyed_approach_grades_join_the_missing_bore_profile(self):
+        from test_roads import FRAME, features
+
+        f = features([[(0, 0), (32, 0)]], ["secondary"], flags=[(0, "is_tunnel")])
+        step = np.arange(4., 17., 4.)
+
+        def approaches(xy, _spec, _ground):
+            apps = []
+            for end, sign, height in ((0, -1, 100.), (-1, 1, 104.)):
+                points = xy[end] + np.c_[sign * step, np.zeros(len(step))]
+                apps.append((step, np.full(len(step), height), points, np.full(len(step) + 1, height)))
+            return apps, (0., 0.), ("west", "east")
+
+        high = lambda la, lo: np.full(np.shape(la), 130.)
+        for middle in (None, 102.5):
+            def observed(_k, _pool, xy):
+                z = np.full(len(xy), np.nan)
+                if middle is not None:
+                    z[len(z) // 2] = middle
+                return z
+
+            tp = roads.TunnelProfiles(FRAME, lambda _: f, high)
+            with patch.object(tp, "_approaches", approaches), patch.object(tp, "_surveyed_floor", observed):
+                (_, _, xy, z, _), = tp.parts([f], (-64., -64., 64., 64.))
+            grades = np.diff(z) / np.linalg.norm(np.diff(xy, axis=0), axis=1)
+            np.testing.assert_allclose(z[[0, -1]], [100., 104.])
+            self.assertLess(max(abs(grades[0]), abs(grades[-1])), .06)
+            self.assertGreaterEqual(grades.min(), 0.)
+            if middle is not None:
+                self.assertEqual(z[len(z) // 2], middle)
+
     def test_mountain_tunnel_is_straight_between_the_portals(self):
         ln = line(0, 1000)
         z = roads.tunnel_profile([ln], hill)[0]

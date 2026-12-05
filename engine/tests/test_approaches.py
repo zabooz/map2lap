@@ -11,7 +11,7 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import grading  # noqa: E402
 import roads  # noqa: E402
-from test_roads import features, FRAME  # noqa: E402
+from test_roads import features, rules, FRAME  # noqa: E402
 from test_grading import FakeMD  # noqa: E402
 
 FLAT = 10.0
@@ -135,6 +135,29 @@ class ApproachAddTest(unittest.TestCase):
 
 
 class OverpassIntegrationTest(unittest.TestCase):
+    def test_shared_connector_on_split_deck_keeps_its_side_road_at_grade(self):
+        # A street ends where Overture splits a bridge. A service road at the
+        # next abutment in Sochi acquired six metres of fill to clear that street.
+        f = features([[(-110, 0), (0, 0)], [(0, 0), (18, 0), (80, 0)],
+                      [(0, -30), (0, 0)], [(80, 10), (18, 0)]],
+                     ["trunk", "trunk", "residential", "service"],
+                     flags=[(0, "is_bridge", 0., 1.), (1, "is_bridge", 0., 18/80)],
+                     ids=["span", "tail", "junction", "service"])
+        f.rules["connectors"] = rules([(0, "joint", 1., 1.), (1, "joint", 0., 0.),
+                                       (2, "joint", 1., 1.), (1, "end", 18/80, 18/80), (3, "end", 1., 1.)])
+        g = grading.Grader(FRAME, FakeMD(f), flat_elev)
+        la, lo = FRAME.enu_to_geodetic(np.array([18.]), np.array([0.]), 0.)[:2]
+        planner = g.store.planners_of(la, lo)[0][0]
+        x, y = planner.frame.geodetic_to_enu(la, lo, 0.)[:2]
+        end = np.array([float(x[0]), float(y[0])])
+        self.assertIsNone(planner._end_lift_calc(end))
+        # A lower road whose own map node is directly beneath the joint needs
+        # clearance even if an endpoint touches the deck's in plan view.
+        f.rules["connectors"].value[2] = "below"
+        g = grading.Grader(FRAME, FakeMD(f), flat_elev)
+        planner = g.store.planners_of(la, lo)[0][0]
+        self.assertGreater(planner._end_lift_calc(end)[0], 4.)
+
     def deck_over_lanes(self, on):
         old = grading.APPROACH_ON
         grading.APPROACH_ON = on

@@ -313,6 +313,15 @@ class JunctionPadTest(unittest.TestCase):
         road = ("road", np.c_[np.zeros(11), np.linspace(-60, -0.9, 11)])
         self.assertEqual(self.with_grounds(stub, road), [])
 
+    def test_junction_keeps_the_road_beyond_a_vertex_at_the_bridge_cut(self):
+        road = ("street", np.array([[0., -64.], [0., -.003], [0., 0.]]))
+        branch = ("branch", np.array([[40., -20.], [0., 0.]]))
+        pad, = self.with_grounds(road, branch)
+        street = next(line for fid, _, _, line in pad[4] if fid == "street")
+        self.assertAlmostEqual(street[-1, 1], -12.)
+        # The ground ribbon owns the entire approach even if its second map vertex is at the joint.
+        self.assertLessEqual(np.asarray(pad[3])[:, :, 1].min(), -12.)
+
     def test_a_short_road_leaving_the_joint_still_counts(self):
         """No shortest length: 3 m of road to the side lead somewhere, a real corner beside the street."""
         road = ("road", np.c_[np.zeros(11), np.linspace(-60, 0, 11)])

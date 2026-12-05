@@ -21,7 +21,7 @@ from .walks import (
     _on_level, clip_polyline, cut_outside, densify, drape_walks, extras, has_sidewalks, join_walk_ends, offset_polyline,
     sidewalk_stop, simplify
 )
-from .bridges import NEAR_M
+from .bridges import NEAR_M, _joined_at
 from .deckmesh import _bridge_chunks, _corner_look
 from .tunnels import _tunnel_chunks
 from .walls import _off_wall_tops, cliff_rows, retaining_walls
@@ -50,6 +50,34 @@ def outdoor_carriageways(frame, cells, urban=None, widths=None, opened=()):
         if len(lat) >= 2:
             e, n, _ = frame.geodetic_to_enu(lat, lon, np.zeros(len(lat)))
             yield spec, np.column_stack((e, n))
+
+
+def _deck_walk_cuts(frame, roads, decks, seen):
+    """Deck carriageways at mapped sidewalk junctions, by ground feature. Pure."""
+    cuts = {}
+    for deck in decks:
+        if not deck.get("ctx"):
+            continue
+        axis = np.asarray(deck["n"])[:, :2]
+        half = deck["w"] / 2
+        for end in deck["ends"]:
+            joint = np.asarray(end[:2])
+            for fid, spec, pts, _ in roads:
+                if fid == deck["fid"] or not has_sidewalks(spec):
+                    continue
+                ends = pts[[0, -1], :2]
+                nearest = np.argmin(np.linalg.norm(ends - joint, axis=1))
+                if np.linalg.norm(ends[nearest] - joint) > junctions.NODE_TOL:
+                    continue
+                feats = seen[fid][0]
+                if not _joined_at(feats, fid, deck["fid"], frame, ends[nearest]):
+                    continue
+                # A sidewalk reaches into a joined deck by the width of its street mouth.
+                # A later crossing of the same two features may pass on a separate level.
+                reach = spec.width + 2 * spec.walk + half
+                for piece in clip_polyline(axis, *(joint - reach), *(joint + reach)):
+                    cuts.setdefault(fid, []).append((piece, half))
+    return cuts
 
 
 def _on_box(p, box, eps=1e-6):
@@ -316,6 +344,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 n = np.array(c["n"], np.float64)
                 n[:, 2] += float(c.get("tunnel_h") or roadmesh.TUNNEL_H)
                 decks_near.append({"n": n, "w": float(c["w"]) + 2 * roadmesh.TUNNEL_SHOULDER})
+    deck_walks = _deck_walk_cuts(frame, roads, decks_near, seen)
     exact = (x0, y0, x1, y1)
     sm = float(skin_margin or 0.0)
     wexact = (x0 - sm, y0 - sm, x1 + sm, y1 + sm) if sm else exact    # (the skin's pieces: skin_margin)
@@ -449,10 +478,10 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                           (s2.width / 2 + (islands.ENTRY_CLEAR_M if f2 in ring_dir else 0.0)
                            if (fid, f2) in cornered or f2 in ring_dir
                            else sidewalk_stop(spec, fid, s2, f2)))
-                         for f2, s2, p2, _ in roads if f2 != fid] + list(walk_cuts)
+                         for f2, s2, p2, _ in roads if f2 != fid] + list(walk_cuts) + deck_walks.get(fid, [])
         # a median's band stops at the other carriageways' curbs only (their sidewalk is on their far side: it cut
         # one carriageway's half of Boston Street's median away)
-        curb_blockers = [(p2[:, :2], s2.width / 2) for f2, s2, p2, _ in roads if f2 != fid]
+        curb_blockers = [(p2[:, :2], s2.width / 2) for f2, s2, p2, _ in roads if f2 != fid] + deck_walks.get(fid, [])
         for look, w, line in ex:
             walk = look["m"] == SIDEWALK["m"]
             side = look.get("side")
@@ -529,7 +558,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                               p2[:, 0].max() + s2.width / 2 + reach >= pts[:, 0].min() and
                               p2[:, 0].min() - s2.width / 2 - reach <= pts[:, 0].max() and
                               p2[:, 1].max() + s2.width / 2 + reach >= pts[:, 1].min() and
-                              p2[:, 1].min() - s2.width / 2 - reach <= pts[:, 1].max()]
+                              p2[:, 1].min() - s2.width / 2 - reach <= pts[:, 1].max()] + deck_walks.get(wk["fid"], [])
         for wk, side, ends, w in drain_runs:
             chunks.extend(dict(ch, surface_id=wk["fid"]) for ch in drains(wk["pts"], side, ends, w))
     if lines is not None:                           # the centrelines near the tile (buildings' front doors)

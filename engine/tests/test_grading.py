@@ -480,9 +480,30 @@ class RoadEndOntoBridgeTest(unittest.TestCase):
         got, line = self.grade([0.0], False)
         self.assertLess(float(got[0] - line[0]), -0.05)
 
-    def test_nothing_changes_past_the_end(self):
-        at = [1.0, 3.0, 6.0]
-        np.testing.assert_allclose(self.grade(at, True)[0], self.grade(at, False)[0])
+    def test_uphill_approach_reaches_its_planned_height_at_a_tunnel_mouth(self):
+        x = np.arange(0., 40.1, 4.)
+        approach = grading.Plan(np.c_[x, x*0.], 100. + .08*x, 6.5, road_half=3.5)
+        approach.portals[0] = np.array([[0., -3.5], [0., 3.5]])
+        x = np.arange(-3., 12.1, .5)
+        ground = grading.grade_points(x, x*0., np.full(len(x), 125.), [approach])
+        np.testing.assert_allclose(ground[x < 0.], 125.)
+        np.testing.assert_allclose(ground[x >= 0.], 100. + .08*x[x >= 0.], atol=.02)
+
+    def test_an_oblique_abutment_cell_keeps_the_approach_grade(self):
+        # A diagonal of the AC grid runs along the approach. One corner is 15 cm
+        # before the end, the other under the deck; both supply the last road triangle.
+        for cell in (1.0, 2.0):
+            with unittest.mock.patch.object(points.acgrid, "CELL", cell):
+                corners = [-0.15, cell * np.sqrt(2.0) - 0.15]
+                for grade in (-0.12, 0.12):
+                    heights, line = self.grade(corners, True, grade)
+                    np.testing.assert_allclose(heights, line, atol=0.025)
+
+    def test_ground_beyond_the_cell_crossing_the_end_keeps_its_height(self):
+        for cell in (1.0, 2.0):
+            with unittest.mock.patch.object(points.acgrid, "CELL", cell):
+                at = [cell * np.sqrt(2.0) + 0.01, 6.0]
+                np.testing.assert_allclose(self.grade(at, True)[0], self.grade(at, False)[0])
 
     def test_under_a_deck_the_terrain_cell_past_the_joint_stays_on_the_line_too(self):
         # (its corner past the joint: blended one-sided, the cell across the joint sank the road's last metres)
@@ -710,6 +731,9 @@ class JointBanksPlannerTest(unittest.TestCase):
 
     class Planner(grading.abutments._Abutments):
         frame = FRAME
+
+        def _coarse(self, key):
+            return False
 
         def __init__(self, side_road=False):
             L = JointBanksTest.L
@@ -1977,6 +2001,22 @@ class JunctionTest(unittest.TestCase):
         plans[0].xy = np.linspace([0., 0.], [200., 0.], 13)
         plans[0].portals[1] += [176., 0.]
         self.assertFalse(tunnels.approach_fork_heights(arms, observed))
+
+    def test_fork_pavement_reaches_the_outer_end_of_the_graded_portal_strip(self):
+        from grading import tunnels
+        x = np.arange(0., 40., 2.)
+        approach = grading.Plan(np.c_[x, x*0.], 100. + .03*x, 6.5, road_half=3.5)
+        returning = grading.Plan(np.c_[x, .4*x], 100. - .05*x, 6.5, road_half=3.5)
+        through = grading.Plan(np.c_[-x, x*0.], 100. - .01*x, 7., road_half=4.)
+        approach.rid, returning.rid, through.rid = 41, 52, 63
+        approach.portals[1] = np.array([[38., 3.5], [38., -3.5]])
+        arms = [(p, 0, None) for p in (approach, returning, through)]
+        facts = tunnels.approach_fork_heights({"fork": arms}, None)
+        if "fork" in facts:
+            tunnels.apply_fork_height(arms, facts["fork"])
+        x = np.arange(6., 24., .1)
+        z = grading.grade_points(x, x*0., np.full(len(x), 102.), [p for p, _, _ in arms])
+        self.assertLess(np.max(np.abs(np.diff(z))), .012)
 
     def test_a_joined_outer_arm_keeps_wheel_support_at_the_edge_of_a_portal_approach(self):
         # The arms separate gradually. Both wheel paths near their shared pavement

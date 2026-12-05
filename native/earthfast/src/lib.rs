@@ -1335,14 +1335,25 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
     let mut cz = vec![0.0f64; n];
     let mut raised = vec![f64::NEG_INFINITY; n];    // (sharp) the cuttings' tops over the points beside them
     let mut beff: Vec<f64> = bs.clone();
-    // the carriageway each point is deepest in (d - rh, most negative) and its height there
-    let mut cdeep = vec![0.0f64; n];
+    // The nearest pavement edge (negative inside) and its height. Across a switchback
+    // keep the nearest leg through its shoulder so the side slope starts off the pavement.
+    let mut cdeep = vec![if sep { core_fade } else { 0. }; n];
     let mut carz = vec![f64::NAN; n];
     let mut carid = vec![-1i64; n];
+    let mut car_segment = vec![0usize; n];
+    let directions: Vec<(f64, f64)> = (0..h.len()).map(|s| {
+        let (x, y) = (b[[s, 0]] - a[[s, 0]], b[[s, 1]] - a[[s, 1]]);
+        let length = x.hypot(y).max(1e-12);
+        (x / length, y / length)
+    }).collect();
     // the cutting band each point is deepest in (d - its far edge) and its road and height
     let mut bdeep = vec![0.0f64; n];
     let mut bz = vec![f64::NAN; n];
     let mut bid = vec![-1i64; n];
+    let mut band_share = vec![1.0; n];
+    // A joining street and its cut must give way together. Record its cut candidates
+    // until the first pass has found the through carriageway, in either segment order.
+    let mut junction_cuts: Vec<(usize, usize, f64, f64, f64)> = Vec::new();
     // the carriageways of roads not giving way near each point (up to KEEP_CAR: road, d - rh, rh (0: a tunnel's),
     // height)
     const KEEP_CAR: usize = 4;
@@ -1352,6 +1363,15 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
     let mut car_rh = vec![0.0f64; nk];
     let mut car_z = vec![0.0f64; nk];
     let smooth = |v: f64| { let v = v.clamp(0.0, 1.0); v * v * (3.0 - 2.0 * v) };
+    let junction_share = |s: usize, idx: usize, owners: &[i64], edges: &[f64]| -> f64 {
+        let mut edge = f64::INFINITY;
+        for k in idx * KEEP_CAR..(idx + 1) * KEEP_CAR {
+            if owners[k] >= 0 && owners[k] != rid[s] {
+                edge = edge.min(edges[k]);
+            }
+        }
+        1. - yl[s] as f64 / 255. * (1. - smooth(edge / yield_fade))
+    };
     // pass 1: a pair with d - h past this has u >= 1 (its core hs <= h, its ramp tt <= t_max, a wall's flat and ramp
     // wall_flat + wall_t), so w = 0: skipped (a margin for the rounding)
     let far1 = t_max.max(wall_flat + wall_t) + 1e-6;
@@ -1392,6 +1412,20 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
     };
     for pass in (if portals.is_some() { -1 } else { 0 })..2 {
         if pass == 1 && sharp {
+            for &(idx, s, depth, road_z, top_z) in &junction_cuts {
+                let share = junction_share(s, idx, &car_rid, &car_e);
+                if share > 0. {
+                    if depth < bdeep[idx] {
+                        bdeep[idx] = depth;
+                        bz[idx] = road_z;
+                        bid[idx] = rid[s];
+                        band_share[idx] = share;
+                    }
+                    if top_z > bs[idx] {
+                        raised[idx] = raised[idx].max(bs[idx] + share * (top_z - bs[idx]));
+                    }
+                }
+            }
             for i in 0..n {
                 beff[i] = bs[i].max(raised[i]);
             }
@@ -1538,6 +1572,7 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
                             cdeep[idx] = d - rh[s];
                             carz[idx] = target;
                             carid[idx] = rid[s];
+                            car_segment[idx] = s;
                         }
                         if gives_way && yl[s] == 0 && d - rh[s] < yield_fade {
                             let e = d - rh[s];
@@ -1573,13 +1608,20 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
                             let ahead0 = (-al0).max(al0 - lab0).max(0.0);
                             let side0 = (qx * aby - qy * abx).abs() / lab0;
                             let bend = h[s].min(cwall) + wall_flat;     // the band behind its wall
-                            if side0 > rh[s] && ahead0 < side0 && d - bend < bdeep[idx] {
-                                bdeep[idx] = d - bend;
-                                bz[idx] = target;
-                                bid[idx] = rid[s];
-                            }
-                            if side0 > cwall && side0 <= creach + 0.5 && ahead0 < sharp_step * 2.0 && ctop > raised[idx] {
-                                raised[idx] = ctop;
+                            let in_band = side0 > rh[s] && ahead0 < side0 && d < bend;
+                            let on_top = side0 > cwall && side0 <= creach + 0.5 && ahead0 < sharp_step * 2.0;
+                            if yl[s] != 0 && (in_band || on_top) {
+                                junction_cuts.push((idx, s, if in_band { d - bend } else { 0. }, target,
+                                                    if on_top { ctop } else { f64::NEG_INFINITY }));
+                            } else {
+                                if in_band && d - bend < bdeep[idx] {
+                                    bdeep[idx] = d - bend;
+                                    bz[idx] = target;
+                                    bid[idx] = rid[s];
+                                }
+                                if on_top && ctop > raised[idx] {
+                                    raised[idx] = ctop;
+                                }
                             }
                         }
                         if sep {
@@ -1620,8 +1662,9 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
                     // (and beyond the wall's line on another road's carriageway however far ahead of the segment: a
                     // segment a few metres on, the point diagonally ahead of its end, pulled the other carriageway's
                     // lanes beyond a wall between the two, SH16 in Auckland)
+                    let other_car = cdeep[idx] <= 0. && carid[idx] >= 0 && carid[idx] != rid[s];
                     let drop = cwall.is_finite() && !ctop.is_finite() && side > cwall
-                        && (ahead < side || (carid[idx] >= 0 && carid[idx] != rid[s]));
+                        && (ahead < side || other_car);
                     let wall = beff[idx] - target > wall_cut && ahead < side && ahead < wall_ahead;
                     let tt = if wall { wall_t } else { (slope_run * (target - beff[idx]).abs()).clamp(t_min, t_max) };
                     // a wall: flat on one terrain step behind it (no slope in front of its face), then up
@@ -1633,19 +1676,20 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
                     // (a carriageway first: a road's cutting band reaching over another road's carriageway at another level
                     // (its "climb" was that road's embankment) does not pull that road's ground; a bridge's abutment sank
                     // 2.5 m under the deck into the street below, a wall cars hit, GitHub #108 Meppen)
-                    let on_other_car = carid[idx] >= 0 && carid[idx] != rid[s] && (target - carz[idx]).abs() > wall_cut;
-                    let yields = d > rh[s] && (on_other_car
-                        || (bid[idx] >= 0 && bid[idx] != rid[s] && (target - bz[idx]).abs() > wall_cut));
+                    let on_other_car = other_car && (target - carz[idx]).abs() > wall_cut;
+                    let in_foreign_band = d > rh[s] && bid[idx] >= 0 && bid[idx] != rid[s]
+                        && (target - bz[idx]).abs() > wall_cut;
+                    let mut yf = if in_foreign_band { 1.0 - band_share[idx] } else { 1.0_f64 };
+                    if d > rh[s] && on_other_car {
+                        // The joining branch can be the nearest centreline even inside the
+                        // through lanes. Its own pavement then yields along with its cut.
+                        let owner = car_segment[idx];
+                        let weight = if yl[owner] == 0 { 1. } else { junction_share(owner, idx, &car_rid, &car_e) };
+                        yf = yf.min(1. - weight);
+                    }
                     // a road's end giving way: none on another's carriageway, back over yield_fade
-                    let mut yf = 1.0f64;
                     if gives_way && yl[s] != 0 {
-                        let strength = yl[s] as f64 / 255.0;
-                        for k in 0..KEEP_CAR {
-                            let kk = idx * KEEP_CAR + k;
-                            if car_rid[kk] >= 0 && car_rid[kk] != rid[s] {
-                                yf = yf.min(1.0 - (1.0 - smooth(car_e[kk] / yield_fade)) * strength);
-                            }
-                        }
+                        yf = yf.min(junction_share(s, idx, &car_rid, &car_e));
                     }
                     // beside a wider road: none past its own carriageway on the wider one's, back over yield_fade; on
                     // its own carriageway by how far apart the two lie there (beside_from .. beside_to)
@@ -1659,10 +1703,25 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
                             }
                         }
                     }
-                    if w > 0.0 && yf > 0.0 && !drop && !yields && !(d > hs && ahead < side && target < top[idx] - wall_cut) {
+                    if w > 0.0 && yf > 0.0 && !drop && !(d > hs && ahead < side && target < top[idx] - wall_cut) {
                         let r = d / blend_r;
                         let mut wb = share * yf * w / (1.0 + r * r);
                         if sep {
+                            // Switchbacks often have one map ID for both levels. The outer
+                            // slope of the returning leg must give way across the nearer
+                            // carriageway. Fade by height, direction and distance so the
+                            // joined pavement at the turn and level crossings still blend.
+                            let margin = d - rh[s] - cdeep[idx];
+                            if carid[idx] == rid[s] && margin > 0. && (target - carz[idx]).abs() > sep_from {
+                                let (cx, cy) = directions[car_segment[idx]];
+                                let (sx, sy) = directions[s];
+                                let opposed = -(cx * sx + cy * sy);
+                                if opposed > 0. {
+                                    let levels = smooth(((target - carz[idx]).abs() - sep_from) / (sep_full - sep_from));
+                                    wb *= 1. - smooth(opposed) * levels * smooth(margin / core_fade)
+                                        * (1. - smooth(cdeep[idx] / core_fade));
+                                }
+                            }
                             let rf = cz[idx] / csum[idx].max(1e-12);
                             let f = cmax[idx] * smooth(((target - rf).abs() - sep_from) / (sep_full - sep_from))
                                 * smooth((d - hs) / core_fade) * smooth((side - ahead) / side_fade);
@@ -5349,7 +5408,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fartex::season_img, m)?)?;
     m.add_function(wrap_pyfunction!(fartex::dds_levels, m)?)?;
     m.add_function(wrap_pyfunction!(fartex::jpeg_rgb, m)?)?;
-    m.add("VERSION", 134)?;            // surface roads sharing a portal approach's outside fork.
+    m.add("VERSION", 135)?;            // separate switchback levels and keep junction pavement across retaining bands.
     m.add("STRUCTURE_BUCKET_M", structurecut::BUCKET_M)?;
     m.add_function(wrap_pyfunction!(structurecut::structure_cut, m)?)?;
     m.add_function(wrap_pyfunction!(deckskin::deck_skin, m)?)?;

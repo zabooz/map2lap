@@ -508,6 +508,27 @@ class BuildTileTest(unittest.TestCase):
         self.assertTrue(all(c for w in cut for c, end in zip(w["caps"], (w["pts"][0], w["pts"][-1]))
                             if abs(end[0] - 50) < 6 and end[1] < 100), "the cut ends capped")
 
+    def test_sidewalk_at_deck_junction_clears_the_deck_but_an_underpass_keeps_its_walk(self):
+        f = features([[(20, 100), (130, 100)], [(130, 100), (240, 100)],
+                      [(105, 30), (130, 100)], [(60, 30), (60, 170)]],
+                     ["trunk", "trunk", "residential", "residential"],
+                     flags=[(0, "is_bridge"), (1, "is_bridge")])
+        f.rules["connectors"] = rules([(0, "J", 1., 1.), (1, "J", 0., 0.), (2, "J", 1., 1.)])
+        walks = []
+        chunks = roads.build_tile(FRAME, 0, 0, [f], flat, lambda la, lo: np.ones(np.shape(la), bool),
+                                  walks=walks)
+        deck = next(c for c in chunks if c.get("deck") and c["fid"] == "id000")
+        y = deck["n"][-1][1]
+        branch = [w for w in walks if w.get("fid") == "id002"]
+        self.assertEqual(len(branch), 2)
+        for walk in branch:
+            self.assertLessEqual(walk["pts"][:, 1].max(), y - deck["w"] / 2 + .05)
+        below = [w for w in walks if w.get("fid") == "id003"]
+        self.assertEqual(len(below), 2)
+        for walk in below:
+            self.assertLess(walk["pts"][:, 1].min(), y - 10)
+            self.assertGreater(walk["pts"][:, 1].max(), y + 10)
+
     def test_sidewalk_passes_foreign_ground_road_to_mesh(self):
         """The cross road clips a sidewalk's slab even where its centreline remains clear."""
         f = features([[(-300, 100), (300, 100)], [(120, -100), (120, 300)]],

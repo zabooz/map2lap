@@ -10,7 +10,7 @@ import roadmesh
 
 from .style import SIMPLIFY_Z_M, log
 from .specs import road_specs
-from .levels import bridge_levels, bridge_parts, bridge_specs, ground_parts
+from .levels import bridge_levels, bridge_parts, bridge_specs, ground_parts, sub_polyline
 from .tiles import box_owns
 from .walks import densify, simplify
 from .decks import (
@@ -352,6 +352,45 @@ def _crossings_by(lines, ground_lines):
                                                           np.ascontiguousarray(np.vstack(gp)), starts(gp)):
         out[g].append((pi, arc, np.array([x, y])))
     return out
+
+
+def _joined_at(feats, a, b, frame, xy):
+    """Whether map roads a and b share an Overture connector at xy in frame. Pure."""
+    nodes = feats.rules.get("connectors") if feats is not None else None
+    if nodes is None:
+        return False
+    ids = {str(feats.ids[i]): i for i in np.flatnonzero((feats.ids == a) | (feats.ids == b))}
+    if a not in ids or b not in ids:
+        return False
+    other = {node for node, _, _ in nodes.for_feature(ids[b])}
+    for node, at, _ in nodes.for_feature(ids[a]):
+        if node in other:
+            for part in feats.parts(ids[a]):
+                for ring in part:
+                    pos = sub_polyline(ring, at, at)[0]
+                    e, n, _ = frame.geodetic_to_enu(pos[1], pos[0], 0.)
+                    # The end row and the connector can differ by centimetres
+                    # after a cut at a float32 fraction of a long way.
+                    if np.hypot(e - xy[0], n - xy[1]) < 0.1:
+                        return True
+    return False
+
+
+def road_crossings(lines, ids, ground, ground_ids, frame, cell_fn):
+    """Roads crossing below each deck part, as _crossings_by grouped by ground road. Pure given cell_fn."""
+    rows = _crossings_by(lines, ground)
+    for gi, hits in enumerate(rows):
+        kept = []
+        for i, arc, xy in hits:
+            # At a split deck in Sochi the terminating side road belongs to the
+            # bridge junction. A lower road with its own node still needs headroom.
+            if any(np.linalg.norm(xy - p[:2]) < PIN_M for p in (lines[i][0], lines[i][-1])):
+                la, lo, _ = frame.enu_to_geodetic(*xy, 0.)
+                if _joined_at(cell_fn(mapcells.cell_of(float(la), float(lo))), ids[i], ground_ids[gi], frame, xy):
+                    continue
+            kept.append((i, arc, xy))
+        rows[gi] = kept
+    return rows
 
 
 PIER_SPAN_M = 32.0      # m between a bridge's piers (a span), longer under a high deck: + PIER_SPAN_PER_M per m of height
@@ -747,9 +786,11 @@ class BridgeProfiles:
         # per point, so the parts keep their own lines)
         lines = _joined_lines(lines, self._end_joins_of(lines, [pool[k][0].width / 2 for k in comp], ground,
                                                        [pool[k][3] for k in comp]))
-        gl = [g for k, v in ground.items() if k[1] == "g" for g in v]
+        arms = [(k[0], g) for k, v in ground.items() if k[1] == "g" for g in v]
+        gl = [g for _, g in arms]
         rl = [g for k, v in ground.items() if k[1] == "r" for g in v]
-        cr = _crossings(lines, gl)
+        cr = [hit for hits in road_crossings(lines, [k[0] for k in comp], gl, [fid for fid, _ in arms],
+                                              self.frame, self.cell_fn) for hit in hits]
         road_z = self._ground(np.array([c[2] for c in cr])) if cr else []
         # (the railways under the chain: the same headroom, given as their own clearance, so never a junction at
         # grade by an abutment as a road can be)

@@ -1,6 +1,8 @@
 """grade_points: the heights at points from the plans in reach (earthfast)."""
 import numpy as np
 
+import acgrid
+
 from .settings import (
     ABUT_NEAR_M, BESIDE_LEVEL_FROM_M, BESIDE_LEVEL_TO_M, BLEND_R, BUCKET, CHAIN_JOIN_M, CORE_FADE_M, SEP_FROM_M, SEP_FULL_M, SEP_ON, SHARP_STEP_M, SIDE_FADE_M,
     SLOPE_RUN, T_MAX, T_MIN, VERTEX_STEP, WALL_AHEAD_M, WALL_CUT_M, WALL_FLAT_M, WALL_T_M, YIELD_FADE_M,
@@ -38,10 +40,9 @@ def _end_onward(p, e):
 # joints, in proportion to the grade, on the road to Heiligenblut). The road and the deck meet at one point of the map at
 # one height. So the road's line goes on past such an end, at its grade, for the blend alone: both sides are there again
 # up to the joint, as in the road's middle, and the road's profile is left to do what it does everywhere else. It counts
-# for the points behind the end and one terrain cell past it (Plan.under: UNDER_DECK_MIN_M): the cell across the joint
-# has a corner past the end, and blended one-sided that corner sank the road's last 1.5 m by 10 cm. Further on the ground
-# is the deck's end's (Plan.under, Plan.beyond).
-PAST_ON_M = 0.01    # m past an end with nothing under its deck it still counts: a deck's end on the map's same point
+# for every corner of a terrain triangle crossing the end row. At an oblique joint its far corner can be a cell
+# diagonal under the deck and still carry the approach. At Transfăgărășan such a corner raised the road by 20 cm.
+# A plan explicitly extended below its deck keeps the measured bank or stream bed beyond its first cell.
 
 
 def _past_segments(p):
@@ -51,7 +52,9 @@ def _past_segments(p):
     (Plan.under) stands for the first of them. Each runs away from the end. Pure."""
     out = []
     for e in (0, 1):
-        if not getattr(p, "abut", (False, False))[e]:
+        # A portal has the same one-sided blend as a bridge abutment. Its
+        # floor plane clips the extension on the bore side, keeping the roof.
+        if not p.abut[e] and p.portals[e] is None:
             continue
         got = _end_onward(p, e)
         if got is None:
@@ -63,7 +66,8 @@ def _past_segments(p):
             continue
         pts = end[None] + d[:, None] * u[None]
         zs = zp + g * d
-        out.append((pts[:-1], pts[1:], zs[:-1], zs[1:], b, d[:-1] - (UNDER_DECK_MIN_M if under else PAST_ON_M)))
+        reach = UNDER_DECK_MIN_M if under else np.sqrt(2.0) * acgrid.CELL
+        out.append((pts[:-1], pts[1:], zs[:-1], zs[1:], b, d[:-1] - reach))
     return out
 
 
@@ -355,7 +359,8 @@ class PlanPack:
                 indices = np.flatnonzero(self.of == n)
                 a, b = self.a[indices], self.b[indices]
                 gap = np.maximum(np.maximum(np.minimum(a,b) - centre, centre - np.maximum(a,b)), 0.)
-                indices = indices[np.linalg.norm(gap, axis=1) <= reach]
+                if fork is None:
+                    indices = indices[np.linalg.norm(gap, axis=1) <= reach]
                 if len(indices):
                     if self.portal_planes is None:
                         self.portal_planes = np.full((len(self.of), 8), np.nan)

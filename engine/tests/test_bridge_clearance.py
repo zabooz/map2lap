@@ -116,9 +116,8 @@ class MinimumBridgeClearanceTest(TestCase):
     def test_bridge_profiles_log_when_constraints_prevent_the_target(self):
         xy = line(60.0)
         lower = np.array([[30.0, -50.0], [30.0, 50.0]])
-        bp = object.__new__(roads.BridgeProfiles)
+        bp = roads.BridgeProfiles(geodesy.EnuFrame(46.6, 14.6), lambda key: None, None)
         bp._ground = flat
-        bp.frame = geodesy.EnuFrame(46.6, 14.6)     # (_solve notes a simple chain's ends in lat / lon)
         bp._water = lambda lines, nav, depth=None, channel=0.0: []
         key = ("short", 0)
         pool = {key: (mock.Mock(width=12.0), xy, 0.0, 1.0, len(xy))}

@@ -168,23 +168,23 @@ def _others(plans, ks, pack):
     return got
 
 
-def bridge_chain(line, all_bridges):
-    """The bridge parts joined to line through their ends (within 0.75 m), line itself excluded. Pure."""
+def bridge_chain_indices(line, all_bridges):
+    """Indices in all_bridges of parts joined to line through their ends (within 0.75 m), line itself excluded. Pure."""
     line = np.asarray(line, np.float64)[:, :2]
     parts = [np.asarray(b, np.float64)[:, :2] for b in all_bridges]
-    parts = [b for b in parts if not (len(b) == len(line) and np.array_equal(b, line))]
-    if not parts:
+    ids = [i for i, b in enumerate(parts) if not (len(b) == len(line) and np.array_equal(b, line))]
+    if not ids:
         return []
-    first = np.array([b[0] for b in parts])
-    last = np.array([b[-1] for b in parts])
-    out, frontier, used = [], [line[0], line[-1]], np.zeros(len(parts), bool)
+    first = np.array([parts[i][0] for i in ids])
+    last = np.array([parts[i][-1] for i in ids])
+    out, frontier, used = [], [line[0], line[-1]], np.zeros(len(ids), bool)
     while frontier:
         e = frontier.pop()
         d = np.minimum(np.hypot(first[:, 0] - e[0], first[:, 1] - e[1]), np.hypot(last[:, 0] - e[0], last[:, 1] - e[1]))
         for k in np.flatnonzero((d < 0.75) & ~used):    # (in the parts' order, as a loop over them would)
             used[k] = True
-            out.append(parts[k])
-            frontier += [parts[k][0], parts[k][-1]]
+            out.append(ids[k])
+            frontier += [first[k], last[k]]
     return out
 
 
@@ -233,14 +233,14 @@ def bridge_chain_ends_free(line, all_bridges, xy):
     return True
 
 
-def bridge_lifts(line, all_bridges, ground_lines, z_at, chain=None, rail_lines=()):
+def bridge_lifts(line, all_bridges, ground_lines, z_at, chain=None, rail_lines=(), road_hits=None):
     """[(end xy (2,), lift m)] of a bridge part (line (k, 2) ENU m): at each of its ends that no other bridge part
     continues from (an abutment), how far the ground there must be raised for the deck to clear every road crossing
     under it (roads.DECK_ROAD_CLEAR + APPROACH_MARGIN_M over the road, full height within APPROACH_FLAT_M of the end,
     then falling at roads.DECK_GRADE), within [APPROACH_MIN_LIFT, APPROACH_MAX_LIFT]. Roads crossing within
     APPROACH_MIN_CROSS_M of either end meet it at grade and do not count; railways (rail_lines) always count (a track
     never meets a road deck at grade: the deck ended 3 m past one at Vitebsk). z_at(xy (n, 2)) -> ground
-    m. Pure given z_at."""
+    m. road_hits gives the map-confirmed crossings per part (line, then chain) when available. Pure given z_at."""
     line = np.asarray(line, np.float64)[:, :2]
     if len(line) < 2:
         return []
@@ -250,7 +250,7 @@ def bridge_lifts(line, all_bridges, ground_lines, z_at, chain=None, rail_lines=(
     # whole deck ~4.5 m low over BR-343 at Teresina)
     if s[-1] < 2 * APPROACH_MIN_CROSS_M and not chain:
         return []
-    cr = roadsmod._crossings([line], ground_lines)
+    cr = roadsmod._crossings([line], ground_lines) if road_hits is None else list(road_hits[0])
     nr = len(cr)
     if rail_lines:
         cr = cr + roadsmod._crossings([line], list(rail_lines))
@@ -281,11 +281,11 @@ def bridge_lifts(line, all_bridges, ground_lines, z_at, chain=None, rail_lines=(
     # carriageway at the far abutment of its chain counted as a road under it and raised a residential bridge joined
     # to the chain 9.7 m, the trunk deck climbing 10 m in 20 m to it, US-24 near Buena Vista CO)
     more = []
-    for part in (chain or ()):
+    for k, part in enumerate(chain or (), 1):
         part = np.asarray(part, np.float64)[:, :2]
         sp = float(np.hypot(*np.diff(part, axis=0).T).sum())
         pj = (joined_at(part[0], part), joined_at(part[-1], part))
-        for c in roadsmod._crossings([part], list(ground_lines)):
+        for c in roadsmod._crossings([part], ground_lines) if road_hits is None else road_hits[k]:
             a = float(c[1])
             if (a >= APPROACH_MIN_CROSS_M or pj[0]) and (a <= sp - APPROACH_MIN_CROSS_M or pj[1]):
                 more.append(np.asarray(c[2], np.float64))

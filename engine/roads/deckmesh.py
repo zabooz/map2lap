@@ -178,6 +178,15 @@ PAD_WALL_DROP_M = 1.0
 PAD_RIM_STEP_M = 1.0
 
 
+def _arm_to(line, reach):
+    """Vertices of a road arm through reach metres, including its interpolated last point. Pure."""
+    s = np.r_[0., np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
+    if s[-1] <= reach:
+        return line
+    end = np.searchsorted(s, reach)
+    return np.vstack([line[:end], [np.interp(reach, s, col) for col in line.T]])
+
+
 def _goes_straight_on(deck, grounds):
     """Does deck line (k, 2, from its joint) go on within PAD_STRAIGHT_COS from each of grounds (lines from the same
     joint), read over the pad's reach? Pure."""
@@ -255,9 +264,8 @@ def deck_pads(decks, ground_roads, box, ground_fn, own=True, bridges=None):
             for at in (0, -1):
                 if np.hypot(*(line[at] - q)) < PAD_GROUND_M:
                     ln = line if at == 0 else line[::-1]
-                    s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(ln, axis=0).T))]
-                    keep = s <= PAD_REACH_M + 2 * PAD_STEP_M
-                    ln = ln[keep] if keep.sum() >= 2 else ln[:2]
+                    # A map vertex a few mm past the level cut still has a full road beyond it.
+                    ln = densify(_arm_to(ln, PAD_REACH_M + 2 * PAD_STEP_M), PAD_STEP_M)
                     heights = np.asarray(ground_fn(ln), np.float64)
                     if abs(heights[0] - parts[0][1][0]) <= ABUT_GROUND_M:
                         parts.append((ln, heights, spec.width / 2, None, fid, spec))
@@ -311,9 +319,7 @@ def deck_pads(decks, ground_roads, box, ground_fn, own=True, bridges=None):
         for k, (line, _, half, _, fid, spec) in enumerate(parts):
             # Only the part leaving this joint can own a wedge. The same road can
             # loop back here or pass over itself well beyond the reach of the pad.
-            s = np.r_[0., np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
-            stop = np.searchsorted(s, PAD_REACH_M, side="left")
-            local = np.vstack([line[:stop], [np.interp(PAD_REACH_M, s, col) for col in line.T]])
+            local = _arm_to(line, PAD_REACH_M)
             if k < on_decks:
                 material = roadmesh.deck_material(_deck_look(spec)["m"])
             else:

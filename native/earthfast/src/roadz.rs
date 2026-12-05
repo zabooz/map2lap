@@ -179,7 +179,8 @@ fn on_seg(s: &[f64; 4], x: f64, y: f64) -> (f64, f64) {
 /// there; seg (m, 4): the source's segments (ax, ay, bx, by) and segz (m, 2) their end heights (NaN: none); ok (m,):
 /// 1 where a segment may match this road (its level and name agree: the caller's test). Each station takes the
 /// nearest allowed segment within max_d whose direction is within acos(min_cos) of the road's (either way), its height
-/// interpolated there. (z (n,) NaN where none, distance (n,) inf where none.) Ties go to the lower segment index.
+/// interpolated there. A segment with only one measured end can anchor the nearest road station to that end.
+/// (z (n,) NaN where none, distance (n,) inf where none.) Ties go to the lower segment index.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 pub fn roadz_match<'py>(py: Python<'py>, q: PyReadonlyArray2<'py, f64>, qdir: PyReadonlyArray2<'py, f64>,
@@ -217,17 +218,21 @@ pub fn roadz_match<'py>(py: Python<'py>, q: PyReadonlyArray2<'py, f64>, qdir: Py
             if best.1 != usize::MAX {
                 let (z0, z1) = (segz[[best.1, 0]], segz[[best.1, 1]]);
                 let t = best.2;
-                let zz = if z0.is_finite() && z1.is_finite() {
-                    z0 + (z1 - z0) * t
-                } else if z0.is_finite() && t < 0.5 {
-                    z0
-                } else if z1.is_finite() && t >= 0.5 {
-                    z1
-                } else {
-                    f64::NAN
-                };
-                z[i] = zz;
-                dd[i] = if zz.is_finite() { best.0 } else { f64::INFINITY };
+                if z0.is_finite() && z1.is_finite() {
+                    z[i] = z0 + (z1 - z0) * t;
+                    dd[i] = best.0;
+                } else if z0.is_finite() || z1.is_finite() {
+                    // A lone surveyed mouth is one anchor. Repeating it over half the bore
+                    // made a flat shelf and concentrated the entire climb before it at Daluis.
+                    let s = &segs[best.1];
+                    let (ex, ey, height) = if z0.is_finite() { (s[0], s[1], z0) } else { (s[2], s[3], z1) };
+                    let distance = |j| (q[[j, 0]] - ex).hypot(q[[j, 1]] - ey);
+                    let d = distance(i);
+                    if d <= max_d && (i == 0 || d < distance(i - 1)) && (i + 1 == n || d <= distance(i + 1)) {
+                        z[i] = height;
+                        dd[i] = d;
+                    }
+                }
             }
         }
         (z, dd)

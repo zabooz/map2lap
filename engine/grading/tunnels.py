@@ -54,12 +54,13 @@ def approach_fork_heights(by_node, observed):
             edge = p.portals[-1-at]
             if edge is None:
                 continue
-            # Only a fork inside the graded portal footprint needs a shared
-            # surface: one retained plan segment can extend past its reach,
-            # and the joined carriageway has width beyond its centre.
+            # The adjoining roads also grade beyond their connector. Where
+            # their grading reaches the protected portal strip, carry the
+            # shared pavement to the fork. Otherwise the strip ends with a
+            # step mid-carriageway (Guillaumes, 38 m from a tunnel mouth).
             reach = p.half + T_MAX + np.linalg.norm(edge[1] - edge[0]) / 2
             length = np.linalg.norm(np.diff(p.xy, axis=0), axis=1).sum()
-            if length <= reach + VERTEX_STEP + max(q.road_half for q, _, _ in arms):
+            if length <= reach + VERTEX_STEP + max(q.half + T_MAX for q, _, _ in arms if q is not p):
                 approaches.append((p, at))
         if not approaches or any(p.portals[at] is not None or p.abut[at] for p, at, _ in arms):
             continue

@@ -276,8 +276,8 @@ def plan_roads(frame, parts, elev, abut=None, ext=None, pins=None, cuts=True, co
     part's samples (NaN where none) or None: they stand in for the DEM's (roadz.py, on coarse elevation: Grader._obs);
     walls: the mapped walls' lines (k, 2) in the frame near the parts (or a function giving them), for the walls
     between two roads at two levels (_between_cuts), or None: none of those; onto: per part (before, after), does that
-    extension end on a bridge's end (Grader._onto_bridge), or None: none does; across: per part (start, end) (JointFill,
-    side) where both banks of that end's bridge are filled as one (joint_banks), or None: its own fill_abutment. Pure given
+    extension end on a bridge's end (Grader._onto_bridge), or None: none does; across: per part (start, end) (profile,
+    side) where both banks share a JointFill or AcrossDeckProfile (joint_banks), or None: its own fill_abutment. Pure given
     elev and obs."""
     if not parts:
         return []
@@ -384,7 +384,7 @@ def plan_roads(frame, parts, elev, abut=None, ext=None, pins=None, cuts=True, co
                     jf = joint[int(at_end)]
                     if jf is None:
                         zx = fill_abutment(zx, at_end, fine=fine)
-                    elif not jf[0].signed:
+                    elif not jf[0].signed and not isinstance(jf[0], AcrossDeckProfile):
                         zx = joint_fill(zx, at_end, step, *jf)
         if onto is not None and ABUT_FILL_ON:
             # An extension that runs on to a bridge's end has that bank in its last samples, as an own end has: filled the
@@ -414,6 +414,15 @@ def plan_roads(frame, parts, elev, abut=None, ext=None, pins=None, cuts=True, co
         if pin[1] is not None and not na and not ab[1] and node_heights[1] is None:
             zx = zx.copy()
             zx[-1] = pin[1]
+        # A sub-pixel bridge on unresolved ground is part of the continuous road's
+        # smoothing window. The virtual samples change only the longitudinal profile.
+        for side, entry in enumerate(joint):
+            if ab[side] and entry is not None and isinstance(entry[0], AcrossDeckProfile) and node_heights[side] is None:
+                extra = entry[0].beyond(entry[1], step, 3 * profile_sigma(spec) + step)
+                if side == 0:
+                    zx, nb = np.r_[extra[::-1], zx], len(extra)
+                else:
+                    zx, na = np.r_[zx, extra], len(extra)
         # Curvature and its runoff need the joined-road context too. Computing
         # banking on xy alone puts a partial curvature window at every map
         # segment end, even where the longitudinal profile is continuous.
@@ -878,21 +887,58 @@ def bank_edge(z, step=PROFILE_STEP, tol=ABUT_MIN_FINE_M):
     return None if local is None else (n, float(z[n]), local[1])
 
 
-def joint_banks(near, far, length, step=PROFILE_STEP):
+COARSE_BRIDGE_CELL_M = 30.0  # one cell of the global Copernicus terrain model (dem.Dem.coarse_at)
+
+
+class AcrossDeckProfile:
+    """Terrain sampled outward from each end of a bridge shorter than a coarse elevation cell."""
+    signed = False
+
+    def __init__(self, near, far, length, step):
+        self.banks = (near, far)
+        self.length = length
+        self.step = step
+
+    def beyond(self, side, step, reach):
+        """Heights every step metres across the span and onto its other approach up to reach. Pure."""
+        other = self.banks[1 - side]
+        arc = np.r_[0., self.length + self.step * np.arange(len(other))]
+        d = np.arange(step, min(reach, arc[-1]) + 1e-6, step)
+        return np.interp(d, arc, np.r_[self.banks[side][0], other])
+
+
+def joint_banks(near, far, length, step=PROFILE_STEP, coarse=False):
     """Shared profile of a single deck (length m) and the near and far roads sampled outward every step m.
-    A deck running against both outer roads takes their through grade. Otherwise keep the stream-bank fill. Pure."""
+    Continue the approach smoothing over an unresolved short crest or hollow. A deck running against
+    both outer roads takes their through grade. Otherwise keep the stream-bank fill. Pure."""
     near, far = np.asarray(near, np.float64), np.asarray(far, np.float64)
     L = float(length)
     if L <= 0.0 or (min(len(near), len(far)) - 1) * step < ABUT_FAR_M:
         return None
     if not (np.isfinite(near).all() and np.isfinite(far).all()):
         return None
+    if coarse and L <= COARSE_BRIDGE_CELL_M:
+        # The coarse hillside stands over both approaches. Pinning the two ends of a
+        # short span to one terrain pixel produced a 46% crest at Serra do Rio do Rastro.
+        i = max(1, int(round(ABUT_NEAR_M / step)))
+        if all(z[0] - z[i] > ABUT_STEEP * i * step for z in (near, far)):
+            return AcrossDeckProfile(near, far, L, step)
     fn, ff = fill_abutment(near, False, step, fine=True), fill_abutment(far, False, step, fine=True)
     stream = _stream_banks(near, far, L, step, fn, ff)
     if stream is not None:
         fn = joint_fill(near, False, step, stream, 0)
         ff = joint_fill(far, False, step, stream, 1)
-    return _through_grade(near, far, L, step, (ff[0] - fn[0]) / L) or stream
+    joint = _through_grade(near, far, L, step, (ff[0] - fn[0]) / L) or stream
+    if joint is None and coarse and L <= COARSE_BRIDGE_CELL_M:
+        # A DEM pixel can sample the stream bed at both ends of a short bridge.
+        # If both banks lie below the road chord one pixel beyond each end, carry
+        # the smoothing window across the deck instead of pinning it in the bed.
+        i = min(len(near) - 1, len(far) - 1, max(1, round(COARSE_BRIDGE_CELL_M / step)))
+        d = i * step
+        chord = np.interp([0., L], [-d, L + d], [near[i], far[i]])
+        if np.all(chord - [near[0], far[0]] > ABUT_MIN_M):
+            return AcrossDeckProfile(near, far, L, step)
+    return joint
 
 
 def _through_grade(near, far, length, step, deck_grade):
