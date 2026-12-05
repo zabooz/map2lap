@@ -35,13 +35,13 @@ them. A build's log: out/build_<name>.log.
 
     .venv\\Scripts\\python.exe tools\\measure.py --all --build                      # the short test tracks built again
     .venv\\Scripts\\python.exe tools\\measure.py --long --build                     # ... the long ones
-    .venv\\Scripts\\python.exe tools\\measure.py rechberg_test --build              # one of them
-    .venv\\Scripts\\python.exe tools\\measure.py rechberg_test --from 70 --to 120   # a section, every spot
-    .venv\\Scripts\\python.exe tools\\measure.py rechberg_test --profile --from 78 --to 118    # its surfaces apart
-    .venv\\Scripts\\python.exe tools\\measure.py rechberg_test --surface --from 78 --to 118    # its physics (1ROAD, 1GRASS)
-    .venv\\Scripts\\python.exe tools\\measure.py rechberg_test --install            # into AC, to drive it
-    .venv\\Scripts\\python.exe tools\\measure.py rechberg_test --kn5                # the tiles' parts of --build on into AC, not built again
-    .venv\\Scripts\\python.exe tools\\measure.py rechberg_test --walls              # ground in front of its walls' cut lines
+    .venv\\Scripts\\python.exe tools\\measure.py transfagarasan --build              # one of them
+    .venv\\Scripts\\python.exe tools\\measure.py transfagarasan --from 21162 --to 21188   # a section, every spot
+    .venv\\Scripts\\python.exe tools\\measure.py transfagarasan --profile --from 21162 --to 21188    # its surfaces apart
+    .venv\\Scripts\\python.exe tools\\measure.py transfagarasan --surface --from 21162 --to 21188    # its physics (1ROAD, 1GRASS)
+    .venv\\Scripts\\python.exe tools\\measure.py transfagarasan --install            # into AC, to drive it
+    .venv\\Scripts\\python.exe tools\\measure.py transfagarasan --kn5                # the tiles' parts of --build on into AC, not built again
+    .venv\\Scripts\\python.exe tools\\measure.py transfagarasan --walls              # ground in front of its walls' cut lines
     .venv\\Scripts\\python.exe tools\\measure.py a2_test                            # any track built before
     ... --reference    save the values as the new reference in test_tracks.json (the state a change is compared with)
     .venv\\Scripts\\python.exe tools\\measure.py griffen_bruecke_test --holes       # the gaps in the ground, whole corridor

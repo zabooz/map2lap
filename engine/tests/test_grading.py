@@ -641,24 +641,29 @@ class JointBanksTest(unittest.TestCase):
     def test_too_short_an_approach_to_read_its_grade(self):
         self.assertIsNone(grading.joint_banks(self.side(-1), self.side(1)[:10], self.L))
 
+    def test_missing_outer_road_sample_cannot_set_a_grade_on_both_banks(self):
+        near, far = self.side(-1, False), self.side(1, False)
+        near[0] += 2.
+        far[-3] = np.nan
+        self.assertIsNone(grading.joint_banks(near, far, self.L))
+
 
 class JointBanksAnyElevationTest(unittest.TestCase):
     """Both banks are filled as one stretch whatever the elevation's resolution: on the coarse model each bank filled on
     its own left the Transfăgărășan's 10 m deck at 21173 m between a +20 % approach 2.5 m over the road's line and one
     1.8 m under it, and the deck laid between them fell at 74 % (19 G)."""
 
-    def ends(self, coarse):
-        L = JointBanksTest.L
+    def road_ends(self, coarse, L, elev):
         whole = 400.0 + L
         f = features([[(-200, 0), (L + 200, 0)]], ["tertiary"],
                      flags=[(0, "is_bridge", 200.0 / whole, (200.0 + L) / whole)], ids=["road"])
-        g = grading.Grader(FRAME, FakeMD(f), JointBanksTest().elev)
+        g = grading.Grader(FRAME, FakeMD(f), elev)
         read = grading.road_end_reader(g)
         out = []
         with unittest.mock.patch.object(grading._Planner, "_coarse", lambda self, key: coarse):
-            for x, ahead in ((0.0, -1.0), (L, L + 1.0)):
-                la, lo, _ = FRAME.enu_to_geodetic(np.array([x, ahead]), np.zeros(2), 0.0)
-                out.append(read(la, lo)[0] - grading.ROAD_LIFT)
+            for x in (0.0, L):
+                la, lo, _ = FRAME.enu_to_geodetic(np.array([x, x + 1.0]), np.zeros(2), 0.0)
+                out.append(read(la, lo))
         return out
 
     def test_both_ends_on_the_joint_curve(self):
@@ -667,7 +672,25 @@ class JointBanksAnyElevationTest(unittest.TestCase):
         curve = grading.profiles._hermite(np.array([0.0, t.L]), *jf.curve)
         for coarse in (False, True):
             with self.subTest(coarse=coarse):
-                np.testing.assert_allclose(self.ends(coarse), curve, atol=0.05)
+                ends = self.road_ends(coarse, t.L, t.elev)
+                np.testing.assert_allclose([z - grading.ROAD_LIFT for z, _ in ends], curve, atol=0.05)
+
+    def test_high_bank_yields_to_the_grade_of_both_roads(self):
+        # A hillside biases one bank upward and the other down. On a gentle road a deck can
+        # run backwards even below the vertical acceleration limit for the old stream-bank fill.
+        for L, grade, bias in ((10., .12, 2.5), (32., .02, .45), (32., -.02, .45)):
+            def elev(la, lo):
+                x, _, _ = FRAME.geodetic_to_enu(la, lo, np.zeros_like(la))
+                error = np.maximum(1 - np.abs(x) / 30., 0.) - np.maximum(1 - np.abs(x - L) / 30., 0.)
+                return 100. + grade * x + np.sign(grade) * bias * error
+
+            for coarse in (False, True):
+                with self.subTest(length=L, grade=grade, coarse=coarse):
+                    (z0, g0), (z1, g1) = self.road_ends(coarse, L, elev)
+                    deck = roads.tangent_profile(np.arange(L + 1), z0, z1, g0, g1)
+                    np.testing.assert_allclose([z0, z1], grading.ROAD_LIFT + np.array([100., 100. + grade * L]),
+                                               atol=0.05)
+                    np.testing.assert_allclose(np.diff(deck), grade, atol=0.01)
 
 
 class JointBanksPlannerTest(unittest.TestCase):

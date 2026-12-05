@@ -1,7 +1,7 @@
 """Measure tunnel faults in a retained Map2Lap OBJ build.
 
     .venv\\Scripts\\python.exe tools\\measure_tunnels.py griffen_bruecke_test
-    .venv\\Scripts\\python.exe tools\\measure_tunnels.py weblinger_guertel_test --json out/tunnels.json
+    .venv\\Scripts\\python.exe tools\\measure_tunnels.py transfagarasan --json out/tunnels.json
 
 The entrance and crossing checks read the build's retained road chunks and OBJ meshes. Joint rise also reads the
 original elevation data from the local map cache. No track is built or installed. The six tunnel categories and their

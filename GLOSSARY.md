@@ -317,8 +317,8 @@ _Avoid_: ramp, lead-in
 
 **Bank fill**:
 An approach's last metres that the elevation shows down a stream's or valley's bank at a bridge's end, filled up to the
-road's grade (`grading.fill_abutment`). At a single bridge whose two filled ends would give the deck an S, both banks are
-filled as one curve between the measured road on either side (`grading.joint_banks`).
+road's grade (`grading.fill_abutment`). At a single bridge the banks can share a curve, or be cut and filled to the grade
+between the outer roads when the deck would run against both approaches (`grading.joint_banks`).
 
 **Portal**:
 The mouth of a tunnel.

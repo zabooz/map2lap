@@ -5,7 +5,7 @@ and regional code shows as never run, since the test tracks' map data is cached 
 
     .venv\\Scripts\\python.exe tools\\coverage.py run                      # the short test tracks: ~10 min
     .venv\\Scripts\\python.exe tools\\coverage.py run --long               # all: an hour and more
-    .venv\\Scripts\\python.exe tools\\coverage.py run stausee_kreuzung_test
+    .venv\\Scripts\\python.exe tools\\coverage.py run perth_tonkin_morley_test
     .venv\\Scripts\\python.exe tools\\coverage.py report [--min 40]        # modules / functions never run
     .venv\\Scripts\\python.exe tools\\coverage.py report --module grading/planner.py   # one module, per function
 

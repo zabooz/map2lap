@@ -25,7 +25,7 @@ os.environ["MAP2LAP_STRICT"] = "1"     # (a mesh not entered in track.objectlist
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))     # (the project folder)
 TESTS = os.path.join(HERE, "engine", "tests")
-TRACK = "stausee_kreuzung_test"     # the shortest test track: a few tiles, under a minute when its grading is cached
+TRACK = "perth_tonkin_morley_test"
 FILE_TIMEOUT_S = 900                # s per test file: the slowest take about a minute; past this it hangs
 BUILD_TIMEOUT_S = 1800
 

@@ -256,8 +256,8 @@ ABUT_SHORT_SAMPLES = 3      # samples of a short profile's far half: the fewest 
 # both grades (roads.BridgeProfiles._tangent) carries an S over its few metres: Bielska near Międzybrodzie (an 8.1 m deck
 # between 5 % and 7.5 %, its ends 2.4 cm apart: 1.9 G at 100 km/h over a closed joint), Isterdalsvegen near Rauma (5.6 m
 # between 9.5 % and 8.4 %, ends 25 cm apart: 2.1 G). Filled as one stretch, the cubic between the measured road at both
-# banks' edges, both ends lie on one curve. Only where the per-bank ends ask the deck for an S of JOINT_MIN_G or more:
-# a crest or sag the approaches agree on asks almost none and keeps each bank's fill.
+# banks' edges, both ends lie on one curve. JOINT_MIN_G selects this stream fill. When the deck would reverse the
+# grade of both outer roads, joint_banks joins those roads across the hillside even at lower vertical acceleration.
 JOINT_FILL_ON = os.environ.get("BNE_JOINT_FILL", "on") != "off"
 JOINT_MIN_G = 0.5           # G at JOINT_V_KMH of that S at the deck's ends (measure.py's limit: a radius of 157 m); the
                             # +8 / -8 % crest over a 50 m overpass near Grafenstein asks 0.04, Bielska's deck 3.4

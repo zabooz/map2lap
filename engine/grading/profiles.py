@@ -348,6 +348,15 @@ def plan_roads(frame, parts, elev, abut=None, ext=None, pins=None, cuts=True, co
         nb, na = len(before), len(after)
         zx = zall[k:k + nb + len(xy) + na]
         k += nb + len(xy) + na
+        ab = tuple(map(bool, abut[j])) if ABUT_FILL_ON and abut is not None else (False, False)
+        joint = across[j] if across is not None else (None, None)
+        # A hillside can bias either road end. Correct the terrain samples first so a surveyed
+        # road or a connected tunnel floor still supplies its own heights on this approach.
+        for side, entry in enumerate(joint):
+            if ab[side] and entry is not None and entry[0].signed:
+                own = slice(nb, nb + len(xy))
+                zx = zx.copy()
+                zx[own] = joint_fill(zx[own], bool(side), step, *entry)
         lows = portal_lows.get(ids[j], ()) if isinstance(portal_lows, dict) else portal_lows
         if isinstance(portal_lows, dict) and (lows or any(source is not None for source in sources)):
             zx = _connected_heights(zx, xy, before, after, spec, obs, lows, sources, 3 * profile_sigma(spec) + step)
@@ -362,9 +371,7 @@ def plan_roads(frame, parts, elev, abut=None, ext=None, pins=None, cuts=True, co
                 extended = np.concatenate((before, xy, after)) if nb or na else xy
                 floor = roadsmod.approach_heights(extended, lows)
                 zx = np.where(np.isfinite(floor), floor, zx)
-        ab = (False, False)
-        if abut is not None and ABUT_FILL_ON:
-            ab = (bool(abut[j][0]), bool(abut[j][1]))
+        if any(ab):
             if ab[0] and nb:            # (no extension past an end onto a bridge: its fill is the part's own)
                 zx, nb = zx[nb:], 0
             if ab[1] and na:
@@ -374,8 +381,11 @@ def plan_roads(frame, parts, elev, abut=None, ext=None, pins=None, cuts=True, co
             # down the bank, 19 %, and the deck with it, 5 G where it reached the junction: Rechberg, Carinthia)
             for at_end in (False, True):
                 if ab[int(at_end)]:
-                    jf = across[j][int(at_end)] if across is not None else None
-                    zx = joint_fill(zx, at_end, step, *jf) if jf is not None else fill_abutment(zx, at_end, fine=fine)
+                    jf = joint[int(at_end)]
+                    if jf is None:
+                        zx = fill_abutment(zx, at_end, fine=fine)
+                    elif not jf[0].signed:
+                        zx = joint_fill(zx, at_end, step, *jf)
         if onto is not None and ABUT_FILL_ON:
             # An extension that runs on to a bridge's end has that bank in its last samples, as an own end has: filled the
             # same, they stay in the smoothing so the parts still meet. Left in, a road split at a junction 18 m short of its
@@ -824,7 +834,7 @@ def fill_abutment(z, at_end, step=PROFILE_STEP, fine=False):
 # Both banks of a single bridge filled as one stretch (settings JOINT_*). JointFill: the deck's length, the m of bank
 # filled at its start and at its end, and the cubic (a, b, za, zb, ga, gb) between the banks' edges on the deck's axis:
 # arc 0 at the deck's start, length at its end, heights absolute, grades along the deck.
-JointFill = namedtuple("JointFill", "length edges curve")
+JointFill = namedtuple("JointFill", "length edges curve signed", defaults=(False,))
 
 
 def _hermite(s, a, b, za, zb, ga, gb):
@@ -869,16 +879,54 @@ def bank_edge(z, step=PROFILE_STEP, tol=ABUT_MIN_FINE_M):
 
 
 def joint_banks(near, far, length, step=PROFILE_STEP):
-    """Both banks of a single bridge (deck length m) filled as one stretch where filled each on its own (fill_abutment
-    on lidar) its ends ask the deck for an S of JOINT_MIN_G or more. near, far: the raw samples every step m from the
-    deck's start and from its end outward along their approaches, ABUT_FAR_M of each at least. The JointFill, or None
-    where each bank keeps its own fill: none filled, an S under JOINT_MIN_G (a crest or sag both approaches agree on),
-    a road too short to read its grade past its bank. Pure."""
+    """Shared profile of a single deck (length m) and the near and far roads sampled outward every step m.
+    A deck running against both outer roads takes their through grade. Otherwise keep the stream-bank fill. Pure."""
     near, far = np.asarray(near, np.float64), np.asarray(far, np.float64)
     L = float(length)
     if L <= 0.0 or (min(len(near), len(far)) - 1) * step < ABUT_FAR_M:
         return None
+    if not (np.isfinite(near).all() and np.isfinite(far).all()):
+        return None
     fn, ff = fill_abutment(near, False, step, fine=True), fill_abutment(far, False, step, fine=True)
+    stream = _stream_banks(near, far, L, step, fn, ff)
+    if stream is not None:
+        fn = joint_fill(near, False, step, stream, 0)
+        ff = joint_fill(far, False, step, stream, 1)
+    return _through_grade(near, far, L, step, (ff[0] - fn[0]) / L) or stream
+
+
+def _through_grade(near, far, length, step, deck_grade):
+    """Signed JointFill when the deck with mean deck_grade turns against both outer roads. Pure."""
+    edges, heights, grades = [], [], []
+    for z, direction in ((near, -1), (far, 1)):
+        d = np.arange(len(z)) * step
+        edge = min(d[-1], ABUT_FAR_M + JOINT_LOCAL_M)
+        local = (d >= edge - JOINT_LOCAL_M) & (d <= edge)
+        # Fit relative to a local height so a level road has exactly zero slope even at altitude.
+        datum = z[0]
+        fit = _road_line(d, z - datum, local, np.inf)
+        if fit is None:
+            return None
+        intercept, slope = fit
+        edges.append(edge)
+        heights.append(datum + intercept + slope * edge)
+        grades.append(direction * slope)
+
+    a, b = -edges[0], length + edges[1]
+    through = (heights[1] - heights[0]) / (b - a)
+    g0, g1 = np.sign(through) * np.asarray(grades)
+    if min(g0, g1) <= 0:
+        return None
+    # In the uphill direction the cubic deck's derivative has Bernstein coefficients g0,
+    # 3 * mean - g0 - g1, g1. It goes downhill iff the middle one is below -sqrt(g0*g1).
+    # The 10 m Transfăgărășan deck does this even after both stream banks have been filled.
+    if 3 * np.sign(through) * deck_grade >= g0 + g1 - math.sqrt(g0 * g1):
+        return None
+    return JointFill(length, tuple(edges), (a, b, *heights, through, through), signed=True)
+
+
+def _stream_banks(near, far, L, step, fn, ff):
+    """Common bank-edge cubic where the separate stream fills fn and ff would put an S on the deck. Pure."""
     if fn is near and ff is far:
         return None
     d = np.arange(len(near)) * step
@@ -899,9 +947,7 @@ def joint_banks(near, far, length, step=PROFILE_STEP):
 
 
 def joint_fill(z, at_end, step, jf, side):
-    """The raw profile z (a sample every step m) of a road leading onto a bridge at its first (at_end False) or last
-    sample, its bank (JointFill jf's edges; side 0: the approach at the deck's start, 1: at its end) filled up to jf's
-    cubic, ABUT_MAX_M at most. Returns z itself when nothing is filled. Pure."""
+    """Road samples z every step m, joined at their first or last sample to side 0 or 1 of profile jf. Pure."""
     z = np.asarray(z, np.float64)
     p = z[::-1] if at_end else z
     d = np.arange(len(p)) * step
@@ -910,7 +956,14 @@ def joint_fill(z, at_end, step, jf, side):
         return z
     s = -d[:n] if side == 0 else jf.length + d[:n]
     q = p.copy()
-    q[:n] = np.minimum(np.maximum(p[:n], _hermite(s, *jf.curve)), p[:n] + ABUT_MAX_M)
+    target = _hermite(s, *jf.curve)
+    if jf.signed:
+        # Return to the sampled road over the same stretch that supplied its grade, with
+        # zero change of height and tangent at the outer edge (a hillside above a stream).
+        t = np.clip((jf.edges[side] - d[:n]) / JOINT_LOCAL_M, 0., 1.)
+        q[:n] += np.clip(target - p[:n], -ABUT_MAX_M, ABUT_MAX_M) * t**2 * (3 - 2 * t)
+    else:
+        q[:n] = np.minimum(np.maximum(p[:n], target), p[:n] + ABUT_MAX_M)
     return q[::-1] if at_end else q
 
 def mapped_plan(p, fn):
