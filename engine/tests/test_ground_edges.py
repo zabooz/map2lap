@@ -1,0 +1,90 @@
+"""Wheel support inside neighbouring mountain-road pavements."""
+import os
+import sys
+import unittest
+
+import numpy as np
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import fast
+import grading
+import roads
+
+
+class PavementEdgesTest(unittest.TestCase):
+    def assert_surface(self, plans, terrain, queries, expected):
+        patches = roads.approach_faces([], plans, 2., terrain)
+        x, y = np.meshgrid(np.arange(-8., 10., 2.), np.arange(-8., 18., 2.))
+        xy = np.column_stack((x.ravel(), y.ravel()))
+        vertices = np.column_stack((xy, terrain(xy)))
+        n = len(x[0])
+        a = (np.arange(x.shape[0]-1)[:,None]*n + np.arange(n-1)).ravel()
+        tris = np.vstack((np.c_[a,a+1,a+n+1],np.c_[a,a+n+1,a+n]))
+        new, faces, _ = fast._ef.structure_cut(vertices, tris, np.empty((0,3)), np.empty((0,3)), .5,
+                                               np.empty((0,3)), 4., approaches=patches)
+        surface = np.vstack((vertices, new))[faces]
+        for q, h in zip(queries, expected):
+            hits = []
+            for t in surface:
+                spans = t[1:, :2] - t[0, :2]
+                if abs(np.linalg.det(spans)) < 1e-10:
+                    continue
+                u,v = np.linalg.solve(spans.T,q-t[0,:2])
+                if min(u,v,1-u-v)>=-1e-8:
+                    hits.append(t[0,2]+u*(t[1,2]-t[0,2])+v*(t[2,2]-t[0,2]))
+            self.assertTrue(hits)
+            np.testing.assert_allclose(hits, h, atol=.02)
+
+    def test_banked_switchback_shares_one_id_and_keeps_each_wheel_on_its_leg(self):
+        x=np.arange(-16.,20.,4.)
+        low=np.c_[x,np.full(len(x),.65)]
+        high=np.c_[x[::-1],np.full(len(x),10.65)]
+        plan=grading.Plan(np.vstack((low,high)),np.r_[np.full(len(x),100.),np.full(len(x),109.)],5.,road_half=2.75)
+        plan.rid=73
+        plan.bank=np.r_[np.full(len(x),.05),np.zeros(len(x))]
+        def terrain(p):
+            y=p[:,1]-.65
+            return np.where(y<2.75,100.+.05*y,np.where(y<=7.25,100.+.05*2.75+(y-2.75)*8.8625/4.5,109.))
+        self.assert_surface([plan],terrain,[[0.6,2.7],[.6,8.15]], [100.+.05*2.05,109.])
+
+    def test_secondary_above_service_road_obeys_their_shared_cut(self):
+        x=np.arange(-16.,20.,4.)
+        y=np.full(len(x),.65)
+        cut=np.full((len(x)-1,6),np.nan)
+        cut[:,0]=3.75   # The planner recorded a between-road cut; there is no separate cutting top.
+        upper=grading.Plan(np.c_[x,y],np.full(len(x),1658.5),6.,cut=cut,road_half=5.)
+        lower=grading.Plan(np.c_[x[::-1],y+7.5],np.full(len(x),1655.9),4.,road_half=2.75)
+        upper.rid,lower.rid=1,2
+        def terrain(p):
+            return np.where(p[:,1]<4.40,1658.5,1655.9)
+        self.assert_surface([upper,lower],terrain,[[.8,4.10],[.8,6.0]], [1658.5,1655.9])
+
+    def test_level_or_crossing_roads_do_not_constrain_the_surface(self):
+        x = np.arange(-12., 16., 4.)
+        base = grading.Plan(np.c_[x, x*0.], x*0.+100., 4., road_half=3.)
+        near = grading.Plan(np.c_[x, x*0.+8.], x*0.+100.3, 4., road_half=3.)
+        crossing = grading.Plan(np.c_[x*0.+2., x], x*0.+105., 4., road_half=3.)
+        def no_samples(_):
+            self.fail("there are no parallel road levels to sample")
+        self.assertEqual(len(roads.approach_faces([], [base, near, crossing], 2., no_samples)), 0)
+
+    def test_adjacent_tile_boxes_share_identical_surface_across_the_seam(self):
+        x = np.arange(-37., 39., 3.73)
+        y = np.full(len(x), .65)
+        plans = [grading.Plan(np.c_[x, y], x*.025+100., 4., road_half=2.75),
+                 grading.Plan(np.c_[x, y+10.], x*.025+109., 4., road_half=2.75)]
+        for plan in plans:
+            plan.rid = 42
+        def terrain(xy):
+            return 100.+xy[:,0]*.025+np.clip((xy[:,1]-.65-2.75)/4.5, 0., 1.)*9.
+        def seam(box):
+            triangles = roads.approach_faces([], plans, 2., terrain, box=box).reshape(-1,3,3)
+            crosses = (triangles[:,:,0].min(axis=1)<=0.) & (triangles[:,:,0].max(axis=1)>=0.)
+            return triangles[crosses]
+        left, right = seam((-25., -10., 0., 21.)), seam((0., -10., 25., 21.))
+        self.assertGreater(len(left), 0)
+        np.testing.assert_allclose(left, right, rtol=0., atol=1e-10)
+
+
+if __name__ == "__main__":
+    unittest.main()

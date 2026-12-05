@@ -135,6 +135,10 @@ For AC (`ground.py`, `make_obj.collision_prefix`):
   the source's 1 m repeating BeamNG grass UVs would sample the tile image at unrelated places.
 - A wall between two roads cuts the cells along its cut line apart (`scenery/wallcut.py`): a step at the wall's face. A cut cell
   stays in its cell's object, by the same sample.
+- At a switchback, or beside a road which the grader separates with a mapped wall or a terrain step, the ground
+  follows the graded pavement across each affected wheel path. Where a 2 m terrain triangle projects the other
+  level more than 10 cm into that pavement, the mesh retains the affected part of the road's cross section.
+  The painted surface uses the same triangles. On Irohazaka this also protects two legs of the same map feature.
 - Looks: one texture per tile (`ground_<tx>_<ty>.jpg`, SD 2048 px / HD 4096 px): comic ground, the roads on top in
   BeamNG.Earth's shapes and widths (`surface._road_segments`, `earthfast.paint_lines`). AC samples it repeating, so the
   SD tile fills 1984 px (12.9 cm/px) and its edge pixels repeat 32 px on each side (`ground.GUARD_PX`). Without that ring

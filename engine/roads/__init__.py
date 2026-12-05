@@ -22,7 +22,7 @@ The parts, each importing only the ones above it (tests/test_part_order.py):
 import sys
 import types
 
-from . import style, tags, specs, levels, tiles, walks, decks, bridges, chains, rows, deckmesh, sharedtube, tunnels, walls, build
+from . import style, tags, specs, levels, tiles, walks, decks, bridges, chains, rows, groundedges, deckmesh, sharedtube, tunnels, walls, build
 
 from .style import (
     BUILT, CENTRE, DRAIN, EDGE_DECAL, EDGE_DECAL_AT, EDGE_DECAL_GAP_M, EDGE_LINE, EDGE_LINE_CLASSES, GUTTER,
@@ -43,6 +43,7 @@ from .levels import (
     gallery_parts, ground_parts, level_ranges, lidar_gap_candidates, rule_level_ranges_near, sub_polyline, tunnel_parts,
     tunnel_specs
 )
+from .groundedges import road_edge_faces
 from .rows import end_leg, road_strip_faces, surface_plans
 from .tiles import (
     _chunk, box_gap, box_owns, cells_of_tile, lane_layout, lane_tags, split, tile_bbox, tile_distance, tile_needs,
@@ -91,7 +92,7 @@ class _Package(types.ModuleType):
     only here would change nothing and a test of it would pass without testing."""
 
     def __setattr__(self, name, value):
-        for part in (style, tags, specs, levels, tiles, walks, decks, bridges, chains, rows, deckmesh, sharedtube, tunnels, walls, build,):
+        for part in (style, tags, specs, levels, tiles, walks, decks, bridges, chains, rows, groundedges, deckmesh, sharedtube, tunnels, walls, build,):
             if hasattr(part, name):
                 setattr(part, name, value)
         super().__setattr__(name, value)

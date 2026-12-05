@@ -17,6 +17,7 @@ from .specs import DUAL_ANGLE_DEG, DUAL_MIN_MEDIAN_M, road_specs
 from .levels import PORTAL_EXTEND_MAX_M, TWIN_FRONT_STEP_M, gallery_parts, ground_parts, tunnel_parts, tunnel_specs
 from .tiles import _along, _chunk, split
 from .walks import clip_polyline, densify, extras, simplify
+from .groundedges import road_edge_faces
 from .rows import attach_rows, continuations, end_leg, road_strip_faces
 from .decks import (CONCRETE_WALL_CLASSES, DECK_CURVE_K, SECTION_MIN_M, STACK_STEP_M, TUNNEL_COVER,
                     UNDER_DECK, _EndJoin, cover_roads, portal_cover)
@@ -1174,7 +1175,8 @@ def approach_faces(rows, plans, cell, terrain, keys=None, box=None):
     the terrain triangle reaching it. plans: the grading's plans near the rows (their portals, portal_keys, xy,
     road_half); keys: per row its portal's key (None: any plan's portal within APPROACH_JOIN_M). The ground
     (structurecut.cut) and the marks draped on it (roadmesh.follow_ground) lie on them. Paired carriageways in the
-    tile's box also retain their road planes where one terrain cell spans both. Pure given terrain."""
+    tile's box also retain their road planes where one terrain cell spans both. Ground edges follow the graded
+    pavement where a switchback or a mapped cut separates two road levels. Pure given terrain."""
     surfaces = []
     for i, row in enumerate(rows):
         centre = row[1, :2]
@@ -1221,9 +1223,9 @@ def approach_faces(rows, plans, cell, terrain, keys=None, box=None):
         for k in np.flatnonzero(depths < 0.):
             rear_xy[k] = row[k, :2]
         surfaces.append((row, rear_xy))
-    paired = _paired_ground_faces(plans, cell, terrain, box)
+    ground = np.vstack((_paired_ground_faces(plans, cell, terrain, box), road_edge_faces(plans, cell, terrain, box)))
     if not surfaces:
-        return paired
+        return ground
     points = np.concatenate([xy for _, xy in surfaces])
     rear = np.column_stack([points, terrain(points)]).reshape(-1, 3, 3)
     faces = []
@@ -1232,7 +1234,7 @@ def approach_faces(rows, plans, cell, terrain, keys=None, box=None):
         back[clipped] = row[clipped]
         for k in (0, 1):
             faces.extend((row[k], row[k+1], back[k+1], row[k], back[k+1], back[k]))
-    return np.vstack([np.asarray(faces), paired])
+    return np.vstack([np.asarray(faces), ground])
 
 
 TUNNEL = {"m": "road_asphalt_2lane", "tl": 11.0, "p": 20}     # the road surface in a tunnel (a deck: collides)
