@@ -533,12 +533,12 @@ class TiltingPartsTest(unittest.TestCase):
 class DeckBankTest(unittest.TestCase):
     """roads.BridgeProfiles.deck_bank: the slopes of the roads ending at the deck's ends, run linearly between them."""
 
-    def bank(self, plans):
+    def bank(self, plans, coarse=False):
         bp = roads.BridgeProfiles(FRAME, None, None)
         bp.plans_at = lambda xy: plans
         x = np.arange(0.0, 13.0, 3.0)
         with unittest.mock.patch.object(roads, "_is_simple", lambda f, xy: True), \
-                unittest.mock.patch("railways._coarse_here", lambda f, box: False):
+                unittest.mock.patch("railways._coarse_here", lambda f, box: coarse):
             return bp.deck_bank(np.c_[x, np.zeros(len(x))], 100.0 + 0.08 * x)
 
     def road(self, x, b=None):
@@ -562,6 +562,14 @@ class DeckBankTest(unittest.TestCase):
 
     def test_no_road_at_either_end_is_level(self):
         self.assertIsNone(self.bank([]))
+
+    def test_on_the_coarse_model_too(self):
+        """The roads are banked on the coarse model as well: a level deck stood up to 25 cm off their edges at its
+        joints (Sotschi 6500 m, 7 % across)."""
+        b = self.bank([self.road([-8.0, -4.0, 0.0], 0.07), self.road([12.0, 16.0, 20.0], 0.05)], coarse=True)
+        self.assertIsNotNone(b)
+        self.assertAlmostEqual(float(b[0]), 0.07)
+        self.assertAlmostEqual(float(b[-1]), 0.05)
 
 
 class JointBanksTest(unittest.TestCase):

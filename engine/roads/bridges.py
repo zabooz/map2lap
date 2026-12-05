@@ -1018,8 +1018,9 @@ class BridgeProfiles:
 
     def deck_bank(self, xy, z):
         """A deck part's cross slope at each vertex (m per m toward its left, grading.bank's sense), or None (level):
-        where the elevation is fine, each end's that of the road ending there (grading.end_bank, plans_at), run
-        linearly between the ends; an end no road ends at (a joint over the valley) takes the other's.
+        each end's that of the road ending there (grading.end_bank, plans_at), run linearly between the ends; an end no
+        road ends at (a joint over the valley) takes the other's. On the coarse model too: its roads are banked as well,
+        and a level deck stood up to 25 cm off their edges at its joints (Sotschi 6500 m, 7 % across).
         The road and the deck meet at one point of the map, so they take one cross slope there. Read off the graded
         ground past the end instead, a level road on an 8 % grade read -2 % and stood 9 cm under the deck's edge at the
         joint, and the test of whether that ground was the road's took the grade for a gap past 6 %: the deck's other
@@ -1037,8 +1038,7 @@ class BridgeProfiles:
         if not _is_simple(self.frame, xy):          # (a junction's bridge: level across)
             cache[key] = None
             return None
-        import railways
-        if self.plans_at is not None and not railways._coarse_here(self.frame, (*xy.min(0), *xy.max(0))):
+        if self.plans_at is not None:
             plans = self.plans_at(xy[[0, -1]])
             ends = [grading.end_bank(plans, xy[0], xy[1] - xy[0]), grading.end_bank(plans, xy[-1], xy[-1] - xy[-2])]
             if ends[0] is None:
