@@ -1,12 +1,13 @@
 """Measure built tracks: what a car feels along the driving line, compared with the reference values of the test tracks.
 
 Measured is the top driving surface (terrain `*_ground_*` or bridge deck `1ROAD_deck*`) every 1 m along the route,
-on the line and across at -2..+2 m (per lane the surface closest to the previous one: a bridge above doesn't count):
+on the line and across the carriageway's whole width, a lane every 1 m up to LANE_EDGE_M inside its edges (-2..+2 m where
+no visible carriageway is found; per lane the surface closest to the previous one: a bridge above doesn't count):
 - G: vertical acceleration at 100 km/h (x 6.25 for 250 km/h); metres above 0.5 G on the line and in any of the lanes
   (a 10 cm step along the road gives ~2 G).
 - Transitions: terrain <-> bridge deck on the line, with the step and the G there.
 - Edges across: where the surface deviates from its cross slope by more than EDGE_M from one metre to the next
-  (second difference: a slope doesn't count, a step does), -2..+2 m.
+  (second difference: a slope doesn't count, a step does), across those lanes.
 - Across the carriageway: its whole width (the visible asphalt or deck around the line, up to WIDTH_MAX_M each side),
   where the driving surface under it lies more than EDGE_M off a straight line across (one side sunk or raised).
 - Ground over a deck: terrain points standing more than OVER_DECK_M above a deck over them, on the carriageway along the
@@ -55,6 +56,7 @@ stand on, and sorts each gap by whether a car gets there:
 - unreachable: up a slope or behind walls: seen through at most.
 """
 import argparse
+import functools
 import glob
 import json
 import os
@@ -67,7 +69,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))     # (the project folder)
 sys.path.insert(0, os.path.join(HERE, "src"))
 from app import named, settings, trackcode, version  # noqa: E402
-from track import obj_to_kn5, parallel  # noqa: E402
+from track import kn5, obj_to_kn5, parallel  # noqa: E402
 import testbuild  # noqa: E402
 
 os.environ["MAP2LAP_STRICT"] = "1"     # (a mesh not entered in track.objectlist stops a build here, at a user's it is a line in the log)
@@ -76,11 +78,14 @@ TEST_TRACKS = os.path.join(HERE, "tools", "test_tracks.json")
 BUILD_JOBS = 3          # short test tracks built at a time
 ROUTE_FILES = ("map2lap_route.txt", "ac_export_route.txt")     # (data/ of the track; the second: older builds)
 CELL_M = 20.0           # m: grid the triangles are sorted into for the lookup
-ACROSS_M = (-2, -1, 0, 1, 2)   # m across the route: the two lanes around the line (wider would hit kerbs)
+ACROSS_M = (-2, -1, 0, 1, 2)   # m across the route where no carriageway is found (no visible asphalt): the lanes around the line
+ROAD_WINDOW_M = 25      # m before and after over which the route's carriageway width is the median (route_road)
+LANE_EDGE_M = 0.5       # m inside the carriageway's outermost points (WIDTH_STEP_M apart) the outer lanes keep: off the kerb
 EDGE_M = 0.10           # m step against the cross slope between neighbouring points 1 m apart
 WIDTH_MAX_M = 15.0      # m each side of the line the carriageway is looked for
 WIDTH_STEP_M = 0.5      # m between the points across it
 PAINT = ("nocol_road_asphalt", "1ROAD_deck")    # (the visible carriageway: road asphalt, bridge decks)
+STITCH = "1ROAD_stitch_"  # an Auto-Stitch surface (app/autostitch.py), written into the kn5 only
 FLOOR = "1WALL_deck_con"    # a tunnel's floor slab (its top: the surface a car drives on in the tube)
 G_LIMIT = 0.5           # G at 100 km/h
 V = 100 / 3.6
@@ -147,37 +152,78 @@ def area_reference(track):
     return area_part_counts(parts)
 
 
-def _surfaces(track, box):
+def _surfaces(track, box, installed=False):
     """Triangles (n, 3, 3) of the driving surfaces in box (x0, z0, x1, z1), per triangle: is it a bridge deck, and its
     object's name. (A tunnel's floor slab counts by its top faces: without it the lane in a tube read the hill over it,
     30 G spikes.)"""
-    return _track_parts(track, box)[0]
+    return _track_parts(track, box, installed)[0]
 
 
-def _track_parts(track, box):
-    """All that a track's measuring needs from its OBJ parts in box (x0, z0, x1, z1), in one read of each file (reading them is
-    most of a short track's measuring): (_surfaces' three, _paint's, _terrain_points'). Only these are kept of a file."""
-    tris, deck, names, paint, ground = [], [], [], [], []
-    for p in tile_files(track, box):
-        for name, (_m, P, _UV, T) in obj_to_kn5.read_obj(p).items():
-            d = name.startswith("1ROAD_deck")
-            floor = name.startswith(FLOOR)
-            if name.startswith(PAINT):
-                paint.append(_in_box(P[T], box))
-            if "_ground_" in name and len(T):
-                v = P[np.unique(T)]
-                ground.append(v[(v[:, 0] >= box[0]) & (v[:, 0] <= box[2]) & (v[:, 2] >= box[1]) & (v[:, 2] <= box[3])])
-            if "_ground_" not in name and not d and not floor:
+def surface_kind(name):
+    """What an object is to the measuring, by its name (OBJ part or kn5 mesh alike): (a driving surface, a bridge deck, a
+    tunnel's floor slab, the visible carriageway). An Auto-Stitch surface (1ROAD_stitch_*, only in a kn5) is its road's
+    own, over ground and deck alike: the source faces it replaced have no area left. Pure."""
+    deck = name.startswith("1ROAD_deck")
+    floor = name.startswith(FLOOR)
+    stitch = name.startswith(STITCH)
+    return ("_ground_" in name or deck or floor or stitch, deck, floor, name.startswith(PAINT) or stitch)
+
+
+@functools.lru_cache(maxsize=2)
+def _kn5_scan(path, _mtime):
+    return kn5.scan(path)
+
+
+def installed_kn5(track):
+    """The kn5 AC drives of track (its folder in AC's tracks)."""
+    return os.path.join(settings.ac_path(), "content", "tracks", track, track + ".kn5")
+
+
+def _objects(track, box, installed=False):
+    """(name, vertices (k, 3: AC x, height, AC z), triangles (m, 3)) of the objects that can lie in box (x0, z0, x1,
+    z1): the build's OBJ parts (out/tracks/<track>), or with installed the kn5 in AC: what a car drives there, Auto-Stitch
+    and an Editor's Save included (its meshes in the OBJ parts' frame, the converter writes them unmoved)."""
+    if not installed:
+        for p in tile_files(track, box):
+            for name, (_m, P, _UV, T) in obj_to_kn5.read_obj(p).items():
+                yield name, P, T
+        return
+    path = installed_kn5(track)
+    scan = _kn5_scan(path, os.stat(path).st_mtime_ns)
+    with open(path, "rb") as f:
+        for mesh in scan["meshes"]:
+            if not any(surface_kind(mesh["name"])):
                 continue
-            t = P[T]
-            c = t.mean(1)
-            keep = (c[:, 0] >= box[0]) & (c[:, 0] <= box[2]) & (c[:, 2] >= box[1]) & (c[:, 2] <= box[3])
-            if floor:               # (the slab's top: faces looking up, not its sides or underside)
-                n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
-                keep &= n[:, 1] > 0.7 * np.linalg.norm(n, axis=1)
-            tris.append(t[keep])
-            deck.append(np.full(int(keep.sum()), d))
-            names.append(np.full(int(keep.sum()), name, object))
+            c, r = np.asarray(mesh["center"], np.float64), float(mesh["radius"])
+            if c[0] + r < box[0] or c[0] - r > box[2] or c[2] + r < box[1] or c[2] - r > box[3]:
+                continue
+            v, t = kn5.mesh_arrays(f, mesh)
+            yield mesh["name"], v["pos"].astype(np.float64), t.astype(np.int64)
+
+
+def _track_parts(track, box, installed=False):
+    """All that a track's measuring needs from its OBJ parts (or installed kn5: _objects) in box (x0, z0, x1, z1), in one
+    read of each file (reading them is most of a short track's measuring): (_surfaces' three, _paint's,
+    _terrain_points'). Only these are kept of a file."""
+    tris, deck, names, paint, ground = [], [], [], [], []
+    for name, P, T in _objects(track, box, installed):
+        surface, d, floor, painted = surface_kind(name)
+        if painted:
+            paint.append(_in_box(P[T], box))
+        if "_ground_" in name and len(T):
+            v = P[np.unique(T)]
+            ground.append(v[(v[:, 0] >= box[0]) & (v[:, 0] <= box[2]) & (v[:, 2] >= box[1]) & (v[:, 2] <= box[3])])
+        if not surface:
+            continue
+        t = P[T]
+        c = t.mean(1)
+        keep = (c[:, 0] >= box[0]) & (c[:, 0] <= box[2]) & (c[:, 2] >= box[1]) & (c[:, 2] <= box[3])
+        if floor:               # (the slab's top: faces looking up, not its sides or underside)
+            n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+            keep &= n[:, 1] > 0.7 * np.linalg.norm(n, axis=1)
+        tris.append(t[keep])
+        deck.append(np.full(int(keep.sum()), d))
+        names.append(np.full(int(keep.sum()), name, object))
     surfaces = (np.concatenate(tris), np.concatenate(deck), np.concatenate(names)) if tris else \
         (np.zeros((0, 3, 3)), np.zeros(0, bool), np.zeros(0, object))
     return (surfaces, np.concatenate(paint) if paint else np.zeros((0, 3, 3)),
@@ -231,6 +277,52 @@ def _across(T3, D, P3, px, pz, nx, nz, h):
     return warp, width, lo, hi
 
 
+def lanes_across(hits, on, offsets, line):
+    """The lanes' heights (k, n): hits (_heights of the k offsets' points, lane after lane, n each), on (k, n: lane_mask),
+    line (n,): the line's heights. Out from the line, each lane per point on the surface closest to the next lane inward
+    (_lane's near): on a banked deck 4-5 m out the ground under it lay nearer the line's height than the deck (Sotschi
+    12035 m, 8 % across), and a lane that came onto the deck on the ground kept to it under the deck. Pure."""
+    offsets = np.asarray(offsets)
+    k, n = on.shape
+    none = (np.zeros(0), np.zeros(0, bool))
+    H = np.full((k, n), np.nan)
+    for j in np.argsort(np.abs(offsets), kind="stable"):
+        w = offsets[j]
+        inner = np.flatnonzero(offsets == w - np.sign(w)) if w else []
+        near = H[inner[0]] if len(inner) else line
+        H[j] = _lane([hits[j * n + i] if on[j, i] else none for i in range(n)], near=near)[0]
+    return H
+
+
+def route_road(lo, hi, half=ROAD_WINDOW_M):
+    """The route's own carriageway (lo, hi (n,) per metre: _across' outermost points, 0 where none): each side no wider
+    than its median over half m before and after (the metres where one was found). Where a side road or a lay-by joins,
+    the visible asphalt widens for a few metres (Sotschi 3467-3474 m: 5.5 to 9 m, the side road falling away 27 %
+    across): lanes out there measured that road, not the route's. A road that grows wider for good is followed after
+    half m. Pure."""
+    lo, hi = np.asarray(lo, np.float64), np.asarray(hi, np.float64)
+    found = hi - lo > 0
+    out_lo, out_hi = lo.copy(), hi.copy()
+    for i in np.flatnonzero(found):
+        a, b = max(i - half, 0), i + half + 1
+        f = found[a:b]
+        out_lo[i] = max(lo[i], float(np.median(lo[a:b][f])))
+        out_hi[i] = min(hi[i], float(np.median(hi[a:b][f])))
+    return out_lo, out_hi
+
+
+def lane_mask(offsets, lo, hi):
+    """Which of offsets (k, m across the line, 1 m apart) lie on the carriageway at each metre (lo, hi (n,): its outermost
+    points, _across; both 0 where none was found): (k, n) bool. On it, LANE_EDGE_M inside those points: a lane at a fixed
+    -2..+2 m left a wide road's outer metres unmeasured (Sotschi's 11 m trunk road: 25 cm steps at a deck's joint 4.5 m
+    off the line) and ran onto a narrow one's verge. Where none was found, ACROSS_M. Pure."""
+    w = np.asarray(offsets, np.float64)[:, None]
+    lo, hi = np.asarray(lo, np.float64)[None], np.asarray(hi, np.float64)[None]
+    found = hi - lo > 0
+    on = (w >= lo + LANE_EDGE_M - 1e-9) & (w <= hi - LANE_EDGE_M + 1e-9)
+    return np.where(found, on, np.isin(w, ACROSS_M))
+
+
 def _heights(T3, D, qx, qz):
     """Per query point every driving surface below it: a list of (heights, is deck)."""
     cx, cz = T3[:, :, 0].mean(1), T3[:, :, 2].mean(1)
@@ -267,16 +359,19 @@ def _heights(T3, D, qx, qz):
     return out
 
 
-def _lane(hits):
-    """The surface along a lane: per point the one closest to the previous (at first the lowest; more than 0.5 m
-    higher only counts if nothing lies below). (heights, is deck), NaN where there is none."""
+def _lane(hits, near=None):
+    """The surface along a lane: per point the one closest to near (n,) where given and known (the next lane inward:
+    lanes_across), else the one closest to the previous (at first the lowest; more than 0.5 m higher only counts if
+    nothing lies below: a bridge above doesn't count). (heights, is deck), NaN where there is none."""
     h = np.full(len(hits), np.nan)
     dk = np.zeros(len(hits), bool)
     last = None
     for k, (z, d) in enumerate(hits):
         if not len(z):
             continue
-        if last is None:
+        if near is not None and np.isfinite(near[k]):
+            i = int(np.argmin(np.abs(z - near[k])))
+        elif last is None:
             i = int(np.argmin(z))
         else:
             under = np.flatnonzero(z <= last + 0.5)
@@ -286,10 +381,11 @@ def _lane(hits):
     return h, dk
 
 
-def _route(track):
-    """The route in AC coordinates (x east, z = -north): from the build's anchor.json, else the track folder in AC."""
+def _route(track, installed=False):
+    """The route in AC coordinates (x east, z = -north): from the build's anchor.json, else (and with installed) the track
+    folder in AC."""
     anchor = os.path.join(HERE, "out", "tracks", track, "tiles", "anchor.json")
-    if os.path.exists(anchor):
+    if not installed and os.path.exists(anchor):
         with open(anchor, encoding="utf-8") as f:
             xy = np.asarray(json.load(f).get("route") or [], np.float64)
         if len(xy):
@@ -492,12 +588,12 @@ def pad_triangles(T3, D):
     return out
 
 
-def report_profile(track, start, end, step=1.0, across=PROFILE_LANES):
+def report_profile(track, start, end, step=1.0, across=PROFILE_LANES, installed=False):
     """A stretch's surfaces apart: per lane (across: m off the line, + right) deck and ground in cm against the straight
     grade between its ends (">": the ground over the deck; "p": that deck surface is a junction pad), then the line as
     ridden: its height, slope per metre, surface."""
     across = tuple(sorted(set(across) | {0.0}))
-    route = _route(track)
+    route = _route(track, installed)
     S = np.r_[0.0, np.cumsum(np.hypot(*np.diff(route, axis=0).T))]
     start, end = start or 0.0, min(end or S[-1], S[-1])
     ss = np.arange(start, end + 1e-6, step)
@@ -509,8 +605,9 @@ def report_profile(track, start, end, step=1.0, across=PROFILE_LANES):
     # (the line ridden from a run-up: started on a deck, _lane would take what lies under it)
     up = np.arange(max(start - PROFILE_RUN_UP_M, 0.0), start, step)
     ux, uz = np.interp(up, S, route[:, 0]), np.interp(up, S, route[:, 1])
-    T3, D, _N = _surfaces(track, (min(px.min(), ux.min(initial=px.min())) - 30, min(pz.min(), uz.min(initial=pz.min())) - 30,
-                              max(px.max(), ux.max(initial=px.max())) + 30, max(pz.max(), uz.max(initial=pz.max())) + 30))
+    box = (min(px.min(), ux.min(initial=px.min())) - 30, min(pz.min(), uz.min(initial=pz.min())) - 30,
+           max(px.max(), ux.max(initial=px.max())) + 30, max(pz.max(), uz.max(initial=pz.max())) + 30)
+    T3, D, _N = _surfaces(track, box, installed)
     hits = {w: _heights(T3, D, px + nx * w, pz + nz * w) for w in across}
     P = pad_triangles(T3, D)
     pad_hits = {w: _heights(T3, P, px + nx * w, pz + nz * w) for w in across}
@@ -551,10 +648,10 @@ def report_profile(track, start, end, step=1.0, across=PROFILE_LANES):
         last = slope
 
 
-def report_surface(track, start, end, step=1.0):
+def report_surface(track, start, end, step=1.0, installed=False):
     """A stretch's physics: per run of metres the object under the line (on the surface the line rides) and the
     prefixes across it at PROFILE_LANES."""
-    route = _route(track)
+    route = _route(track, installed)
     S = np.r_[0.0, np.cumsum(np.hypot(*np.diff(route, axis=0).T))]
     start, end = start or 0.0, min(end or S[-1], S[-1])
     ss = np.arange(start, end + 1e-6, step)
@@ -563,7 +660,7 @@ def report_surface(track, start, end, step=1.0):
     tz = np.interp(ss + 1, S, route[:, 1]) - np.interp(ss - 1, S, route[:, 1])
     tn = np.maximum(np.hypot(tx, tz), 1e-9)
     nx, nz = -tz / tn, tx / tn
-    T3, D, N = _surfaces(track, (px.min() - 30, pz.min() - 30, px.max() + 30, pz.max() + 30))
+    T3, D, N = _surfaces(track, (px.min() - 30, pz.min() - 30, px.max() + 30, pz.max() + 30), installed)
     line, _d = _lane(_heights(T3, D, px, pz))
     rows = [names_at(T3, N, px + nx * w, pz + nz * w, line) for w in PROFILE_LANES]
     print(f"{track}, {start:.0f}-{end:.0f} m: the object under the line, the physics across it at "
@@ -574,8 +671,8 @@ def report_surface(track, start, end, step=1.0):
         print(f"  {a:8.0f}-{b:<8.0f} {v[0] or 'nothing':28} " + " ".join(f"{k:7}" for k in v[1:]) + flag)
 
 
-def measure(track, start=None, end=None):
-    route = _route(track)
+def measure(track, start=None, end=None, installed=False):
+    route = _route(track, installed)
     S = np.r_[0.0, np.cumsum(np.hypot(*np.diff(route, axis=0).T))]
     s0, s1 = (start or 0.0), min(end or S[-1], S[-1])
     ss = np.arange(s0, s1, 1.0)
@@ -585,14 +682,15 @@ def measure(track, start=None, end=None):
     tn = np.maximum(np.hypot(tx, tz), 1e-9)
     nx, nz = -tz / tn, tx / tn
     box = (px.min() - 30, pz.min() - 30, px.max() + 30, pz.max() + 30)
-    (T3, D, N), paint, terrain = _track_parts(track, box)
-    qx = np.concatenate([px + nx * w for w in ACROSS_M])
-    qz = np.concatenate([pz + nz * w for w in ACROSS_M])
-    hits = _heights(T3, D, qx, qz)
+    (T3, D, N), paint, terrain = _track_parts(track, box, installed)
     n = len(ss)
-    lanes = [_lane(hits[j * n:(j + 1) * n]) for j in range(len(ACROSS_M))]
-    H = np.array([h for h, _ in lanes])                # (lanes, metres)
-    h, isd = lanes[ACROSS_M.index(0)]
+    h, isd = _lane(_heights(T3, D, px, pz))           # the line
+    warp, width, lo, hi = _across(T3, D, paint, px, pz, nx, nz, h)
+    W = np.arange(-int(WIDTH_MAX_M), int(WIDTH_MAX_M) + 1)
+    on = lane_mask(W, *route_road(lo, hi))
+    W, on = W[on.any(1)], on[on.any(1)]
+    hits = _heights(T3, D, np.concatenate([px + nx * w for w in W]), np.concatenate([pz + nz * w for w in W]))
+    H = lanes_across(hits, on, W, h)
     g = np.full(n, np.nan)
     g[2:-2] = (h[4:] - 2 * h[2:-2] + h[:-4]) / 4.0 * V ** 2 / 9.81
     ga = np.abs(np.nan_to_num(g))
@@ -604,7 +702,6 @@ def measure(track, start=None, end=None):
     gs = np.zeros(n)                                    # per metre the strongest G of the lanes
     gs[2:-2] = np.nan_to_num(np.abs(H[:, 4:] - 2 * H[:, 2:-2] + H[:, :-4])).max(0) / 4.0 * V ** 2 / 9.81
     edge = np.nan_to_num(np.abs(np.diff(H, 2, axis=0))).max(0) > EDGE_M
-    warp, width, lo, hi = _across(T3, D, paint, px, pz, nx, nz, h)
     worst = sorted(np.flatnonzero(ga > G_LIMIT), key=lambda k: -ga[k])
     spots = _ground_over_deck(terrain, T3, D, ss, px, pz, (nx, nz, lo, hi))
     kind = [physics(k) for k in names_at(T3, N, px, pz, h)]
@@ -623,17 +720,18 @@ def measure(track, start=None, end=None):
             "_width": round(float(np.median(width[width > 0])), 1) if (width > 0).any() else 0.0}
 
 
-def measured(tracks, start=None, end=None):
+def measured(tracks, start=None, end=None, installed=False):
     """(track, its measure()) of each of tracks, in their order, as they come: side by side in processes of their own, as many as
     the cores and the free RAM allow (parallel.workers: 16 tracks 197 s alone, 76 s with 8, 2.9 GB at the peak; the longest
     track's own time is the floor), the printing stays in one place."""
     jobs = parallel.workers(len(tracks))
     if jobs < 2:
         for t in tracks:
-            yield t, measure(t, start, end)
+            yield t, measure(t, start, end, installed)
         return
     with parallel.pool(jobs) as ex:
-        yield from zip(tracks, ex.map(measure, tracks, [start] * len(tracks), [end] * len(tracks)))
+        yield from zip(tracks, ex.map(measure, tracks, [start] * len(tracks), [end] * len(tracks),
+                                      [installed] * len(tracks)))
 
 
 def _ranges(m):
@@ -655,10 +753,10 @@ def report(track, r, ref=None, everything=False):
         return f"  (reference {a}{'  <-- WORSE' if worse else ', better'})"
     print(f"\n{track}: {r['length_m']} m")
     print(f"  above {G_LIMIT} G at 100 km/h on the line: {r['over_05g_m']} m" + cmp("over_05g_m"))
-    print(f"  ... in any lane (-2..+2 m): {r['lanes_over_05g_m']} m" + cmp("lanes_over_05g_m"))
+    print(f"  ... in any lane (the carriageway's width): {r['lanes_over_05g_m']} m" + cmp("lanes_over_05g_m"))
     print(f"  worst spot: {r['max_g']} G at {r['max_g_at_m']:.0f} m ({r['max_g'] * 6.25:.1f} G at 250 km/h)"
           + cmp("max_g"))
-    print(f"  edges across above {EDGE_M * 100:.0f} cm (-2..+2 m): {r['edges_m']} m" + cmp("edges_m"))
+    print(f"  edges across above {EDGE_M * 100:.0f} cm (the carriageway's width): {r['edges_m']} m" + cmp("edges_m"))
     print(f"  carriageway (~{r['_width']} m wide) off straight across above {EDGE_M * 100:.0f} cm: {r['warp_m']} m"
           + cmp("warp_m") + f", most {r['max_warp']} m at {r['max_warp_at_m']:.0f} m" + cmp("max_warp"))
     rw = _ranges(r["_warp"])
@@ -894,6 +992,8 @@ def main():
     ap.add_argument("--surface", action="store_true", help="only the physics of --from..--to: 1ROAD, 1GRASS, ... per run")
     ap.add_argument("--walls", action="store_true", help="only where ground stands in front of the cut lines along walls between two roads")
     ap.add_argument("--kn5", action="store_true", help="the tiles' OBJ parts as built (--build) on into AC: distant view, gates and kn5 made, no tile built again")
+    ap.add_argument("--installed", action="store_true", help="measure the track as installed in AC (its kn5: Auto-Stitch and Editor "
+                    "saves included) instead of the build's OBJ parts; with the default report, --profile and --surface")
     ap.add_argument("--build-one", help=argparse.SUPPRESS)     # (a child process: build this track, nothing else)
     ap.add_argument("--share", type=float, default=1.0, help=argparse.SUPPRESS)
     a = ap.parse_args()
@@ -906,6 +1006,9 @@ def main():
                                if (a.all and not v.get("long")) or (a.long and v.get("long"))]
     if not tracks:
         ap.error("a track, --all or --long")
+    if a.installed and (a.build or a.install or a.kn5 or a.reference or a.walls or a.holes or a.roof_holes):
+        ap.error("--installed measures the kn5 in AC as it is: only with the default report, --profile and --surface "
+                 "(the references stay the build's OBJ parts)")
     if a.build or a.install:
         for t in tracks:
             if t not in test:
@@ -920,7 +1023,7 @@ def main():
             generator.finish_obj(t, test.get(t, {}).get("title"))
         if not any((a.roof_holes, a.walls, a.holes, a.profile, a.surface, a.start is not None, a.end is not None)):
             return              # (--build measured these parts when it made them)
-    if a.roof_holes or not any((a.walls, a.holes, a.profile, a.surface, a.start is not None, a.end is not None)):
+    if not a.installed and (a.roof_holes or not any((a.walls, a.holes, a.profile, a.surface, a.start is not None, a.end is not None))):
         from roof_holes import measure_roofs
         for t in tracks:
             roofs = measure_roofs(os.path.join(HERE, "out", "tracks", t))
@@ -940,15 +1043,18 @@ def main():
             ap.error("--profile needs --from and --to")
         across = tuple(float(v) for v in a.across.split(",")) if a.across else PROFILE_LANES
         for t in tracks:
-            report_profile(t, a.start, a.end, across=across)
+            report_profile(t, a.start, a.end, across=across, installed=a.installed)
         return
     if a.surface:
         for t in tracks:
-            report_surface(t, a.start, a.end)
+            report_surface(t, a.start, a.end, installed=a.installed)
         return
     part = a.start is not None or a.end is not None
     refs = {}
-    for t, r in measured([t for t in tracks if "area" not in test.get(t, {})], a.start, a.end):
+    if a.installed:
+        print("measured: the kn5s installed in AC (Auto-Stitch and Editor saves included), against the references of the "
+              "builds' OBJ parts")
+    for t, r in measured([t for t in tracks if "area" not in test.get(t, {})], a.start, a.end, a.installed):
         if t in test:
             print(f"\n{test[t]['about']}\n  code {code(test[t], t)}", end="")
             for m, what in test[t].get("spots", ()):
