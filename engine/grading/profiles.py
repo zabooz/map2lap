@@ -188,7 +188,7 @@ class Plan:
         self.beside = None
         self.portals = [None, None]  # oriented floor edges in XY, positive cross product into the bore
         self.portal_keys = [None, None]  # section and end of the connected tunnel carriageway
-        self.fork_peers = [None, None]   # per portal: (outside junction XY, road ids) sharing its approach
+        self.fork_peers = [None, None]   # per portal: (outside junction XY, road ids, optional opposite node XY) sharing its approach
         pad = half + T_MAX
         self.bbox = (xy[:, 0].min() - pad, xy[:, 1].min() - pad, xy[:, 0].max() + pad, xy[:, 1].max() + pad)
 
@@ -1023,7 +1023,8 @@ def mapped_plan(p, fn):
     q.tunnel = getattr(p, "tunnel", False)
     q.portal_keys = list(p.portal_keys)
     q.portals = [None if edge is None else fn(edge) for edge in p.portals]
-    q.fork_peers = [None if fork is None else (fn(np.asarray(fork[0])[None])[0].tolist(), fork[1])
+    q.fork_peers = [None if fork is None else (fn(np.asarray(fork[0])[None])[0].tolist(), fork[1],
+                                                 *(fn(np.asarray(x)[None])[0].tolist() for x in fork[2:]))
                     for fork in p.fork_peers]
     q.under = getattr(p, "under", (False, False))
     q.beyond = getattr(p, "beyond", (None, None))

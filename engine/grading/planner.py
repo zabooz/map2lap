@@ -22,7 +22,7 @@ from .bridges import junction_ends, regrade_past_ends
 from .ends import _Ends
 from .approaches import _Approaches
 from .abutments import _Abutments
-from .tunnels import _Tunnels, apply_fork_height, approach_fork_heights, connect_floor, fork_arms, tunnel_boundaries
+from .tunnels import _Tunnels, apply_fork_height, approach_fork_heights, bind_paired_approaches, connect_floor, fork_arms, tunnel_boundaries
 
 _UNSET = object()
 
@@ -305,6 +305,7 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
                 if forks_only:
                     return facts
                 self._join_forks(key, arms, locations, facts)
+                bind_paired_approaches(self.frame, feats, specs, plans)
             if CORNERS_ON and plans:
                 # the rounded corners of curbless junctions (roadcorners.py): the ground under each graded to its roads'
                 # solved heights (trimmed to the cell's box with the roads' plans below)

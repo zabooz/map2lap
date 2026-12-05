@@ -360,9 +360,19 @@ class PlanPack:
                 reach = p.half + T_MAX + np.linalg.norm(tangent) / 2
                 fork = p.fork_peers[end]
                 if fork is not None:
-                    node, peers = fork
+                    node, peers, *opposite = fork
+                    boundary, axis = centre, normal
+                    if opposite:
+                        # Both roads continue between two mapped fork nodes.
+                        # Their shared pavement extends to the second node,
+                        # while the tunnel still clips at its own floor row.
+                        boundary = np.asarray(opposite[0])
+                        axis = boundary - node
+                        reach = np.linalg.norm(axis)
+                        if reach > 0.:
+                            axis = axis / reach
                     for peer in peers:
-                        self.forks.append((p.rid, peer, *node, *centre, *normal, p.road_half, reach))
+                        self.forks.append((p.rid, peer, *node, *boundary, *axis, p.road_half, reach))
                 indices = np.flatnonzero(self.of == n)
                 a, b = self.a[indices], self.b[indices]
                 gap = np.maximum(np.maximum(np.minimum(a,b) - centre, centre - np.maximum(a,b)), 0.)
