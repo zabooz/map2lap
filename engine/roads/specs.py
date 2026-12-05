@@ -300,6 +300,94 @@ def _centre_gap(a, b):
     return float(np.median(beside)) if len(beside) else float(np.median(d))
 
 
+def paired_terminals(feats, directions):
+    """Pairs of opposite one-way roads with the same two endpoint nodes, given (index, class, direction). Pure."""
+    connectors = feats.rules.get("connectors")
+    if connectors is None:
+        return []
+    by_ends = {}
+    for i, cls, direction in directions:
+        nodes = {a: node for node, a, _ in connectors.for_feature(i) if a in (0., 1.)}
+        if len(nodes) != 2 or nodes[0.] == nodes[1.]:
+            continue
+        a, b = (nodes[0.], nodes[1.]) if direction > 0 else (nodes[1.], nodes[0.])
+        by_ends.setdefault((cls, a, b), []).append(i)
+    pairs = []
+    for (cls, a, b), members in by_ends.items():
+        opposite = by_ends.get((cls, b, a), ())
+        if len(members) == len(opposite) == 1 and members[0] < opposite[0]:
+            pairs.append((members[0], opposite[0], a, b))
+    return pairs
+
+
+def _lane_tags(feats, i):
+    """Whether feature i specifies directional, turn or reserved lanes beyond the total lane count. Pure."""
+    for tag in ("lanes_forward", "lanes_backward", "lanes_both_ways", "turn_lanes", "turn_lanes_forward",
+                "turn_lanes_backward", "bus_lanes", "hov_lanes"):
+        col = feats.attrs.get("osm_" + tag)
+        if col is not None and str(col[i]).strip().lower() not in ("", "none", "nan"):
+            return True
+    return False
+
+
+def split_widths(feats):
+    """Default widths where one two-way road divides into opposite arms over or through a structure. Pure."""
+    stored = feats.__dict__.get("_split_widths")
+    if stored is not None:
+        return stored
+    widths = {}
+    ow = feats.rules.get("oneway")
+    classes = feats.attrs.get("class")
+    if ow is not None and classes is not None:
+        directions = ((i, classes[i], _rule_value(ow, i)) for i in np.unique(ow.feature))
+        pairs = paired_terminals(feats, directions)
+        if pairs:
+            _size_split_arms(feats, pairs, widths)
+    return feats.__dict__.setdefault("_split_widths", widths)
+
+
+def _size_split_arms(feats, pairs, widths):
+    """Set widths of the arms with no mapped width or lane layout from the same through road at both ends."""
+    nodes = {node: set() for _, _, a, b in pairs for node in (a, b)}
+    connectors = feats.rules["connectors"]
+    for i, node in zip(connectors.feature, connectors.value):
+        if node in nodes:
+            nodes[node].add(i)
+    classes = feats.attrs["class"]
+    for i, j, a, b in pairs:
+        if classes[i] not in DUAL_CLASSES or not any(raw_level_ranges(feats, k) for k in (i, j)):
+            continue
+        arms = {i, j}
+        neighbours = [nodes[node] - arms for node in (a, b)]
+        if any(len(ends) != 1 for ends in neighbours):
+            continue
+        through = [next(iter(ends)) for ends in neighbours]
+        if any(classes[k] != classes[i] or _rule_value(feats.rules.get("oneway"), k) is not None
+               or _lane_tags(feats, k) or is_ring(feats, k)
+               or _rule_value(feats.rules.get("subclass"), k) == "link" for k in through):
+            continue
+        # The undivided road carries both directions. Each arm carries half its
+        # pavement unless its own map data specifies more lanes or another width.
+        # The wider end leaves room where the through road changes width.
+        half = max(_through_width(feats, k) for k in through) / 2
+        for k in arms:
+            if (not is_ring(feats, k) and not _lane_tags(feats, k)
+                    and _rule_value(feats.rules.get("subclass"), k) != "link"
+                    and _rule_value(feats.rules.get("width"), k) is None
+                    and _osm(feats, "width", k, *OSM_WIDTH_M) is None
+                    and _osm(feats, "lanes", k, *OSM_LANES) is None):
+                widths[k] = max(DUAL_MIN_W, half)
+
+
+def _through_width(feats, i):
+    """Mapped or default undivided carriageway width in metres at the junction, excluding roadside parking. Pure."""
+    width = _rule_value(feats.rules.get("width"), i)
+    if width is None:
+        width = _osm(feats, "width", i, *OSM_WIDTH_M)
+    kind = surface_kind(feats.attrs["class"][i], _rule_value(feats.rules.get("surface"), i))
+    return carriageway(feats.attrs["class"][i], kind, False, width, lanes=_osm(feats, "lanes", i, *OSM_LANES))
+
+
 def road_specs(feats, urban_fn=None, widths=None, left_hand=False):
     """Per feature: None (left out) or (width m, surface kind). urban_fn(lat, lon) -> bool array (built-up
     land cover), None = rural everywhere; called once for every candidate's points (its cost is per
@@ -457,7 +545,11 @@ def _road_specs(feats, urban_fn, left_hand):
                 width = _osm(feats, "width", j, *OSM_WIDTH_M)
             w = carriageway(sp.cls, sp.kind, False, width, sp.oneway, sp.lanes)
             out[j] = sp._replace(urban=False, width=_dual_width(sp._replace(urban=False), w, sp.median, feats, j))
-    return _osm_sidewalks(feats, _rural_connectors(feats, out))
+    out = _osm_sidewalks(feats, _rural_connectors(feats, out))
+    for k, width in split_widths(feats).items():
+        if out[k] is not None and not out[k].urban:
+            out[k] = out[k]._replace(width=min(out[k].width, width))
+    return out
 
 
 def _ends(feats, i):

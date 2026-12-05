@@ -40,6 +40,50 @@ class PairedApproachesTest(unittest.TestCase):
         low, _ = self.pair(common=False)
         self.assertEqual(low.fork_peers, [None, None])
 
+class SplitWidthsTest(unittest.TestCase):
+    def features(self, widths=(), lanes=None, turns=False):
+        feats = features([[(-80., 0.),(-60.,0.)],
+                          [(-60.,0.), (0.,0.), (60.,0.)],
+                          [(60.,0.), (0.,4.), (-60.,0.)],
+                          [(60.,0.),(80.,0.)]], ["secondary"] * 4, widths=widths,
+                         flags=[(1, "is_bridge", .4, .6), (1, "is_tunnel", .7, .8),
+                                (2, "is_bridge", .4, .6)])
+        feats.rules["connectors"] = rules([(i, n, s, s) for i, ends in enumerate(
+            [("a","west"), ("west","east"), ("east","west"), ("east","b")])
+            for s,n in enumerate(ends)])
+        feats.rules["oneway"] = rules([(1, 1.),(2, 1.)], "float")
+        if lanes:
+            feats.attrs["osm_lanes"] = np.array(lanes)
+        if turns:
+            feats.attrs["osm_turn_lanes"] = np.array([None, "through|right", None, None])
+        return feats
+
+    def test_split_structures_share_the_unbranched_through_carriageway(self):
+        f = self.features()
+        ground = roads.road_specs(f)
+        np.testing.assert_allclose([s.width for s in ground], [8.,4.,4.,8.])
+        self.assertEqual(roads.bridge_specs(f)[2].width,4.)
+        self.assertEqual(roads.tunnel_specs(f)[1].width,4.)
+
+    def test_undivided_width_measurements_determine_space_on_each_arm(self):
+        f = self.features(widths=[(0, 10.), (3, 10.)])
+        self.assertEqual(roads.bridge_specs(f)[1].width, 5.)
+
+    def test_a_side_road_at_the_fork_prevents_lane_count_inference(self):
+        f = self.features()
+        f.attrs["class"][3] = "tertiary"
+        self.assertEqual(roads.tunnel_specs(f)[1].width, 7.)
+
+    def test_surveyed_and_lane_widths_stay_with_their_own_direction(self):
+        f = self.features(widths=[(1,5.75)], lanes=[np.nan,np.nan,2,np.nan])
+        expected = [5.75, roads.carriageway("secondary","paved",False,None,True,2)]
+        self.assertEqual([s.width for s in roads.road_specs(f)[1:3]], expected)
+        self.assertEqual([s.width for s in roads.bridge_specs(f)[1:3]], expected)
+
+    def test_turn_lane_marks_pavement_wider_than_the_through_lane(self):
+        f = self.features(turns=True)
+        self.assertEqual(roads.bridge_specs(f)[1].width,7.)
+
 
 if __name__ == "__main__":
     unittest.main()

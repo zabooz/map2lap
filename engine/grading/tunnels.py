@@ -403,26 +403,15 @@ def bind_paired_approaches(frame, feats, specs, plans):
     """Carry the two mapped arms of a divided road through its strip between a deck and a portal."""
     candidates = [(fid, p, end) for fid, p in plans for end, row in enumerate(p.portals)
                   if row is not None and p.abut[1 - end] and p.fork_peers[end] is None]
-    connectors = feats.rules.get("connectors")
-    if not candidates or connectors is None:
+    if not candidates:
         return
-    by_id, by_ends = {}, {}
-    for i, (fid, spec) in enumerate(zip(feats.ids, specs)):
-        if spec is None or not spec.oneway or not spec.dir:
-            continue
-        nodes = {a: node for node, a, _ in connectors.for_feature(i) if a in (0., 1.)}
-        if len(nodes) != 2 or nodes[0.] == nodes[1.]:
-            continue
-        ends = (nodes[0.], nodes[1.]) if spec.dir > 0 else (nodes[1.], nodes[0.])
-        by_id[fid] = (i, spec.cls, ends)
-        by_ends.setdefault((spec.cls, ends), []).append(fid)
+    directions = ((i, sp.cls, sp.dir) for i, sp in enumerate(specs) if sp is not None and sp.oneway and sp.dir)
+    pairs = roadsmod.paired_terminals(feats, directions)
+    by_id = {feats.ids[i]: (i, feats.ids[j]) for a, b, _, _ in pairs for i, j in ((a, b), (b, a))}
     for fid, p, end in candidates:
         if fid not in by_id:
             continue
-        i, cls, ends = by_id[fid]
-        peers = by_ends.get((cls, ends[::-1]), ())
-        if len(peers) != 1 or len(by_ends[cls, ends]) != 1:
-            continue
+        i, peer = by_id[fid]
         original = feats.parts(i)
         if len(original) != 1 or len(original[0]) != 1:
             continue
@@ -433,4 +422,4 @@ def bind_paired_approaches(frame, feats, specs, plans):
         x, y, _ = frame.geodetic_to_enu(ends_ll[:, 1], ends_ll[:, 0], 0.)
         outside, opposite = np.column_stack((x, y)).tolist()
         if outside != opposite:
-            p.fork_peers[end] = (outside, [road_id(peers[0])], opposite)
+            p.fork_peers[end] = (outside, [road_id(peer)], opposite)

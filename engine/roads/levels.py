@@ -9,7 +9,7 @@ import osmtags
 
 from .style import LINK_M, OSM_LANES, OSM_WIDTH_M, STYLE, Spec, log
 from .tags import _cell_load, _facts_store, _osm, _rule_value, piece_min, raw_level_ranges
-from .specs import carriageway, road_specs, surface_kind, surface_token, unbuilt
+from .specs import carriageway, road_specs, split_widths, surface_kind, surface_token, unbuilt
 
 
 # a road crossing a tunnel at a flatter angle counts as crossing at this sine (the reach along the tunnel is / the
@@ -149,7 +149,8 @@ def _structure_width(feats, i):
     ow = _rule_value(rules.get("oneway"), i) is not None
     if rule_w is None and _rule_value(rules.get("subclass"), i) == "link" and lanes is None:
         rule_w = LINK_M[1] if ow else LINK_M[2]
-    return carriageway(cls, kind, False, rule_w, ow, lanes)
+    width = carriageway(cls, kind, False, rule_w, ow, lanes)
+    return min(width, split_widths(feats).get(i, width))
 
 
 def _bridge_reach(feats, i):
@@ -1097,20 +1098,12 @@ def _bridge_specs(feats, want="bridge"):
         if not any(k == want for _, _, k in (level_ranges(feats, i) if want == "bridge" else raw_level_ranges(feats, i))):
             out.append(None)
             continue
-        width = _rule_value(rules.get("width"), i)
-        rule_w = float(width) if width is not None and 1.0 <= float(width) <= 40.0 else None
-        # (OpenStreetMap's width and lane count, as _road_specs: a 4-lane bridge was drawn at its class's 8 m, one lane
-        # each way, Kommunalny Bridge in Perm by RiDexSS; tunnels too)
-        if rule_w is None:
-            rule_w = _osm(feats, "width", i, *OSM_WIDTH_M)
         lanes = _osm(feats, "lanes", i, *OSM_LANES)
         lanes = int(lanes) if lanes is not None else None
         surf = _rule_value(rules.get("surface"), i)
         kind = surface_kind(cls, surf)
         ow = _rule_value(rules.get("oneway"), i) is not None
-        link = _rule_value(rules.get("subclass"), i) == "link"
-        if rule_w is None and link and lanes is None:
-            rule_w = LINK_M[1] if ow else LINK_M[2]
-        out.append(Spec(carriageway(cls, kind, False, rule_w, ow, lanes), kind, False, cls, ow,
+        width = _structure_width(feats, i)
+        out.append(Spec(width, kind, False, cls, ow,
                         lanes=lanes, surf=surface_token(surf)))
     return out
