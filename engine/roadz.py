@@ -432,6 +432,29 @@ def _end_height(lines, line_of, vertex):
     return float(np.median(lines.z[same])) if same.any() else np.nan
 
 
+def _fork_carriageway(xy, arc, runs, half):
+    """The unique surveyed arm under the mapped road beyond a fork; None where still ambiguous. Pure."""
+    # The first short turn out of a fork can point across the mapped line.
+    # Check where the two pavements actually go, up to a carriageway width
+    # beyond the shared node and before the end of any candidate.
+    axis = np.diff(xy, axis=0)
+    t = np.clip(((runs[0][0] - xy[:-1]) * axis).sum(1) / np.maximum((axis*axis).sum(1), 1e-12), 0., 1.)
+    k = np.linalg.norm(xy[:-1] + t[:, None]*axis - runs[0][0], axis=1).argmin()
+    at = arc[k] + t[k]*(arc[k+1] - arc[k])
+    lengths = [np.linalg.norm(np.diff(run, axis=0), axis=1).sum() for run in runs]
+    ahead = min(2.*half, arc[-1]-at, *lengths)
+    if ahead < half:
+        return None
+    q = np.array([np.interp(at+ahead, arc, coord) for coord in xy.T])
+    on = []
+    for i, run in enumerate(runs):
+        legs = np.diff(run, axis=0)
+        t = np.clip(((q - run[:-1])*legs).sum(1) / np.maximum((legs*legs).sum(1), 1e-12), 0., 1.)
+        if np.linalg.norm(run[:-1] + t[:, None]*legs - q, axis=1).min() <= half:
+            on.append(i)
+    return on[0] if len(on) == 1 else None
+
+
 def _crossed_mouth(xy, direction, reach, lines, vertices, tips, ids, tangent):
     """Surveyed mouths actually traversed outward from a point inside their tube. Pure."""
     crossed = []
@@ -1127,8 +1150,15 @@ class RoadZ:
         while travelled <= along[-1] + half:
             forward = direction[min(np.searchsorted(along, travelled), len(xy) - 1)]
             joined = np.all(lines.lonlat[tips] == lines.lonlat[node], axis=1)
-            options = np.flatnonzero(joined & (lines.level[ids] >= 0) & ~chosen[ids]
-                                     & (tangent @ forward > MATCH_COS))
+            next_arms = np.flatnonzero(joined & (lines.level[ids] >= 0) & ~chosen[ids]
+                                       & (tangent @ forward > 0.))
+            options = next_arms[tangent[next_arms] @ forward > MATCH_COS]
+            if chosen.any() and len(next_arms) > 1:
+                runs = [vertices[starts[ids[j]]:ends[ids[j]]+1][::1 if tips[j] == starts[ids[j]] else -1]
+                        for j in next_arms]
+                arm = _fork_carriageway(xy, along, runs, half)
+                if arm is not None:
+                    options = [next_arms[arm]]
             if len(options) != 1:
                 break
             end = options[0]

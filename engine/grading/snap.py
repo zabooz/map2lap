@@ -141,6 +141,76 @@ def snap_junctions(plans, specs):
             p.z = p.z + dz
 
 
+def settle_short_crossings(feats, plans, specs, frame):
+    """Continue the through pavement across a mapped side road ending just beyond its junction."""
+    nodes = feats.rules.get("connectors")
+    if nodes is None:
+        return
+    by_id = {}
+    for (fid, plan), spec in zip(plans, specs):
+        by_id.setdefault(fid, []).append((plan, road_rank(spec)))
+    peers = {}
+    candidates = []
+    for i, fid in enumerate(feats.ids):
+        if fid not in by_id:
+            continue
+        rings = feats.parts(i)
+        if len(rings) != 1 or len(rings[0]) != 1:
+            continue
+        ll = rings[0][0]
+        if len(ll) < 2:
+            continue
+        inner = [(node, frac) for node, frac, _ in nodes.for_feature(i) if 0. < frac < 1.]
+        for node, _ in inner:
+            peers.setdefault(node, []).append(fid)
+        if not inner:
+            continue
+        east, north, _ = frame.geodetic_to_enu(ll[:, 1], ll[:, 0], 0.)
+        xy = np.column_stack((east, north))
+        length = np.linalg.norm(np.diff(xy, axis=0), axis=1).sum()
+        for node, frac in inner:
+            if min(frac, 1. - frac) * length >= JUNCTION_END_M:
+                continue
+            lon, lat = roadsmod.sub_polyline(ll, frac, frac)[0, :2]
+            e, n, _ = frame.geodetic_to_enu(lat, lon, 0.)
+            candidates.append((fid, node, float(e), float(n), 0 if frac < .5 else -1))
+    for fid, node, x, y, end in candidates:
+        for tip, rank in by_id[fid]:
+            if tip.tunnel or any(tip.abut) or any(row is not None for row in tip.portals):
+                continue
+            if np.linalg.norm(tip.xy[end] - [x, y]) > JUNCTION_END_M:
+                continue
+            if _nearest_on(tip, x, y)[0] > CHAIN_JOIN_M:
+                continue
+            neighbours = [(r, q) for other in peers[node] if other != fid for q, r in by_id[other]
+                          if r > rank and not q.tunnel and _nearest_on(q, x, y)[0] < CHAIN_JOIN_M]
+            if not neighbours:
+                continue
+            _, main = max(neighbours, key=lambda pair: (pair[0], pair[1].road_half))
+            _settle_crossing_tip(tip, main, end, x, y)
+
+
+def _settle_crossing_tip(tip, main, end, x, y):
+    """Match the side road to the through pavement across their shared junction, easing in on its approach."""
+    if near_portal(main, [x, y]) or near_portal(tip, [x, y]):
+        return
+    arc = np.r_[0., np.linalg.norm(np.diff(tip.xy, axis=0), axis=1).cumsum()]
+    inward = arc if end == 0 else arc[-1] - arc
+    # The mapped junction can lie several metres before a side road's last point.
+    # Through the crossing, a steep driveway must meet the trunk across its width.
+    # Beyond it the side road returns to its own profile before its other end.
+    crossing = min(np.linalg.norm(tip.xy[end] - [x, y]) + main.half, arc[-1] / 2)
+    reach = min(JUNCTION_TAPER_M, arc[-1] - crossing)
+    if reach <= 0.:
+        return
+    for i in np.flatnonzero(inward < crossing + reach):
+        gap, pavement, _ = _nearest_on(main, *tip.xy[i])
+        if abs(tip.z[i] - pavement) > JUNCTION_MAX_M:
+            continue
+        fade = np.clip(max(inward[i] - crossing, gap - main.half) / reach, 0., 1.)
+        tip.z[i] += (pavement - tip.z[i]) * (.5 + .5 * np.cos(np.pi * fade))
+
+
 def shoulder(spec):
     """m of flat ground beyond the carriageway edge, each side. Like the core width, never from the land
     cover: a road class that gets sidewalks in towns keeps a sidewalk-wide verge everywhere."""

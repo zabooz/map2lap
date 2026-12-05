@@ -15,7 +15,7 @@ from .settings import (
     PLAN_THREADS, RAIL_GRADE_ON, RAIL_TAG, RETRY_S, SPREAD_CELLS, TUNNEL_TAG, T_MAX,
     UNDER_ON, UNGRADED, UNGRADED_MARGIN_M, fell_back
 )
-from .snap import near_portal, road_rank, snap_junctions
+from .snap import near_portal, road_rank, settle_short_crossings, snap_junctions
 from .profiles import Plan, clip_polyline, mapped_plan, plan_roads, road_id, trim_plan, tunnel_plan
 from .points import PlanPack, grade_points
 from .bridges import junction_ends, regrade_past_ends
@@ -287,6 +287,8 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
                     snap_junctions([p for _f, p in plans], pspecs)
                 except Exception as e:
                     fell_back("grading: junctions after the dips of %s: %s: %s", key, type(e).__name__, e)
+            if JUNCTION_SNAP_ON and plans:
+                settle_short_crossings(feats, plans, pspecs, self.frame)
             # Junction smoothing and underpass grading can also move a pinned end. Reapply the
             # chain's absolute altitude at the mapped node before trimming plans to their cell.
             for (fid, plan), (_, _, ring), pins_at_floor in zip(plans, pparts, floor_pins):

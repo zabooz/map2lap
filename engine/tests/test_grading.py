@@ -17,6 +17,25 @@ from test_roads import features, rules, LAT, LON, FRAME  # noqa: E402
 
 
 class ProfileTest(unittest.TestCase):
+    def test_bridge_bank_fill_preserves_the_surveyed_approach(self):
+        x = np.array([0., 40.])
+        lat, lon, _ = FRAME.enu_to_geodetic(x, 0.*x, 0.)
+        line = np.c_[lon, lat]
+        spec = roads.Spec(7., "paved", False, "secondary")
+
+        def terrain(lat, lon):
+            east, _, _ = FRAME.geodetic_to_enu(lat, lon, 0.*lat)
+            return 100. - np.maximum(0., 10. - east)*.4
+
+        def pavement(xy, _spec):
+            return 100. - np.maximum(0., 10. - xy[:, 0])*.2
+
+        for ring, abut, end in ((line, (True, False), 0), (line[::-1], (False, True), -1)):
+            road, = grading.plan_roads(FRAME, [(ring, spec)], terrain, obs=pavement, cuts=False)
+            for source, expected in ((pavement, road.z[end]), (None, 100.)):
+                plan, = grading.plan_roads(FRAME, [(ring, spec)], terrain, abut=[abut], obs=source, cuts=False)
+                self.assertAlmostEqual(plan.z[end], expected, places=2)
+
     def test_floor_bank_uses_the_bound_carriageway_of_two_nearby_portals(self):
         plans = []
         for name, slope in [("tube-a:0", .06), ("tube-b:0", -.03)]:
@@ -2068,6 +2087,28 @@ class JunctionTest(unittest.TestCase):
             heights = grading.grade_points(stations, np.full_like(stations, offset), np.full_like(stations, 110.),
                                            [approach, outside, trunk])
             self.assertLess(float(np.max(abs(np.diff(heights)))), .025, "no step where the axes coincide")
+
+    def test_only_the_shared_node_carries_the_trunk_across_the_service_road(self):
+        from grading import snap
+        x = np.arange(-40., 41., 4.)
+        y = np.arange(-40., 9., 4.)
+        lines = [np.c_[x, x * 0], np.c_[y * 0, y]]
+        fs = features(lines, ["trunk", "service"])
+        specs = [roads.Spec(11., "paved", False, "trunk", False), roads.Spec(4., "paved", False, "service", False)]
+        for node in ("junction", "other level"):
+            fs.rules["connectors"] = rules([(0, "junction", .5, .5), (1, node, 40 / 48, 40 / 48)])
+            plans = []
+            for i, (sp, z) in enumerate(zip(specs, (100. + 0*x, 100. + (y-8)*.12))):
+                ll = fs.parts(i)[0][0]
+                e, n, _ = FRAME.geodetic_to_enu(ll[:, 1], ll[:, 0], 0.)
+                p = grading.Plan(np.c_[e, n], z.copy(), sp.width / 2 + 1., road_half=sp.width / 2)
+                p.rid = i + 1
+                plans.append((str(fs.ids[i]), p))
+            before = plans[1][1].z.copy()
+            snap.settle_short_crossings(fs, plans, specs, FRAME)
+            self.assertEqual(plans[1][1].z[0], before[0])
+            self.assertAlmostEqual(plans[1][1].z[y == 0].item(), 100. if node == "junction" else 99.04)
+            np.testing.assert_array_equal(plans[0][1].z, 100.)
 
     def test_side_road_meets_the_road_it_joins(self):
         import roads

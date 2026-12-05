@@ -357,25 +357,13 @@ def plan_roads(frame, parts, elev, abut=None, ext=None, pins=None, cuts=True, co
                 own = slice(nb, nb + len(xy))
                 zx = zx.copy()
                 zx[own] = joint_fill(zx[own], bool(side), step, *entry)
-        lows = portal_lows.get(ids[j], ()) if isinstance(portal_lows, dict) else portal_lows
-        if isinstance(portal_lows, dict) and (lows or any(source is not None for source in sources)):
-            zx = _connected_heights(zx, xy, before, after, spec, obs, lows, sources, 3 * profile_sigma(spec) + step)
-        else:
-            if obs is not None:
-                measured = obs(xy, spec)
-                if measured is not None and len(measured) == len(xy):
-                    own = slice(nb, nb + len(xy))
-                    zx = zx.copy()
-                    zx[own] = np.where(np.isfinite(measured), measured, zx[own])
-            if lows:
-                extended = np.concatenate((before, xy, after)) if nb or na else xy
-                floor = roadsmod.approach_heights(extended, lows)
-                zx = np.where(np.isfinite(floor), floor, zx)
         if any(ab):
             if ab[0] and nb:            # (no extension past an end onto a bridge: its fill is the part's own)
                 zx, nb = zx[nb:], 0
+                before, sources[0] = before[:0], None
             if ab[1] and na:
                 zx, na = zx[:len(zx) - na], 0
+                after, sources[1] = after[:0], None
             # (with the road going on past its other end: an 8 m part between a junction and a bridge that the map draws
             # 4 m short of its bank has nothing of its own further on to tell the bank from the road, its end stayed 1.5 m
             # down the bank, 19 %, and the deck with it, 5 G where it reached the junction: Rechberg, Carinthia)
@@ -395,6 +383,20 @@ def plan_roads(frame, parts, elev, abut=None, ext=None, pins=None, cuts=True, co
             for at_end, n in ((False, nb), (True, na)):
                 if n and whole[int(at_end)] and onto[j][int(at_end)]:
                     zx = fill_abutment(zx, at_end, fine=fine)
+        lows = portal_lows.get(ids[j], ()) if isinstance(portal_lows, dict) else portal_lows
+        if isinstance(portal_lows, dict) and (lows or any(source is not None for source in sources)):
+            zx = _connected_heights(zx, xy, before, after, spec, obs, lows, sources, 3 * profile_sigma(spec) + step)
+        else:
+            if obs is not None:
+                measured = obs(xy, spec)
+                if measured is not None and len(measured) == len(xy):
+                    own = slice(nb, nb + len(xy))
+                    zx = zx.copy()
+                    zx[own] = np.where(np.isfinite(measured), measured, zx[own])
+            if lows:
+                extended = np.concatenate((before, xy, after)) if nb or na else xy
+                floor = roadsmod.approach_heights(extended, lows)
+                zx = np.where(np.isfinite(floor), floor, zx)
         # A branch through the mountain is a poor smoothing extension at a solved portal.
         # End the longitudinal smoothing window on the measured floor, keeping bank context.
         nodes = [tuple(lonlat[at][:2]) for at in (0, -1)]
@@ -402,10 +404,10 @@ def plan_roads(frame, parts, elev, abut=None, ext=None, pins=None, cuts=True, co
         if any(z is not None for z in node_heights):
             zx = zx.copy()
             if node_heights[0] is not None:
-                zx, nb = zx[nb:], 0
+                zx, nb, before, sources[0] = zx[nb:], 0, before[:0], None
                 zx[0] = node_heights[0]
             if node_heights[1] is not None:
-                zx, na = zx[:len(zx) - na], 0
+                zx, na, after, sources[1] = zx[:len(zx) - na], 0, after[:0], None
                 zx[-1] = node_heights[1]
         pin = pins[j] if pins is not None else (None, None)
         if pin[0] is not None and not nb and not ab[0] and node_heights[0] is None:     # (the end sample held: the smoothing keeps an end's height)

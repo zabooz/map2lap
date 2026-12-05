@@ -278,6 +278,18 @@ class ObservedTest(unittest.TestCase):
         rz = provider_with(roadz.Lines.build([tube, nearby]))
         self.assertIsNone(rz.ign_approach(FRAME, q, 3.5))
 
+    def test_matching_the_mapped_carriageway_after_a_surveyed_fork(self):
+        tube = self.src_line([-15, 0], [3, 3], [np.nan, np.nan], -1)
+        approach = self.src_line([0, 20], [3, 3], [102., 102.], 0)
+        across = self.src_line([20, 25, 45], [3, -1, -3], [102., 101.5, 98.], 0)
+        beside = self.src_line([20, 25, 45], [3, 4, 6], [102., 103., 105.], 0)
+        x = np.arange(0., 33., 2.)
+        query = np.c_[x, np.interp(x, [0., 18., 32.], [3., 0., 0.])]
+        rz = provider_with(roadz.Lines.build([tube, approach, across, beside]))
+        rz._local_offset = lambda *args: 0.
+        profile = rz.ign_approach(FRAME, query, 3.5)
+        self.assertAlmostEqual(profile[-1], 100.28, delta=.05)
+
     def test_bend_inside_portal_keeps_its_unique_surveyed_exit(self):
         tube = self.src_line([-24, 0], [20, 0], [np.nan, np.nan], -1)
         road = self.src_line([0, 24], [0, 0], [104, 104], 0)
