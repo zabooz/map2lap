@@ -25,7 +25,7 @@ class LaneCodeVersionTest(unittest.TestCase):
             # Text mode makes the same source hash identical on CRLF and LF checkouts.
             digest.update((folder / f"{name}.py").read_text(encoding="utf-8").encode("utf-8"))
             digest.update(b"\0")
-        expected = (19, "a005487019c3fc91b78b08b78f77c9a4076883ba7eaea2f845fbbaedaf765855")
+        expected = (20, "d969e8d9e96403660be5b1802ee8e02d600c89f8cf9bb0c256eebb5c723bdd0b")
         self.assertEqual(expected, (ailinestate.CODE_VERSION, digest.hexdigest()),
                          "Bump CODE_VERSION and update the pair for code changes. "
                          "For comments or refactors proven to preserve the generated line, update only the digest.")
@@ -93,6 +93,30 @@ class AILineTest(unittest.TestCase):
             width = fastlane.RACING_CLEARANCE if moved else fastlane.CAR_HALF_WIDTH
             self.assertTrue(fastlane._fits_chord(road, xyz[i-1], xyz[i], width, tracking=moved), i)
         self.assertTrue(np.all(detail["speed"] >= 0))
+
+    def test_automatic_line_steers_around_a_wall_corner_between_samples(self):
+        # The corner is 95 cm beside a straight 2 m car's centre. The road
+        # on the opposite side has room for a car and its tracking reserve.
+        stations = np.arange(0., 81., 1.5)
+        base = np.column_stack((stations, np.zeros((len(stations), 2))))
+        surface = [[-5, 0, -6.5], [-5, 0, 6.5], [90, 0, 6.5], [90, 0, -6.5]]
+        wall = [[41.25, 0, -.95], [42, 0, -3], [42, 2, -3], [41.25, 2, -.95]]
+        faces = np.array([[0, 1, 2], [0, 2, 3]])
+        meshes = {name: (None, np.array(coords), None, faces)
+                  for name, coords in [("1ROAD_ground", surface), ("1WALL_house", wall)]}
+        road = fastlane._local_roads(meshes)
+        fixed = np.zeros(len(base), bool)
+        fixed[[0, -1]] = True
+        ribbon = fastlane.airacing.RouteRibbon(fixed, base[:, [0, 2]] - [1.5, 0.], base[:, [0, 2]] + [1.5, 0.],
+                                               np.full(len(base), 6.5), stations, [], fixed.copy(), ())
+        self.assertFalse(fastlane._fits_chord(road, base[27], base[28], fastlane.CAR_HALF_WIDTH))
+        points, _ = fastlane._racing_records(base, stations, road, False, [], ribbon, lambda _: None)
+        xyz = points["pos"].astype(float)
+        np.testing.assert_array_equal(xyz[[0, -1]], base[[0, -1]])
+        for i in range(1, len(base)):
+            moved = (xyz[i-1:i+1] != base[i-1:i+1]).any()
+            width = fastlane.RACING_CLEARANCE if moved else fastlane.CAR_HALF_WIDTH
+            self.assertTrue(fastlane._fits_chord(road, xyz[i-1], xyz[i], width, tracking=moved), i)
 
     def test_pinned_crossing_keeps_its_original_failure(self):
         base, stations, road, ribbon = self.grafenstein_crossing()

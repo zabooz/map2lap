@@ -1424,16 +1424,25 @@ def _passage_offsets(stations, i, circuit, lap):
         distance = (distance + gap / 2 + lap / 2) % lap - lap / 2
     else:
         distance = distance + gap / 2
-    # Two car lengths on each approach leave room to turn and return to the same
-    # heading. A longer obstruction needs a different route or an authored line.
+    # Keep the seam correction local. A shallow heading change can cross the
+    # edge of a skew slab while keeping the car on the same road.
     reach = 8.
     taper = np.maximum(0., 1 - (distance / reach)**2)**3
-    # Try shallow heading changes across a skew seam and parallel offsets around
-    # an obstruction, with at most a one-in-six change in heading at the seam.
     for slope in (.04, -.04, .08, -.08, .16, -.16):
         for offset in (slope * distance * taper, slope * reach * taper):
             offset[abs(offset) < .001] = 0  # same precision as the racing offsets
             yield offset
+    # A corner of a wall can need a full car width of lateral movement to
+    # retain tracking clearance. Spread the steering over four car lengths on
+    # either side. Its apex can fall before or after the obstructed chord in a bend.
+    reach *= 2
+    for centre in (0., -reach/4, reach/4):
+        taper = np.maximum(0., 1 - ((distance - centre) / reach)**2)**3
+        for amplitude in (2*CAR_HALF_WIDTH, RACING_CLEARANCE):
+            shift = amplitude * taper
+            shift[shift < .001] = 0
+            yield shift
+            yield -shift
 
 
 def _repair_passages(xyz, stations, blocked, moved, road, circuit, route, half, areas, free, spans, sections, tracking):
