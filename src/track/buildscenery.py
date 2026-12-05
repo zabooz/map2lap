@@ -106,6 +106,30 @@ def car_mesh(spots, ground, rings, classes, placed, enabled=True):
     return parkedcars.build(spots, ground, cars.fill_shares(spots, rings, classes), placed)
 
 
+def clear_wall_trees(parts, mapped_panels=()):
+    """Remove trunks from built masonry, including walls whose emitting tile is across a seam."""
+    from scenery import walltrees
+    panels = list(mapped_panels)
+    for part in parts:
+        for details in objectlist.load_side(part).get("details", ()):
+            if "wall" in details:
+                panels.extend(walltrees.wall_panels(details["wall"]))
+    if not panels:
+        return 0
+    panels = np.asarray(panels, dtype=float)
+    removed = 0
+    for part in parts:
+        data = objectlist.load_side(part)
+        trees = data.get("treefx", ())
+        blocked = walltrees.blocked(trees, panels)
+        if blocked:
+            data["treefx"] = [t for i, t in enumerate(trees) if i not in blocked]
+            with open(objectlist.side_file(part), "w", encoding="utf-8") as stream:
+                json.dump(data, stream)
+            removed += len(blocked)
+    return removed
+
+
 def thin_trees(parts, distance):
     """Remove trees from OBJ parts' source lists at minimum spacing distance, across tile borders; return their count.
 

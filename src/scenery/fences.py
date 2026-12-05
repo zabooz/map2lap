@@ -240,7 +240,7 @@ def _band(b, a, c, za, zc, lo, hi, k, back=True):
     b.quad((*a, za + lo), (*c, zc + lo), (*c, zc + hi), (*a, za + hi), k, back=k if back else None)
 
 
-def _slab(b, a, c, za, zc, lo, hi, half, k, top_k, taper=0.0, ends=(False, False)):
+def _slab(b, a, c, za, zc, lo, hi, half, k, top_k, taper=0.0, ends=(False, False), wall_panels=None):
     """A wall / hedge piece along a-c: both faces half m out (taper: in at the top), a top, ends where asked."""
     d = np.subtract(c, a)
     n = np.array([-d[1], d[0]]) / max(1e-9, float(np.hypot(*d)))
@@ -250,6 +250,9 @@ def _slab(b, a, c, za, zc, lo, hi, half, k, top_k, taper=0.0, ends=(False, False
     b.quad((*A1, za + lo), (*C1, zc + lo), (*c1, zc + hi), (*a1, za + hi), k)
     b.quad((*C0, zc + lo), (*A0, za + lo), (*a0, za + hi), (*c0, zc + hi), k)
     b.quad((*a1, za + hi), (*c1, zc + hi), (*c0, zc + hi), (*a0, za + hi), top_k)
+    if wall_panels is not None:
+        wall_panels.append([(*A1, za + lo, za + hi), (*C1, zc + lo, zc + hi),
+                            (*C0, zc + lo, zc + hi), (*A0, za + lo, za + hi)])
     if ends[0]:
         b.quad((*A0, za + lo), (*A1, za + lo), (*a1, za + hi), (*a0, za + hi), k)
     if ends[1]:
@@ -447,7 +450,7 @@ def _kind(cls, tags, ground, wild, fid):
     return kind, None
 
 
-def build(frame, md, tx, ty, elev, urban=None, widths=None, marks=None, *, open_tunnels=None, grandstands=()):
+def build(frame, md, tx, ty, elev, urban=None, widths=None, marks=None, *, open_tunnels=None, grandstands=(), wall_panels=None):
     """(visible mesh, collision mesh) of the tile's fences, walls and hedges, each None when there are none; elev(lat,
     lon): the visible ground's height; grandstands: nearby drawn footprints in the frame;
     open_tunnels(lat, lon): the grader's solved open sections near the tile."""
@@ -613,15 +616,17 @@ def build(frame, md, tx, ty, elev, urban=None, widths=None, marks=None, *, open_
                 _post(deco, c, zc, h, 0.03, POST_DARK)
             elif kind == "wall":
                 half = 0.2 if look in (BRICK, PLASTER) else 0.25 if look == CONCRETE else 0.3
-                _slab(deco, a, c, za, zc, -0.3, h, half, look, CAP if look != STONE else STONE, ends=(first, last))
+                _slab(deco, a, c, za, zc, -0.3, h, half, look, CAP if look != STONE else STONE, ends=(first, last),
+                      wall_panels=wall_panels)
             elif kind == "noise":
                 _slab(deco, a, c, za, zc, -0.3, h, 0.12, NOISE_GREEN if v < 0.6 else NOISE_WOOD, POST_GREY,
-                      ends=(first, last))
+                      ends=(first, last), wall_panels=wall_panels)
             elif kind == "hedge":
                 _slab(deco, a, c, za, zc, -0.2, h, 0.45 + 0.2 * _hash(fid, "w"), HEDGE_A if v < 0.5 else HEDGE_B,
                       HEDGE_A if v < 0.5 else HEDGE_B, taper=0.12, ends=(first, last))
             elif kind == "retaining":                       # its top over the higher side
-                _slab(deco, a, c, za, zc, -1.0, h * 0.5, 0.25, look, CAP, ends=(first, last))
+                _slab(deco, a, c, za, zc, -1.0, h * 0.5, 0.25, look, CAP, ends=(first, last),
+                      wall_panels=wall_panels)
             if catch[k]:
                 _catch_fence(deco, a, c, za, zc, h, towards[k], .35, last or not catch[k + 1])
             if kind != "retaining":                         # collision: one wall per panel (obj_to_kn5: double-sided)

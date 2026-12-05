@@ -25,9 +25,10 @@ AI_FLOOR_SEAM_M = 0.001
 BRIDGE_LIP_M = .04
 
 
-def prism_contacts(floors, obstacles, low, high, *, polygons=False):
+def prism_contacts(floors, obstacles, low, high, *, polygons=False, sloping_top=False):
     """Indices and highest contact points of obstacle triangles inside a road triangle's vertical clearance.
     AC XYZ; one floor for all obstacles or one per obstacle, low/high metres above its sloping face.
+    With sloping_top, high gives the ceiling height above each floor corner.
     With polygons return all clipped vertices, shorter rows padded with their last point. Pure."""
     obstacles = np.asarray(obstacles, dtype=float).reshape(-1, 3, 3)
     floors = np.broadcast_to(np.asarray(floors, dtype=float), obstacles.shape)
@@ -40,6 +41,9 @@ def prism_contacts(floors, obstacles, low, high, *, polygons=False):
     u = (d[:, :, 0]*ac[:, None, 2] - d[:, :, 2]*ac[:, None, 0]) / area
     v = (ab[:, None, 0]*d[:, :, 2] - ab[:, None, 2]*d[:, :, 0]) / area
     above = d[:, :, 1] - u*ab[:, None, 1] - v*ac[:, None, 1]
+    if sloping_top:
+        h0, h1, h2 = np.asarray(high).T
+        high = h0 + u * (h1 - h0) + v * (h2 - h0)
     planes = np.stack([u, v, 1-u-v, above-low, high-above], axis=1)
     ids = np.flatnonzero(valid & (planes.max(axis=2) >= -1e-9).all(axis=1))
     # Clip in barycentric coordinates of the obstacle. A thin vertical wall or a slanted

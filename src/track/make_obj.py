@@ -786,6 +786,7 @@ def main(tiles_dir=TILES, out_dir=OUT, log=print, progress=None):
     log(f"Scenery with {n} processes ...")
     objects, nv, tris, unknown = 0, 0, {}, set()
     printed = set()
+    wall_panels = []
     if anc.get("ground_quality", "sd") == "sd":
         from scenery import farview
         boxes = farview._boxes(tiles)
@@ -798,7 +799,8 @@ def main(tiles_dir=TILES, out_dir=OUT, log=print, progress=None):
                             [f"ground_{tx}_{ty}" for tx, ty in tiles], shutters=shutters)
         futs = [ex.submit(_scenery_job, tx, ty, p) for (tx, ty), p in zip(tiles, parts)]
         for k, fut in enumerate(as_completed(futs), 1):
-            o, v, t, u, msgs, textures = fut.result()
+            o, v, t, u, msgs, textures, panels = fut.result()
+            wall_panels.extend(panels)
             for name, raw in textures.items():
                 if name not in printed:
                     with open(os.path.join(tex_dir, name + ".png"), "wb") as texture:
@@ -818,6 +820,9 @@ def main(tiles_dir=TILES, out_dir=OUT, log=print, progress=None):
     with open(os.path.join(out_dir, "track.mtl"), "a", encoding="utf-8") as f:
         for name in sorted(printed):
             f.write(f"newmtl {name}\nKd 1 1 1\nmap_Kd textures/{name}.png\n\n")
+    removed = buildscenery.clear_wall_trees(parts, wall_panels)
+    if removed:
+        log(f"Masonry: {removed:,} intersecting tree trunks removed")
     removed = buildscenery.thin_trees(parts, anc.get("tree_spacing_m", 0))
     if removed:
         log(f"Tree spacing: {removed:,} trees removed from build data")
@@ -1168,12 +1173,13 @@ def _scenery_tile(tx, ty, part_path):
                 tris["signs"] = tris.get("signs", 0) + len(T)
         except Exception as e:
             log(f"Road signs, tile {tx},{ty}: {type(e).__name__}: {e}")
+    wall_panels = []
     try:                        # fences, walls and hedges from OSM (fences.py), standing on our ground
         marks = []
         grader = _ctx["g"]
         deco, col = fences.build(frame, blockworker._s.md, tx, ty, elev, blockworker._s.surface.urban,
                                  blockworker._s.widths, marks, open_tunnels=grader.open_tunnels if grader else None,
-                                 grandstands=[r for r, cls in zip(rings, rclasses) if cls == "grandstand"])
+                                 wall_panels=wall_panels, grandstands=[r for r, cls in zip(rings, rclasses) if cls == "grandstand"])
         of_deco, of_col = _marked_in_two(obj.listed, "fence", marks, deco, col)
         for name, mesh, vertex in ((f"nocol_fence_{tx}_{ty}", deco, of_deco), (f"1WALL_fencecol_{tx}_{ty}", col, of_col)):
             if mesh is not None:
@@ -1266,7 +1272,7 @@ def _scenery_tile(tx, ty, part_path):
         obj.editor.data["build"]["source_ownership"] = obj.source_ownership
     obj.editor.finish(meshes=obj.mesh_facts)
     msgs += obj.problems
-    return obj.objects, obj.nv, tris, unknown, msgs, printed
+    return obj.objects, obj.nv, tris, unknown, msgs, printed, wall_panels
 
 
 if __name__ == "__main__":
