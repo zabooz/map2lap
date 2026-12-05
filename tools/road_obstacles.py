@@ -178,6 +178,61 @@ def lane_limits(path, side, height, lo, hi, markers):
     return -brink[:, 0], brink[:, 1]
 
 
+def in_curb_bay(car, spot, centre, side, lo, hi, kerbs):
+    """Does the entire AC collision body fit this ENU curbside spot outside the driving lanes? Pure."""
+    import parking
+    from roads import PARKING_M
+    if len(spot) != 4 or not len(kerbs):
+        return False
+    x, y, z, angle = spot
+    at = np.array([x, z, -y])
+    road_offset = (at[[0, 2]] - centre[[0, 2]]) @ side
+    a = np.radians(angle)
+    axis = np.array([np.cos(a), -np.sin(a)])
+    outward = axis[::-1]*[1, -1]
+    outward *= np.sign((outward @ side)*road_offset)
+    delta = car[:, [0, 2]] - at[[0, 2]]
+    # Ground facts retain the accepted spot in its own coordinate system. A car
+    # shifted in the editor or suspended over the street needs its own collision report.
+    # The route and the parked body's floor must both be on this road level.
+    if (abs(outward @ side) < np.sqrt(.5) or not abs(centre[1]-z) <= .6 or abs(car[:, 1].min()-z) > .6
+            or max(abs(delta @ axis)) > parking.SPOT_LEN_M/2
+            or max(abs(delta @ outward)) > parking.SPOT_W_M/2):
+        return False
+    sections = aicorridor._cuts(kerbs, at, outward)
+    across, above = sections.transpose(2, 0, 1)
+    near = across[(across.min(axis=1) > 0) & (abs(above).min(axis=1) <= .6)]
+    if not len(near):
+        return False
+    rim = near.min()
+    edge = hi if road_offset > 0 else lo
+    # A curbside spot reaches the street's built sidewalk, not an edge stripe
+    # in the driving lane. Allow half of a 25-cm road-paint sampling interval.
+    curb = at[[0, 2]] + rim*outward
+    return (abs(rim-parking.CURB_OFF_M) <= .125 and abs((curb-centre[[0, 2]]) @ side - edge) <= .125
+            and min(delta @ outward) >= rim-PARKING_M)
+
+
+def cars_in_bays(triangles, hit_ids, spots, centre, side, lo, hi, kerbs):
+    """Whether every touching connected vehicle fits a confirmed roadside bay. Pure."""
+    from app import roadsurfaces
+    if not len(spots):
+        return False
+    points = triangles.reshape(-1, 3)
+    faces = np.arange(len(points)).reshape(-1, 3)
+    touched = np.zeros(len(points), bool)
+    touched[faces[hit_ids].ravel()] = True
+    for component in roadsurfaces._components(points, faces):
+        if not touched[component].any():
+            continue
+        car = points[component]
+        xy = car[:, [0, 2]].mean(axis=0) * [1, -1]
+        spot = spots[((spots[:, :2]-xy)**2).sum(axis=1).argmin()]
+        if not in_curb_bay(car, spot, centre, side, lo, hi, kerbs):
+            return False
+    return True
+
+
 def _ribbon(stations, road, offsets):
     """Triangle surface and interpolation fields (metres, distance from either edge). Pure."""
     m = np.broadcast_to(stations[:, None], offsets.shape)
@@ -230,7 +285,7 @@ def _contacts(faces, lower, upper, grid, triangles):
                 rows = np.arange(len(ids))
                 inside = depth[rows, best]
                 interior = inside > aicorridor.ROAD_SEAM
-                found.extend(zip(m[rows, best][interior], tallest[interior], inside[interior]))
+                found.extend(zip(m[rows, best][interior], tallest[interior], inside[interior], obj[ids][interior]))
     return found
 
 
@@ -249,7 +304,7 @@ def coverage(stations, heights):
     return {**{k: float(metres[status == k].sum()) for k in ('full', 'partial', 'missing')}, 'gaps': gaps}
 
 
-def obstructions(stations, road, offsets, meshes):
+def obstructions(stations, road, offsets, meshes, parked=None):
     """Continuous car-body clearance above a sampled route ribbon: one report per mesh and contact run.
     The ribbon has XYZ points from one edge to the other at each station. Offsets are signed metres
     from the route at these points. Sloping floor and roof follow each triangle of the ribbon. Pure."""
@@ -269,6 +324,11 @@ def obstructions(stations, road, offsets, meshes):
         for group in np.split(data, np.flatnonzero(np.diff(data[:, 0]) > 1.) + 1):
             # Report the deepest incursion and the maximum height reached in the vehicle envelope.
             i = np.lexsort((group[:, 1], np.round(group[:, 2], 4)))[-1]
-            m, _, inside = group[i]
-            out.append(dict(mesh=name, m=float(m), height=float(group[:, 1].max()), inside=float(inside)))
+            m, _, inside, _ = group[i]
+            hit = dict(mesh=name, m=float(m), height=float(group[:, 1].max()), inside=float(inside))
+            if parked and name.startswith('1WALL_carcol_'):
+                ids = np.unique(group[:, 3].astype(int))
+                if parked(name, triangles, ids, m):
+                    hit['parking'] = True
+            out.append(hit)
     return sorted(out, key=lambda row: row['m'])

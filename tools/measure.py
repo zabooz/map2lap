@@ -67,6 +67,7 @@ import os
 import re
 import shutil
 import sys
+import zipfile
 
 import numpy as np
 
@@ -721,6 +722,18 @@ def report_surface(track, start, end, step=1.0, installed=False):
         print(f"  {a:8.0f}-{b:<8.0f} {v[0] or 'nothing':28} " + " ".join(f"{k:7}" for k in v[1:]) + flag)
 
 
+def _parking_spots(archive):
+    """Accepted curbside ENU parking rectangles in a retained or installed tile's build facts."""
+    if archive:
+        try:
+            z, facts = editorinfo._read_archive(archive)
+            with z:
+                return np.asarray([row for row in facts.get('build', {}).get('park', []) if len(row) == 4], float)
+        except (OSError, KeyError, TypeError, ValueError, zipfile.BadZipFile):
+            pass
+    return np.empty((0, 4))
+
+
 def _obstacles(track, installed, box, stations, px, pz, nx, nz, h, lo, hi, terrain, surfaces, meshes, markers, selection):
     """Sweep both lanes over the road level the route rides, using mapped widths on textured terrain."""
     path = np.column_stack([px, pz])
@@ -769,7 +782,22 @@ def _obstacles(track, installed, box, stations, px, pz, nx, nz, h, lo, hi, terra
                         if abs(best - near[i]) < CLIMB_M:
                             height[i, col] = best
     ribbon = np.stack([xz[:, :, 0], height, xz[:, :, 1]], axis=2)
-    return road_obstacles.obstructions(stations, ribbon, offsets, meshes), road_obstacles.coverage(stations, height)
+    @functools.lru_cache(maxsize=4)
+    def nearby_bays(name):
+        tile = "_".join(name.removeprefix('1WALL_carcol_').split("_")[:2])
+        spots = _parking_spots(archives.get(tile))
+        if not len(spots):
+            return spots, []
+        # A sidewalk may be split at a tile border while the parking bay crosses it.
+        kerbs = [tri for kind, tri in markers if kind.startswith('1KERB_walkcol_')]
+        return spots, np.concatenate(kerbs) if kerbs else []
+
+    def parked(name, triangles, ids, m):
+        spots, kerbs = nearby_bays(name)
+        i = min(int(np.searchsorted(stations, m)), len(stations)-1)
+        return road_obstacles.cars_in_bays(triangles, ids, spots, ribbon[i, n], side[i], lo[i], hi[i], kerbs)
+
+    return road_obstacles.obstructions(stations, ribbon, offsets, meshes, parked), road_obstacles.coverage(stations, height)
 
 
 def measure(track, start=None, end=None, installed=False):
@@ -832,7 +860,9 @@ def measure(track, start=None, end=None, installed=False):
     worst = sorted(np.flatnonzero(ga > G_LIMIT), key=lambda k: -ga[k])
     spots = _ground_over_deck(terrain, T3, D, ss, px, pz, (nx, nz, lo, hi))
     kind = [physics(k) for k in names_at(T3, N, px, pz, h)]
-    return {"road_obstructions": len(obstructions), "clearance_partial_m": round(checked["partial"], 1),
+    parked = [hit for hit in obstructions if hit.get("parking")]
+    obstructions = [hit for hit in obstructions if not hit.get("parking")]
+    return {"road_obstructions": len(obstructions), "_parked": parked, "clearance_partial_m": round(checked["partial"], 1),
             "clearance_missing_m": round(checked["missing"], 1),
             "_obstructions": obstructions, "_clearance_coverage": checked,
             "off_road_m": sum(1 for k in kind if k and k != ROAD),
@@ -905,6 +935,8 @@ def report(track, r, ref=None, everything=False):
           + f", width or road level unavailable: {checked['missing']:.1f} m" + cmp("clearance_missing_m"))
     for start, stop, state in checked["gaps"][:None if everything else 8]:
         print(f"     {start:.1f}-{stop:.1f} m  {state} clearance coverage")
+    for hit in r["_parked"]:
+        print(f"     {hit['m']:8.1f} m  {hit['mesh']}  inside a confirmed curbside parking bay")
     for hit in r["_obstructions"]:
         print(f"     {hit['m']:8.1f} m  {hit['mesh']}  {hit['inside']:.2f} m inside the edge,"
               f" up to {hit['height']:.2f} m above pavement within car height")

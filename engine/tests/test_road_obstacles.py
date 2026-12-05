@@ -159,6 +159,24 @@ class FullCarriageway(unittest.TestCase):
                                                [(marker, walks), ('nocol_road_paint_test', lines)])
         np.testing.assert_allclose(marked, [3.9] * 5)
 
+    def test_curbside_car_must_fit_the_actual_bay_and_leave_the_travel_lane_clear(self):
+        import road_obstacles
+        car = np.array([[-2., 0., 1.8], [2., 0., 3.7], [2., 1.4, 3.7], [-2., 1.4, 1.8]])
+        spot = [0., -2.75, 0., 0.]  # ENU, curb 1.25 m to its right.
+        curb = strip(-8., 8., 4., 5.5, .15)
+        def parked(points=car, bay=spot, edge=4., kerb=curb):
+            return road_obstacles.in_curb_bay(points, bay, np.array([0., 0., 0.]), np.array([0., 1.]),
+                                              -4., edge, kerb)
+        self.assertTrue(parked())
+        self.assertFalse(parked(car - [0., 0., .2]))  # Still in the 2.5 m space, protrudes into traffic.
+        self.assertFalse(parked(car + [2., 0., 0.]))  # Nose extends past the actual marked space.
+        self.assertFalse(parked(edge=3.5))            # A painted travel edge precedes the sidewalk.
+        self.assertFalse(parked(bay=[0., -2.75, 6., 0.]))
+        self.assertFalse(parked(kerb=curb + [0., 4., 0.]))
+        # The body's complete footprint can belong to a bay even when the route passes beneath it.
+        self.assertFalse(road_obstacles.in_curb_bay(car, spot, np.array([0., -1.5, 0.]), np.array([0., 1.]),
+                                                    -4., 4., curb))
+
     def test_slab_extension_supporting_a_parapet_is_outside_the_lanes(self):
         import road_obstacles
         path = np.array([[0., 0.], [1., 0.]])
