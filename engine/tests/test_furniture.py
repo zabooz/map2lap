@@ -79,6 +79,20 @@ class LampTest(unittest.TestCase):
 
 
 class PoleTest(unittest.TestCase):
+    def test_returning_carriageway_clears_the_full_height_of_a_roadside_pole(self):
+        fid, spec, _, lon = road("switchback", "tertiary", False)
+        side = 1 if furniture._h01(fid, "pside") < 0.5 else -1
+        line = np.array([[0., 0., 0.], [180., 0., 0.], [180., side*9., 0.], [0., side*9., 0.]])
+        box = (10., min(6.*side, 7.*side), 160., max(6.*side, 7.*side))
+        def lower_poles(height):
+            line[2:, 2] = height
+            rows = furniture.place([(fid, spec, line, lon)], [], box)
+            return [r for r in rows if r[0] == furniture.G_POLE]
+
+        self.assertTrue(lower_poles(25.))
+        self.assertTrue(lower_poles(-25.))
+        self.assertEqual(lower_poles(4.5), [])
+
     def test_poles_and_wires_on_country_roads(self):
         wires = []
         rows = furniture.place([road("c", "tertiary", False)], [], (0, 0, 256, 256), wires=wires)

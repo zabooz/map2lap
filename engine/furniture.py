@@ -142,6 +142,29 @@ def _clear(p, others, own):
     return bool(others.clear(p, own, CLEAR_OTHER_M))
 
 
+def _roadside_clear(q, base, height, others, fid):
+    """Whether a post at XY q clears the roads, including returning stretches of its own road. Pure."""
+    if not _clear(q, others, fid):
+        return False
+    if others.clear(q, None, SIGN_CLEAR_M):
+        return True
+    # One mapped way can switch back above its own roadside pole. Keep the
+    # shaft and the driving space above each returning carriageway separate.
+    from roads import LIDAR_HEADROOM_M
+    for owner, half, line in others.others:
+        if owner != fid or len(line) < 2:
+            continue
+        start, delta = line[:-1], np.diff(line, axis=0)
+        d = delta[:, :2]
+        t = np.clip(((q-start[:, :2])*d).sum(1) / np.maximum((d*d).sum(1), 1e-12), 0., 1.)
+        feet = start + t[:, None]*delta
+        near = np.linalg.norm(feet[:, :2]-q, axis=1) < half + SIGN_CLEAR_M
+        if np.any(near & (feet[:, 2] + LIDAR_HEADROOM_M >= base)
+                  & (feet[:, 2] <= base + height + DECK_HEADROOM_M)):
+            return False
+    return True
+
+
 WIRE_ARMS = poleprofile.POLE_OFFSETS
 WIRE_SAG = 0.012                # sag per metre of span
 WIRE_SEG_M = 5.0
@@ -753,22 +776,22 @@ def place(roads, walks, box, curb_h=0.15, wires=None, town=False, left_hand=Fals
         if not len(s):
             continue
         P, D = _at(line, s)
+        lamp_h = HIGHWAY_LAMP_H["na" if _na(region) else None] if highway and not spec.link else LAMP_H[G_LAMP]
+        height = poleprofile.POLE_HEIGHT if poles else lamp_h
         run = []
         for k, (p, d) in enumerate(zip(P, D)):
             n = np.array([-d[1], d[0]]) * side
             q = p[:2] + n * (spec.width / 2 + (POLE_OFF_M if poles else LAMP_EDGE_M))
             inside = _owns(box, q[0], q[1])
-            if not _clear(np.array([q[0], q[1], p[2]]), others, fid):
+            if not _roadside_clear(q, p[2], height, others, fid):
                 if len(run) > 1 and wires is not None:
                     wires.extend(_own_spans(run, box))
                 run = []
                 continue
             if not poles:                   # buried lines: lamp posts, their arms over the road
                 if inside:
-                    h = (HIGHWAY_LAMP_H["na" if _na(region) else None] if highway and not spec.link
-                         else LAMP_H[G_LAMP])
                     rows.append([G_LAMP, round(float(q[0]), 2), round(float(q[1]), 2), round(float(p[2]), 2),
-                                 round(_yaw(-n[0], -n[1]), 1), 1.0, h, 0.0])
+                                 round(_yaw(-n[0], -n[1]), 1), 1.0, height, 0.0])
                 continue
             # the cross-arm (local x) across the road, the wires (local y) along it
             yaw = _yaw(n[0], n[1])
