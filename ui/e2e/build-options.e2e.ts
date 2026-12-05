@@ -29,12 +29,16 @@ test("Auto-Stitch starts off, joins the track code and the build, and a rebuild 
   await clickMap(page, .6, .6);
   const row = card(page).locator("dl > div").filter({has: page.getByText("Auto-Stitch", {exact: true})});
   await expect(row.locator("dd")).toHaveText("On");
+  const steps = card(page).getByRole("list", {name: "Build steps"});
+  await expect(steps.getByRole("listitem", {name: /Waiting/})).toHaveCount(7);
   await expect(page.getByRole("textbox", {name: "Track code"})).toHaveValue(/^M2L4-/);
   const requested = page.waitForRequest(r => r.url().endsWith("/api/build"));
   await page.locator("#go").click();
   expect((await requested).postDataJSON()).toMatchObject({auto_stitch: true});
   await expect.poll(backend.calls).toContainEqual(["auto_stitch", "stitched", true]);
   await expect(card(page)).toContainText("Installed in Assetto Corsa.");
+  await expect(steps.getByRole("listitem", {name: /Complete/})).toHaveCount(7);
+  await expect(row.locator("dd")).toHaveText("On");
 
   await page.getByTestId("nav-my-tracks").click();
   await page.locator("#pane-mine").getByRole("button").filter({hasText: "Stitched"}).click();
@@ -42,6 +46,27 @@ test("Auto-Stitch starts off, joins the track code and the build, and a rebuild 
   const rebuilt = page.waitForRequest(r => r.url().endsWith("/api/rebuild"));
   await page.locator("#go").click();
   expect((await rebuilt).postDataJSON()).toMatchObject({auto_stitch: true});
+});
+
+test("the running area keeps its five steps and selected options when the page reopens", async ({page}) => {
+  const plan = {title: "Forest", phases: ["tiles", "scenery", "distant", "kn5", "clean"],
+    options: {terrain_cell_m: 1, ground_quality: "hd", parked_cars: false, tree_spacing_m: 4, auto_stitch: false}};
+  let state = "running";
+  await page.route("**/api/status", route => route.fulfill({json: {state, plan, started: 1,
+    progress: {phase: "scenery", done: 2, total: 5, step: 2, steps: 5}}}));
+  await page.goto("/");
+  const steps = card(page).getByRole("list", {name: "Build steps"});
+  await expect(steps.getByRole("listitem")).toHaveCount(5);
+  await expect(steps.getByRole("listitem", {name: /Complete/})).toHaveText("Building road tiles");
+  await expect(steps.locator('[aria-current="step"]')).toHaveText("Terrain, trees & buildings");
+  await expect(steps.getByRole("listitem", {name: /Waiting/})).toHaveCount(3);
+  await expect(card(page).getByRole("heading", {name: "Forest"})).toBeVisible();
+  await expect(card(page)).toContainText("Min. 4 m");
+  state = "stopped";
+  await expect(card(page)).toContainText("Build stopped");
+  await expect(steps.getByRole("listitem", {name: /Stopped/})).toHaveCount(1);
+  await expect(steps.getByRole("listitem", {name: /Complete/})).toHaveCount(1);
+  await expect(steps.locator('[aria-current="step"]')).toHaveCount(0);
 });
 
 test("the rebuild API uses the requested corridor and retains it in the rebuilt track", async ({page, backend}) => {
@@ -85,6 +110,7 @@ test("terrain toggle follows codes, builds and rebuilds while the log remains ac
   await page.getByRole("switch", {name: "Parked cars", exact: true}).click();
   await page.getByRole("slider", {name: "Build tree minimum spacing"}).fill("5.5");
   await page.getByLabel("Track name").fill("Grid trial");
+  await page.getByRole("slider", {name: "Corridor each side"}).fill("150");
   await clickMap(page, .3, .3);
   await clickMap(page, .6, .6);
   for (const [label, value] of [["Terrain grid", "1 m"], ["Ground textures", "HD"], ["Parked cars", "Off"], ["Tree spacing", "Min. 5.5 m"]]) {
@@ -103,6 +129,7 @@ test("terrain toggle follows codes, builds and rebuilds while the log remains ac
   await expect(toggle).toBeDisabled();
   await expect(page.getByRole("switch", {name: "HD ground textures"})).toBeDisabled();
   await expect(page.locator("#go")).toHaveText("Stop build");
+  await expect(card(page)).toContainText("±150 m");
   allowDone = true;
   await expect(card(page)).toContainText("Installed in Assetto Corsa.");
   await expect(toggle).toBeEnabled();
@@ -114,6 +141,7 @@ test("terrain toggle follows codes, builds and rebuilds while the log remains ac
   await expect(page.getByRole("switch", {name: "Parked cars", exact: true})).not.toBeChecked();
   await expect(page.getByRole("slider", {name: "Build tree minimum spacing"})).toHaveValue("5.5");
   await page.getByRole("slider", {name: "Corridor each side", exact: true}).fill("200");
+  await expect(card(page).getByText("±200 m", {exact: true})).toBeVisible();
   await toggle.click();
   const rebuilt = page.waitForRequest(r => r.url().endsWith("/api/rebuild"));
   await page.locator("#go").click();

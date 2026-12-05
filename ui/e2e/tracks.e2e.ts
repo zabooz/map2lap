@@ -59,6 +59,21 @@ test("a failed build says so, a new selection takes the card back", async ({page
   await expect(card(page)).toContainText("2.00 km");
 });
 
+test("Delete track is a red text-only button with the same shape as Edit in My tracks", async ({page}) => {
+  await page.goto("/");
+  await page.getByTestId("nav-my-tracks").click();
+  const remove = page.getByTestId("workspace-panel").getByRole("button", {name: "Delete track", exact: true});
+  const edit = page.getByTestId("my-tracks-edit");
+  await expect(remove).toBeVisible();
+  expect(await remove.locator("svg").count()).toBe(0);
+  const error = await remove.evaluate(el => getComputedStyle(el).getPropertyValue("--error").trim());
+  const rgb = error.slice(1).match(/../g)!.map(channel => parseInt(channel, 16));
+  await expect(remove).toHaveCSS("color", `rgb(${rgb.join(", ")})`);
+  for (const property of ["width", "height", "background-color", "border-radius"]) {
+    await expect(remove).toHaveCSS(property, await edit.evaluate((el, prop) => getComputedStyle(el).getPropertyValue(prop), property));
+  }
+});
+
 test("My tracks: the list, a picked track on the card, its code, old ones marked", async ({page}) => {
   await page.goto("/");
   await expect(page.getByTestId("nav-my-tracks")).toContainText("3");
@@ -72,6 +87,7 @@ test("My tracks: the list, a picked track on the card, its code, old ones marked
   await list.filter({hasText: "Alpha Test"}).click();
   await expect(card(page)).toContainText("Alpha Test");
   await expect(card(page)).toContainText("up to date");
+  await expect(card(page).getByRole("list", {name: "Build steps"})).toHaveCount(0);
   await expect(card(page).getByRole("textbox", {name: "Track code"})).toHaveValue(/^M2L1-/);
   await list.filter({hasText: "Gamma Old"}).click();
   await expect(card(page)).toContainText("Old version");
@@ -163,6 +179,8 @@ test("My tracks: rebuild, copy, Play and delete", async ({page, backend}) => {
 
   await button(page, "Rebuild").click();
   await expect.poll(backend.calls).toContainEqual(["build", "beta", "Beta Test"]);
+  const steps = card(page).getByRole("list", {name: "Build steps"});
+  await expect(steps).toBeVisible();
   await expect(card(page)).toContainText("Installed in Assetto Corsa.");
 
   await button(page, "Build as copy").click();
@@ -170,8 +188,12 @@ test("My tracks: rebuild, copy, Play and delete", async ({page, backend}) => {
   await expect(list).toHaveCount(4);
   await expect(card(page)).toContainText("Installed in Assetto Corsa.");
 
+  await page.reload();
+  await expect(card(page)).toContainText("up to date");
+  await expect(steps).toHaveCount(0);
   await list.filter({hasText: "Beta Test (2)"}).click();
-  await card(page).getByRole("button", {name: "Delete track"}).click();
+  await expect(card(page).getByRole("button", {name: "Delete track"})).toHaveCount(0);
+  await page.getByTestId("workspace-panel").getByRole("button", {name: "Delete track"}).click();
   await expect(list).toHaveCount(3);
   await expect(list.filter({hasText: "Beta Test (2)"})).toHaveCount(0);
 });

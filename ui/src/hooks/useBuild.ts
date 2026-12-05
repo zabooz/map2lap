@@ -36,13 +36,13 @@ export function useBuild(onProgress: () => void, onFinished: () => void) {
 
   /** Start a build; the server's refusal, or null. */
   const start = async (url: string, body: unknown) => {
-    const r = await post(url, body);
+    const r = await post<Pick<BuildStatus, "plan">>(url, body);
     onProgress();
     if (r.error) {
       setStatus({state: "error", error: r.error});
       return r.error;
     }
-    setStatus({state: "running", progress: null, elapsed: 0});
+    setStatus({state: "running", plan: r.plan, progress: null, elapsed: 0});
     setAsk(k => k + 1);
     return null;
   };

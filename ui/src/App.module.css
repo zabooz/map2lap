@@ -54,14 +54,18 @@
 .actions button.danger { background: var(--panel); border-color: var(--error); color: var(--error); }
 .actions button:disabled { opacity: .45; cursor: default; }
 .actions.mine { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.actions .delete { color: var(--error); }
 .actions button.playAct { background: var(--ok); border-color: var(--ok); color: var(--ok-ink); }
 
 /* The map and the track details use separate columns, like the Editor and its inspector. */
 .main { position: relative; min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
-.main.withDetails { grid-template-columns: minmax(0, 1fr) clamp(246px, 22vw, 320px); }
+.main.withDetails { grid-template-columns: minmax(0, 1fr) var(--workspace-width); }
 .mapSpace { position: relative; min-width: 0; min-height: 0; }
 .details { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 14px; overflow: auto;
            padding: 14px; border-left: 1px solid var(--line); background: var(--panel); }
+@media (min-width: 761px) {
+  .details { container-type: size; }
+}
 .hint { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 500; max-width: min(560px, 90%);
         background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 99px;
         padding: 8px 16px; box-shadow: var(--shadow); font-size: 13px; text-align: center; pointer-events: none; }

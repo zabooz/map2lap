@@ -1,6 +1,7 @@
 /* Track details in the right panel. */
-.card { flex: none; min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); padding: 14px 15px;
-        display: flex; flex-direction: column; gap: 12px; }
+.card { flex: none; min-width: 0; box-sizing: content-box; overflow: clip; border: 1px solid var(--line);
+        border-radius: 12px; background: var(--raised); }
+.content { display: flex; flex-direction: column; gap: 12px; padding: 14px 15px; }
 .top { display: flex; justify-content: space-between; align-items: center; }
 .badge { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 3px 8px;
          border-radius: 99px; background: var(--line); color: var(--muted); }
@@ -23,6 +24,34 @@
 .bar i { position: absolute; inset: 0 auto 0 0; border-radius: 99px; background: var(--accent); transition: width .4s; }
 .bar.indet i { width: 30%; animation: slide 1.2s ease-in-out infinite; }
 @keyframes slide { from { left: -30%; } to { left: 100%; } }
+.plan { min-height: 0; border-top: 1px solid var(--line); padding-top: 10px; }
+.plan h3 { margin: 0 0 6px; font-size: 13px; font-weight: 650; }
+.steps { list-style: none; padding: 0; margin: 0; }
+.steps + h3 { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+.steps li { display: flex; gap: 10px; align-items: center; min-height: 25px; padding: 2px 6px; border-radius: 5px;
+            color: var(--muted); font-size: 13px; }
+.marker { flex: 0 0 14px; height: 14px; display: grid; place-items: center; }
+.marker:empty::before { content: ""; width: 7px; height: 7px; border: 1px solid currentColor; border-radius: 50%; }
+.steps [data-state=Complete] .marker { color: var(--ok); }
+.steps [aria-current=step] { background: var(--accent-soft); color: var(--accent); font-weight: 650; }
+.steps [aria-current=step] .marker::before { width: 10px; height: 10px; border-width: 2px; border-right-color: transparent; }
+@media (prefers-reduced-motion: no-preference) {
+  .card { transition: height 260ms ease-in-out; }
+  .plan { animation: reveal 200ms ease-out; }
+  .steps [aria-current=step] .marker { animation: turn .9s linear infinite; }
+}
+@keyframes reveal { from { opacity: 0; } to { opacity: 1; } }
+@keyframes turn { to { transform: rotate(1turn); } }
+.steps :is([data-state=Failed], [data-state=Stopped], [data-state=Stopping]) { color: var(--warn); font-weight: 650; }
+.steps :is([data-state=Failed], [data-state=Stopped], [data-state=Stopping]) .marker::before {
+  width: 8px; height: 8px; border-radius: 2px; background: currentColor;
+}
+@media (min-width: 761px) and (min-height: 440px) {
+  /* Keep the log in reach in a short window, e.g. scroll the checklist below Play after a route finishes. */
+  .card[data-job] .content { max-height: calc(100cqh - 116px); }
+  .card[data-job] .body > :not(.plan) { flex-shrink: 0; }
+  .card[data-job] .plan { overflow: auto; }
+}
 .stats { display: grid; gap: 6px; margin: 0; font-size: 12.5px; }
 .stats + .stats { padding-top: 9px; border-top: 1px solid var(--line); }
 .stats div { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
@@ -35,10 +64,6 @@
 .err { color: var(--error); font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 4;
        -webkit-box-orient: vertical; }
 
-/* The picked track's code, with its delete action below. */
 .code { display: flex; flex-direction: column; gap: 7px; flex: none; padding-top: 10px; border-top: 1px solid var(--line); }
 .code label { color: var(--muted); font-size: 12px; }
 .code input { height: 34px; background: var(--panel); }
-.delete { align-self: flex-end; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 10px;
-          border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--error); cursor: pointer; }
-.delete:hover { border-color: var(--error); }

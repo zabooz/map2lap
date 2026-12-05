@@ -1,14 +1,16 @@
-import {useId, type ReactNode} from "react";
+import {useId, useLayoutEffect, useRef, type ReactNode} from "react";
 import {buildOptionRows, fmtBytes, fmtDate, fmtLap, fmtSize, fmtTime} from "../format";
 import {MAX_KM, type Selection} from "../hooks/useNewTrack";
 import type {BestLap, BuildOptions, BuildStatus, Mode, Tab, Track, TrackGroup} from "../types";
 import {CodeField} from "./CodeField";
-import {TrashIcon} from "./icons";
+import {TickIcon} from "./icons";
 import styles from "./StatusCard.module.css";
 
 const PHASES: Record<string, string> = {route: "Calculating route", tiles: "Building road tiles",
                                         scenery: "Terrain, trees & buildings", distant: "Distant terrain",
                                         kn5: "Writing track file", ai_line: "Generating AI line …", clean: "Cleaning up"};
+const ROUTE_STEPS = Object.keys(PHASES);
+const AREA_STEPS = ROUTE_STEPS.filter(phase => phase !== "route" && phase !== "ai_line");
 
 const BADGES = {run: styles.run, ok: styles.ok, bad: styles.bad, warn: styles.warn, "": ""};
 
@@ -43,10 +45,27 @@ const big = (title: ReactNode, note: ReactNode) => (
   <><div className={styles.big}>{title}</div><p className="small muted">{note}</p></>
 );
 
-function OptionsSummary({options}: {options: BuildOptions}) {
+function OptionsSummary({options, width}: {options: Partial<BuildOptions>; width?: number}) {
   return <dl className={styles.stats}>
+    {width != null && <Stat label="Corridor" value={`±${Math.round(width)} m`} />}
     {buildOptionRows(options).map(([label, value]) => <Stat key={label} label={label} value={value} />)}
   </dl>;
+}
+
+function BuildSteps({phases, status}: {phases: string[]; status?: BuildStatus}) {
+  const current = phases.indexOf(status?.progress?.phase ?? "");
+  const active = status?.state;
+  return <ol className={styles.steps} aria-label="Build steps">
+    {phases.map((phase, i) => {
+      const state = active === "done" || i < current ? "Complete" : i !== current ? "Waiting"
+        : active === "stopped" ? "Stopped" : active === "error" ? "Failed" : active === "stopping" ? "Stopping" : "Running";
+      const label = PHASES[phase]?.replace(" …", "") ?? phase;
+      return <li key={phase} data-state={state} title={state} aria-label={`${label}, ${state}`} aria-current={state === "Running" ? "step" : undefined}>
+        <span className={styles.marker} aria-hidden="true">{state === "Complete" && <TickIcon />}</span>
+        {label}
+      </li>;
+    })}
+  </ol>;
 }
 
 function BestLapSummary({best, label}: {best?: BestLap; label: string}) {
@@ -73,7 +92,7 @@ function PickedTrack({track: t, version, repair}: {track: Track; version: string
       <h2 className={styles.title}>{t.title}</h2>
       <dl className={styles.stats}>
         <Stat label={t.area ? "Dimensions" : "Length"} value={fmtSize(t)} />
-        {!t.area && t.width != null && <Stat label="Corridor" value={`±${Math.round(t.width)} m`} />}
+        {t.edited && !t.area && t.width != null && <Stat label="Corridor" value={`±${Math.round(t.width)} m`} />}
         <Stat label="Tiles" value={t.tiles} />
         {!!t.kn5_bytes && <Stat label="Track file" value={fmtBytes(t.kn5_bytes)} />}
       </dl>
@@ -92,7 +111,10 @@ function shownOf(a: {status: BuildStatus; showResult: boolean; tab: Tab; mode: M
   const circuit = a.mode === "circuit";
   const pinMode = circuit ? "Circuit" : "Route";
   if (s.state === "running" || s.state === "stopping") {
-    return {badge: [s.state === "stopping" ? "Stopping" : "Building", "run"], time: fmtTime(s.elapsed), body: <Progress status={s} />};
+    return {badge: [s.state === "stopping" ? "Stopping" : "Building", "run"], time: fmtTime(s.elapsed), body: <>
+      {s.plan?.title && <h2 className={styles.title}>{s.plan.title}</h2>}
+      <Progress status={s} />
+    </>};
   }
   if (a.showResult && s.state === "done" && s.result) {
     const r = s.result;
@@ -102,7 +124,7 @@ function shownOf(a: {status: BuildStatus; showResult: boolean; tab: Tab; mode: M
         <h2 className={styles.title}>{a.installed?.title ?? r.title ?? r.name}</h2>
         <dl className={styles.stats}>
           <Stat label={r.area_m ? "Dimensions" : "Length"} value={fmtSize(r)} />
-          {a.installed?.width != null && <Stat label="Corridor" value={`±${Math.round(a.installed.width)} m`} />}
+          {!s.plan && a.installed?.width != null && <Stat label="Corridor" value={`±${Math.round(a.installed.width)} m`} />}
           <Stat label="Tiles" value={r.tiles} />
           <Stat label="Track file" value={fmtBytes(r.kn5_bytes)} />
         </dl>
@@ -138,7 +160,7 @@ function shownOf(a: {status: BuildStatus; showResult: boolean; tab: Tab; mode: M
           <Stat label="Corridor" value={`±${a.width} m`} />
         </dl>
         {tooLong && <p className="small muted">At most {MAX_KM} km per track</p>}
-        <OptionsSummary options={a.options} />
+        {!sel.ok && <OptionsSummary options={a.options} />}
       </>)};
   }
   if (sel?.kind === "area") {
@@ -150,7 +172,7 @@ function shownOf(a: {status: BuildStatus; showResult: boolean; tab: Tab; mode: M
           <Stat label="Area" value={`${(sel.w * sel.h / 1e6).toFixed(1)} km²`} />
           <Stat label="Tiles" value={sel.tiles} />
         </dl>
-        <OptionsSummary options={a.options} />
+        {!sel.ok && <OptionsSummary options={a.options} />}
       </>)};
   }
   if (sel?.kind === "msg") {
@@ -172,28 +194,59 @@ export function PlayButton({title, disabled, starting, onClick}: {title: string;
   );
 }
 
-/** The picked track's code and delete action. An edited track has no code. */
-export function CardCode({code, onDelete}: {code: string | null; onDelete: () => void}) {
+/** The picked track's shareable code. */
+export function CardCode({code}: {code: string}) {
   const id = useId();
   return (
     <div id="card-code" className={styles.code}>
-      {code !== null && <><label htmlFor={id}>Track code</label><CodeField id={id} code={code} /></>}
-      <button type="button" className={styles.delete} onClick={onDelete}><TrashIcon />Delete track</button>
+      <label htmlFor={id}>Track code</label><CodeField id={id} code={code} />
     </div>
   );
 }
 
 /** Track details and build status. footer: the picked track's code under it. */
 export function StatusCard(props: Parameters<typeof shownOf>[0] & {footer: ReactNode}) {
+  const content = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const inner = content.current!;
+    const card = inner.parentElement!;
+    // Measure the content at its own height so a second pin can expand the card while the log follows its edge.
+    const observer = new ResizeObserver(([entry]) => {
+      card.style.height = `${entry.borderBoxSize[0].blockSize}px`;
+    });
+    observer.observe(inner, {box: "border-box"});
+    return () => observer.disconnect();
+  }, []);
   const {badge, time, body} = shownOf(props);
+  const {status, picked, selection, installed} = props;
+  const building = status.state === "running" || status.state === "stopping";
+  const job = building || (props.showResult && status.state !== "idle");
+  const preview = picked ? !picked.edited : props.tab === "new" && selection?.ok;
+  const showPlan = job ? building || status.plan || status.progress || status.result : preview;
+  const area = job ? status.progress?.steps === AREA_STEPS.length || !!status.result?.area_m || !!installed?.area
+    : picked ? !!picked.area : props.mode === "area";
+  const phases = (job && status.plan?.phases) || (area ? AREA_STEPS : ROUTE_STEPS);
+  const options = job ? status.plan?.options ?? installed : props.options;
+  const corridor = job ? status.plan?.width : picked && !area ? props.width : undefined;
   return (
-    <div className={styles.card} data-testid="status-card">
-      <div className={styles.top}>
-        <span className={`${styles.badge} ${BADGES[badge[1]]}`}>{badge[0]}</span>
-        <span className={styles.time}>{time}</span>
+    <div className={styles.card} data-job={job || undefined} data-testid="status-card">
+      <div className={styles.content} ref={content}>
+        <div className={styles.top}>
+          <span className={`${styles.badge} ${BADGES[badge[1]]}`}>{badge[0]}</span>
+          <span className={styles.time}>{time}</span>
+        </div>
+        <div className={styles.body}>
+          {body}
+          {showPlan && <div className={styles.plan}>
+            {(job || props.tab === "new") && <>
+              <h3>Build steps</h3>
+              <BuildSteps phases={phases} status={job ? status : undefined} />
+            </>}
+            {options && <><h3>Build options</h3><OptionsSummary options={options} width={corridor} /></>}
+          </div>}
+        </div>
+        {props.footer}
       </div>
-      <div className={styles.body}>{body}</div>
-      {props.footer}
     </div>
   );
 }

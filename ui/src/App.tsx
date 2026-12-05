@@ -76,7 +76,7 @@ export function App() {
   const [settingsTarget, setSettingsTarget] = useState<InstallationTarget | null>(null);
   const [acknowledgedCspVersion, setAcknowledgedCspVersion] = useStored<string>("map2lap.acknowledgedCspVersion", "");
   const [picks, setPicks] = useState<Record<TrackGroup, string | null>>({built: null, edited: null});
-  const [showResult, setShowResult] = useState(true);   // false: the selection is newer than the last build's result
+  const [showResult, setShowResult] = useState(tab !== "mine");
   const [checkingRebuild, setCheckingRebuild] = useState(false);
   const [move, setMove] = useState<MapMove | null>(null);
   const buildLog = useRef<HTMLPreElement>(null);
@@ -301,6 +301,8 @@ export function App() {
                 <button className={styles.playAct} title={playTitle(picked?.kind)} onClick={() => { if (picked) void startPlay(picked.name, picked.kind, picked.ab_timing); }}
                         disabled={busy || !picked?.kn5_bytes || starting || !acOk}>{starting ? "Starting …" : "▶ Play"}</button>
               )}
+              {picked && !busy && !result && <button type="button" className={styles.delete} disabled={checkingRebuild}
+                onClick={() => void deleteTrack(picked)}>Delete track</button>}
             </div>
 
           </div>
@@ -314,10 +316,10 @@ export function App() {
         </div>
         {tab !== "edit" && <aside data-testid="track-details" className={styles.details} aria-label="Track details">
           <StatusCard status={status} showResult={showResult} tab={tab} mode={track.mode} group={group} picked={picked} repair={pickedEditor?.repair}
-                      installed={installed} title={track.title.trim()} selection={track.selection} width={track.width}
+                      installed={installed} title={track.title.trim()} selection={track.selection} width={width}
                       options={options} hasTracks={groupTracks.length > 0} version={version}
-                      playButton={playButton} footer={!busy && !result && picked && (
-            <CardCode code={picked.edited ? null : picked.code ?? ""} onDelete={() => void deleteTrack(picked)} />
+                      playButton={playButton} footer={!busy && !result && picked && !picked.edited && (
+            <CardCode code={picked.code ?? ""} />
           )} />
           {showBuildOptions && <BuildLog box={buildLog} text={build.log} started={status.started} />}
         </aside>}

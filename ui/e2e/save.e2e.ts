@@ -240,7 +240,7 @@ test("the name left as it is, a new track gets its (copy) by itself", async ({pa
   await expect(list.filter({hasText: "Alpha Test"})).toHaveText([/^Alpha Test(?! \(copy\))/]);     // (the original is still a build)
   await button(page, "Edited").click();
   await list.filter({hasText: "Alpha Test (copy)"}).click();
-  await card(page).getByRole("button", {name: "Delete track"}).click();
+  await page.getByTestId("workspace-panel").getByRole("button", {name: "Delete track"}).click();
   await expect(list).toHaveCount(0);
   await expect(card(page)).toContainText("No edited tracks yet");
 });
@@ -336,7 +336,7 @@ test("Edited offers editing and Play without build controls; no build replaces i
   await expect(alpha).toHaveAttribute('aria-pressed', 'true');
   await expect(card(page)).toContainText("then edited");
   await expect(card(page).getByRole("textbox", {name: "Track code"})).toHaveCount(0);     // (a code builds the track without its edits)
-  await expect(card(page).getByRole("button", {name: "Delete track"})).toBeVisible();
+  await expect(page.getByTestId("workspace-panel").getByRole("button", {name: "Delete track"})).toBeVisible();
   await expect(page.locator("#go")).toHaveText("Edit");
   await expect(page.getByTestId('build-options')).toHaveCount(0);
   await expect(page.getByTestId('build-log')).toHaveCount(0);

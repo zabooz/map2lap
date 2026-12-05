@@ -1,6 +1,32 @@
 // New track: pins, route, stops, search, track codes, area, circuit.
 import {button, card, centre, clickMap, dragMouse, expect, handles, mapPoint, pins, test} from "./fixtures";
 
+for (const reducedMotion of ["no-preference", "reduce"] as const) {
+  test(`the route card grows into the build checklist with motion set to ${reducedMotion}`, async ({page}) => {
+    await page.emulateMedia({reducedMotion});
+    await page.goto("/");
+    await clickMap(page, 0.3, 0.3);
+    await expect(card(page)).toContainText("Now click the finish.");
+    const start = (await card(page).boundingBox())!.height;
+    const heights = await card(page).evaluateHandle(el => {
+      const values: number[] = [];
+      new ResizeObserver(() => {
+        if (el.querySelector("ol")) values.push(el.getBoundingClientRect().height);
+      }).observe(el);
+      return values;
+    });
+    await clickMap(page, 0.6, 0.6);
+    await expect(card(page).getByRole("list", {name: "Build steps"})).toBeVisible();
+    const intermediateSizes = () => heights.evaluate((values, start) => {
+      const end = Math.max(...values);
+      return new Set(values.filter(h => h > start && h < start + (end - start) * 0.8).map(Math.round)).size;
+    }, start);
+    await expect.poll(() => heights.evaluate(v => v.length)).toBeGreaterThan(0);
+    if (reducedMotion === "no-preference") await expect.poll(intermediateSizes).toBeGreaterThan(1);
+    else expect(await intermediateSizes()).toBe(0);
+  });
+}
+
 test("two pins make a route, its name and its code", async ({page}) => {
   await page.goto("/");
   await expect(page.locator("#go")).toBeDisabled();

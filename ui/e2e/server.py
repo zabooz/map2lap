@@ -420,7 +420,7 @@ def fill():
     ac_open.clear()
     lane_publish.set()
     guide_reply.set()
-    server.job.update(state="idle", log=[], result=None, error=None, progress=None, started=None, ended=None)
+    server.job.update(state="idle", log=[], result=None, error=None, progress=None, started=None, ended=None, plan=None)
     server.running.update(proc=None, clearing=False)
     for d in (AC, os.path.join(TMP, "out"), os.path.join(TMP, "library"), os.path.join(TMP, "cache"), os.path.join(TMP, "assets")):
         remove_tree(d)
@@ -546,10 +546,12 @@ def start_build(name, title, points, width, area, terrain_cell_m=2, parked_cars=
     calls.append(["auto_stitch", name, auto_stitch])
     stopped.clear()
     server.running["proc"] = SimpleNamespace(pid=0)
-    server.job.update(state="running", log=[f"Terrain grid: {terrain_cell_m} m"], result=None, error=None, progress=None, started=time.time(), ended=None)
+    server.job.update(server.new_job(title, area, width, dict(terrain_cell_m=terrain_cell_m, parked_cars=parked_cars,
+        tree_spacing_m=tree_spacing_m, ground_quality=ground_quality, auto_stitch=auto_stitch)))
+    server.job["log"].append(f"Terrain grid: {terrain_cell_m} m")
     threading.Thread(target=_build, args=(name, title, terrain_cell_m, parked_cars, tree_spacing_m, width, ground_quality),
                      kwargs={"kind": kind, "points": points, "area": bool(area), "auto_stitch": auto_stitch}, daemon=True).start()
-    return 200, {"ok": True}
+    return 200, {"ok": True, "plan": server.job["plan"]}
 
 
 def _build(name, title, terrain_cell_m=2, parked_cars=True, tree_spacing_m=0, width=100, ground_quality="sd", *, kind, points, area,

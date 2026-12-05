@@ -28,8 +28,8 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; }
-body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg);
-       color: var(--text); display: grid; grid-template-columns: 60px clamp(300px, 27vw, 400px) minmax(0, 1fr); }
+body { --workspace-width: clamp(300px, 27vw, 400px); margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+       background: var(--bg); color: var(--text); display: grid; grid-template-columns: 60px var(--workspace-width) minmax(0, 1fr); }
 button, input, select { font: inherit; color: inherit; }
 
 /* Fields */

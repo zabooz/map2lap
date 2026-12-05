@@ -242,6 +242,14 @@ def saved_in_editor(name):
     return 409, {"error": f"A track saved in the Editor is called “{title}”: a build can't replace it, choose another name"}
 
 
+def new_job(title, area, width, options):
+    """Keep the submitted plan with its job so a reopened page shows that build, e.g. a five-step area."""
+    plan = {"title": title, "phases": generator.AREA_PHASES if area else generator.PHASES, "options": options}
+    if not area:
+        plan["width"] = float(width or 100)
+    return dict(state="running", log=[], result=None, error=None, progress=None, started=time.time(), ended=None, plan=plan)
+
+
 def start_build(name, title, points, width, area, terrain_cell_m=2, parked_cars=True, tree_spacing_m=0, ground_quality="sd",
                 kind="route", *, circuit_source=None, ai_source=None, auto_stitch=False):
     """Start a build (new and rebuild); returns (HTTP code, response)."""
@@ -285,12 +293,13 @@ def start_build(name, title, points, width, area, terrain_cell_m=2, parked_cars=
             return 409, {"error": "The map data is being cleared, try again in a moment"}
         if updater.state["state"] in ("downloading", "restarting"):
             return 409, {"error": "Map2Lap is installing an update"}
-        job.update(state="running", log=[], result=None, error=None, progress=None, started=time.time(), ended=None)
+        job.update(new_job(title, area, width, options))
         started = job["started"]
+        plan = job["plan"]
     threading.Thread(target=run_build, args=(args, name, clean, started, options["terrain_cell_m"],
                                            options["parked_cars"], options["tree_spacing_m"], options["ground_quality"]),
                      kwargs={"auto_stitch": options["auto_stitch"]}, daemon=True).start()
-    return 200, {"ok": True}
+    return 200, {"ok": True, "plan": plan}
 
 
 def delete_track(name):

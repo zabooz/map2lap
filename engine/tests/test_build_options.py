@@ -123,6 +123,16 @@ class BuildGridTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(thread.call_args.kwargs["args"][4], 1)
 
+    def test_build_status_has_the_area_plan_before_the_first_progress_event(self):
+        with mock.patch.object(server.threading, "Thread"):
+            status, _ = server.start_build("grid", "Grid", [], None, [46, 14, 46.01, 14.01],
+                                           terrain_cell_m=1, ground_quality="hd")
+        self.assertEqual(status, 200)
+        self.assertIsNone(server.job["progress"])
+        self.assertEqual(server.job["plan"], {"title": "Grid", "phases": server.generator.AREA_PHASES,
+                         "options": {"terrain_cell_m": 1, "ground_quality": "hd", "tree_spacing_m": 0,
+                                     "auto_stitch": False, "parked_cars": True}})
+
     def test_car_and_tree_options_are_captured_per_build_and_shared_in_codes(self):
         with mock.patch.object(server.threading, "Thread") as thread:
             status, _ = server.start_build("grid", "Grid", [(46, 14), (47, 15)], 100, None,

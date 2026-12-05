@@ -1,6 +1,15 @@
 // The page's frame: tabs, the settings popup, what stays over a reload, low windows.
 import {card, centre, expect, test} from "./fixtures";
 
+test("the build panels have equal widths on desktop", async ({page}) => {
+  await page.goto("/");
+  for (const width of [1500, 1200, 1000]) {
+    await page.setViewportSize({width, height: 900});
+    const left = page.locator("aside").filter({has: page.getByTestId("workspace-panel")});
+    expect((await page.getByTestId("track-details").boundingBox())!.width).toBe((await left.boundingBox())!.width);
+  }
+});
+
 test("the left navigation stacks three named workspaces, then bug report, appearance and Settings", async ({page}) => {
   await page.emulateMedia({reducedMotion: "no-preference"});
   await page.goto("/");

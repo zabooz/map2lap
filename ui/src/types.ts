@@ -59,6 +59,7 @@ export interface BuildResult {
 
 export interface BuildStatus {
   state: "idle" | "running" | "stopping" | "stopped" | "done" | "error";
+  plan?: {title: string; phases: string[]; options: BuildOptions; width?: number} | null;
   log?: string[];
   result?: BuildResult | null;
   error?: string | null;
