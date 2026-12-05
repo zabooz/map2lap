@@ -31,6 +31,20 @@ class WallTreeTest(unittest.TestCase):
             self.assertEqual(objectlist.load_side(parts[1])["treefx"],
                              [plants.treefx[i] for i in (1, 2, 4)])
 
+    def test_wall_does_not_change_tree_spacing_choices_further_along_track(self):
+        with tempfile.TemporaryDirectory() as folder:
+            part = str(Path(folder) / "t_0_0.obj")
+            source = objectlist.TileList()
+            positions = [(0, 0, 0)] + [(x + dx, 0, 0) for x in range(20, 120, 10) for dx in (0, 1)]
+            source.treefx = [treefx.placement("broadleaf", p, 0, 10, .75) for p in positions]
+            source.save(part)
+            buildscenery.thin_trees([part], 2.)
+            outside = objectlist.load_side(part)["treefx"][1:]
+            source.save(part)
+            panel = [[-1, -1, -1, 3], [1, -1, -1, 3], [1, 1, -1, 3], [-1, 1, -1, 3]]
+            buildscenery.finish_trees([part], 2., [panel])
+            self.assertEqual(objectlist.load_side(part)["treefx"], outside)
+
     def test_stem_contact_with_a_mapped_stone_wall(self):
         from scenery import fences
         panels = []

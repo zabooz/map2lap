@@ -152,3 +152,10 @@ def thin_trees(parts, distance):
             with open(objectlist.side_file(part), "w", encoding="utf-8") as stream:
                 json.dump(data, stream)
     return len(hidden)
+
+def finish_trees(parts, distance, panels):
+    """Apply build-time tree spacing and keep stems clear of all emitted masonry."""
+    # Spacing uses each placement's source index as its stable priority. Removing an earlier
+    # trunk first would select different neighbours for every subsequent part of the track.
+    spaced = thin_trees(parts, distance)
+    return spaced, clear_wall_trees(parts, panels)

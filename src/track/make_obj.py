@@ -820,12 +820,11 @@ def main(tiles_dir=TILES, out_dir=OUT, log=print, progress=None):
     with open(os.path.join(out_dir, "track.mtl"), "a", encoding="utf-8") as f:
         for name in sorted(printed):
             f.write(f"newmtl {name}\nKd 1 1 1\nmap_Kd textures/{name}.png\n\n")
-    removed = buildscenery.clear_wall_trees(parts, wall_panels)
-    if removed:
-        log(f"Masonry: {removed:,} intersecting tree trunks removed")
-    removed = buildscenery.thin_trees(parts, anc.get("tree_spacing_m", 0))
-    if removed:
-        log(f"Tree spacing: {removed:,} trees removed from build data")
+    spaced, blocked = buildscenery.finish_trees(parts, anc.get("tree_spacing_m", 0), wall_panels)
+    if spaced:
+        log(f"Tree spacing: {spaced:,} trees removed from build data")
+    if blocked:
+        log(f"Masonry: {blocked:,} intersecting tree or shrub placements removed")
     log(f"Scenery: {objects} objects, {nv:,} vertices")
     log("Triangles: " + ", ".join(f"{k} {v:,}" for k, v in tris.items()))
     if unknown:
