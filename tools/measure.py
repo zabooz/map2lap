@@ -10,6 +10,10 @@ no visible carriageway is found; per lane the surface closest to the previous on
   (second difference: a slope doesn't count, a step does), across those lanes.
 - Across the carriageway: its whole width (the visible asphalt or deck around the line, up to WIDTH_MAX_M each side),
   where the driving surface under it lies more than EDGE_M off a straight line across (one side sunk or raised).
+- Carriageway clearance: collision meshes entering either lane between 4 cm and 2 m above its connected floor.
+  Consecutive metre stations form a continuous triangle ribbon, including the final fractional metre. Each contacting
+  mesh and run reports the deepest intrusion from the lane edge and its maximum height within this envelope.
+  Full, partial and missing route metres describe where the floor could be sampled out to both lane edges.
 - Ground over a deck: terrain points standing more than OVER_DECK_M above a deck over them, on the carriageway along the
   route: the car rides the terrain there, a bump the deck's own shape doesn't show. The deck's outer rim behind its
   parapet, where a hillside meets it, is beside the road.
@@ -69,8 +73,9 @@ import numpy as np
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))     # (the project folder)
 sys.path.insert(0, os.path.join(HERE, "src"))
 from app import named, settings, trackcode, version  # noqa: E402
-from track import kn5, obj_to_kn5, parallel  # noqa: E402
+from track import editorinfo, fastlane, kn5, obj_to_kn5, parallel  # noqa: E402
 import testbuild  # noqa: E402
+import road_obstacles  # noqa: E402
 
 os.environ["MAP2LAP_STRICT"] = "1"     # (a mesh not entered in track.objectlist stops a build here, at a user's it is a line in the log)
 
@@ -179,12 +184,17 @@ def installed_kn5(track):
     return os.path.join(settings.ac_path(), "content", "tracks", track, track + ".kn5")
 
 
-def _objects(track, box, installed=False):
+def _objects(track, box, installed=False, *, obstacles=False):
     """(name, vertices (k, 3: AC x, height, AC z), triangles (m, 3)) of the objects that can lie in box (x0, z0, x1,
     z1): the build's OBJ parts (out/tracks/<track>), or with installed the kn5 in AC: what a car drives there, Auto-Stitch
     and an Editor's Save included (its meshes in the OBJ parts' frame, the converter writes them unmoved)."""
     if not installed:
-        for p in tile_files(track, box):
+        files = tile_files(track, box)
+        if obstacles:
+            gates = os.path.join(HERE, "out", "tracks", track, "obj", "parts", "gates.obj")
+            if os.path.isfile(gates):
+                files.append(gates)
+        for p in files:
             for name, (_m, P, _UV, T) in obj_to_kn5.read_obj(p).items():
                 yield name, P, T
         return
@@ -192,7 +202,9 @@ def _objects(track, box, installed=False):
     scan = _kn5_scan(path, os.stat(path).st_mtime_ns)
     with open(path, "rb") as f:
         for mesh in scan["meshes"]:
-            if not any(surface_kind(mesh["name"])):
+            name = mesh["name"]
+            clearance = obstacles and (road_obstacles.blocker(name) or road_obstacles.marker(name))
+            if not mesh["active"] or not (any(surface_kind(name)) or clearance):
                 continue
             c, r = np.asarray(mesh["center"], np.float64), float(mesh["radius"])
             if c[0] + r < box[0] or c[0] - r > box[2] or c[2] + r < box[1] or c[2] - r > box[3]:
@@ -201,12 +213,24 @@ def _objects(track, box, installed=False):
             yield mesh["name"], v["pos"].astype(np.float64), t.astype(np.int64)
 
 
-def _track_parts(track, box, installed=False):
+def _track_parts(track, box, installed=False, *, obstacles=None, markers=None):
     """All that a track's measuring needs from its OBJ parts (or installed kn5: _objects) in box (x0, z0, x1, z1), in one
     read of each file (reading them is most of a short track's measuring): (_surfaces' three, _paint's,
     _terrain_points'). Only these are kept of a file."""
     tris, deck, names, paint, ground = [], [], [], [], []
-    for name, P, T in _objects(track, box, installed):
+    for name, P, T in _objects(track, box, installed, obstacles=obstacles is not None):
+        collision = obstacles is not None and road_obstacles.blocker(name)
+        mark = markers is not None and road_obstacles.marker(name)
+        if collision or mark:
+            tri = P[T]
+            hit = ((tri[:, :, 0].max(axis=1) >= box[0]) & (tri[:, :, 0].min(axis=1) <= box[2])
+                   & (tri[:, :, 2].max(axis=1) >= box[1]) & (tri[:, :, 2].min(axis=1) <= box[3]))
+            if hit.any():
+                local = name, tri[hit]
+                if collision:
+                    obstacles.append(local)
+                if mark:
+                    markers.append(local)
         surface, d, floor, painted = surface_kind(name)
         if painted:
             paint.append(_in_box(P[T], box))
@@ -697,6 +721,57 @@ def report_surface(track, start, end, step=1.0, installed=False):
         print(f"  {a:8.0f}-{b:<8.0f} {v[0] or 'nothing':28} " + " ".join(f"{k:7}" for k in v[1:]) + flag)
 
 
+def _obstacles(track, installed, box, stations, px, pz, nx, nz, h, lo, hi, terrain, surfaces, meshes, markers, selection):
+    """Sweep both lanes over the road level the route rides, using mapped widths on textured terrain."""
+    path = np.column_stack([px, pz])
+    side = np.column_stack([nx, nz])
+    if installed:
+        archives = {os.path.basename(p)[:-4]: p for p in editorinfo.archives(installed_kn5(track))}
+    else:
+        archives = {os.path.basename(p)[2:-4]: editorinfo.side_file(p) for p in tile_files(track, box)}
+    mapped = list(obj_to_kn5.mapped_road_lines(archives.values(), print))
+    shift, half = fastlane._mapped_legs(path, side[:, ::-1] * [1, -1], mapped)
+    offset = (shift * side).sum(axis=1)
+    # A mapped width includes the final fraction of a metre beyond the height probes.
+    # Built-only decks and editor stitches carry their width in the visible pavement.
+    lo = np.where(np.isfinite(half), offset - half, lo)
+    hi = np.where(np.isfinite(half), offset + half, hi)
+    sample_paint = editorinfo.road_paint_archives(archives, print)
+    lo, hi = road_obstacles.painted_limits(path, side, lo, hi, terrain, sample_paint, WIDTH_MAX_M)
+    lo, hi = road_obstacles.lane_limits(path, side, h, lo, hi, markers)
+    stations, path, side, h, lo, hi = (v[selection] for v in (stations, path, side, h, lo, hi))
+    known = (lo < 0) & (hi > 0) & np.isfinite(h)
+    lo, hi = np.where(known, lo, 0.), np.where(known, hi, 0.)
+    # Sample the floor across the width, then join the rows into a continuous surface.
+    # Thin objects between stations or wheel paths intersect the resulting triangular prisms.
+    n = max(1, int(np.ceil(np.max(hi-lo) / 2.)))
+    offsets = np.concatenate([np.linspace(lo, np.zeros_like(lo), n+1).T,
+                              np.linspace(np.zeros_like(hi), hi, n+1)[1:].T], axis=1)
+    xz = path[:, None, :] + offsets[:, :, None] * side[:, None, :]
+    tri, deck, names = surfaces
+    floors = np.array([name.startswith(('1ROAD_', '1GRAVEL_', FLOOR)) for name in names], dtype=bool)
+    height = np.full(offsets.shape, np.nan)
+    height[:, n] = np.where(known, h, np.nan)
+    if floors.any():
+        hits = _heights(tri[floors], deck[floors], *xz.reshape(-1, 2).T)
+        for i in np.flatnonzero(known):
+            centre_hits = hits[i*offsets.shape[1]+n][0]
+            levels = centre_hits[abs(centre_hits-h[i]) <= CLIMB_M]
+            height[i, n] = levels[np.argmin(abs(levels-h[i]))] if len(levels) else np.nan
+        for sign in (-1, 1):
+            for col in range(n+sign, -1 if sign < 0 else 2*n+1, sign):
+                values = hits[col::offsets.shape[1]]
+                near = height[:, col-sign]
+                for i in np.flatnonzero(np.isfinite(near)):
+                    y = values[i][0]
+                    if len(y):
+                        best = y[np.argmin(abs(y-near[i]))]
+                        if abs(best - near[i]) < CLIMB_M:
+                            height[i, col] = best
+    ribbon = np.stack([xz[:, :, 0], height, xz[:, :, 1]], axis=2)
+    return road_obstacles.obstructions(stations, ribbon, offsets, meshes), road_obstacles.coverage(stations, height)
+
+
 def measure(track, start=None, end=None, installed=False):
     route = _route(track, installed)
     S = np.r_[0.0, np.cumsum(np.hypot(*np.diff(route, axis=0).T))]
@@ -717,7 +792,9 @@ def measure(track, start=None, end=None, installed=False):
     tn = np.maximum(np.hypot(tx, tz), 1e-9)
     nx, nz = -tz / tn, tx / tn
     box = (px.min() - 30, pz.min() - 30, px.max() + 30, pz.max() + 30)
-    (T3, D, N), paint, terrain = _track_parts(track, box, installed)
+    obstacles, markers = [], []
+    surfaces, paint, terrain = _track_parts(track, box, installed, obstacles=obstacles, markers=markers)
+    T3, D, N = surfaces
     n = len(ss)
     h, isd = _lane(_heights(T3, D, px, pz))           # the line
     warp, width, lo, hi = _across(T3, D, paint, px, pz, nx, nz, h)
@@ -739,13 +816,26 @@ def measure(track, start=None, end=None, installed=False):
     gs = np.zeros(n)                                    # per metre the strongest G of the lanes
     gs[2:-2] = np.nan_to_num(np.abs(H[:, 4:] - 2 * H[:, 2:-2] + H[:, :-4])).max(0) / 4.0 * V ** 2 / 9.81
     edge = np.nan_to_num(np.abs(np.diff(H, 2, axis=0))).max(0) > EDGE_M
+    first = ss[(ss < s0) & (ss >= s0-ROAD_WINDOW_M)]
+    last = ss[(ss > s1) & (ss <= s1+ROAD_WINDOW_M)]
+    check = np.r_[first, requested, s1, last]
+    obstacle_section = slice(len(first), len(first)+len(requested)+1)
+    cx, cz = (np.interp(check, S, v) for v in route.T)
+    ex, ez = (np.interp(check+1, S, v) - np.interp(check-1, S, v) for v in route.T)
+    length = np.maximum(np.hypot(ex, ez), 1e-9)
+    obstructions, checked = _obstacles(track, installed, box, check, cx, cz, -ez/length, ex/length,
+                                      *(np.interp(check, ss, v) for v in (h, lo, hi)),
+                                      np.interp(check, ss, isd) == 0, surfaces, obstacles, markers, obstacle_section)
     ss = requested
     px, pz, nx, nz, lo, hi = (a[selection] for a in (px, pz, nx, nz, lo, hi))
     h, isd, g, ga, gs, edge, warp, width = (a[selection] for a in (h, isd, g, ga, gs, edge, warp, width))
     worst = sorted(np.flatnonzero(ga > G_LIMIT), key=lambda k: -ga[k])
     spots = _ground_over_deck(terrain, T3, D, ss, px, pz, (nx, nz, lo, hi))
     kind = [physics(k) for k in names_at(T3, N, px, pz, h)]
-    return {"off_road_m": sum(1 for k in kind if k and k != ROAD),
+    return {"road_obstructions": len(obstructions), "clearance_partial_m": round(checked["partial"], 1),
+            "clearance_missing_m": round(checked["missing"], 1),
+            "_obstructions": obstructions, "_clearance_coverage": checked,
+            "off_road_m": sum(1 for k in kind if k and k != ROAD),
             "_off_road": [(a, b, v) for a, b, v in runs(ss, kind) if v and v != ROAD],"over_deck_spots": len(spots), "max_over_deck": round(max((u["over"] for u in spots), default=0.0), 3),
             "_over_deck": spots,
             "length_m": round(float(S[-1])), "over_05g_m": int((ga > G_LIMIT).sum()),
@@ -808,6 +898,16 @@ def report(track, r, ref=None, everything=False):
     print(f"  ground over a deck by more than {OVER_DECK_M * 100:.0f} cm: {r['over_deck_spots']} spots"
           + cmp("over_deck_spots") + (f", most {r['max_over_deck'] * 100:.1f} cm" if r["over_deck_spots"] else ""))
     print(f"  not road ({ROAD}) under the line: {r['off_road_m']} m" + cmp("off_road_m"))
+    checked = r["_clearance_coverage"]
+    print(f"  obstacles within the carriageway: {r['road_obstructions']}" + cmp("road_obstructions"))
+    print(f"  clearance checked over the full width: {checked['full']:.1f} m,"
+          f" partial width: {checked['partial']:.1f} m" + cmp("clearance_partial_m")
+          + f", width or road level unavailable: {checked['missing']:.1f} m" + cmp("clearance_missing_m"))
+    for start, stop, state in checked["gaps"][:None if everything else 8]:
+        print(f"     {start:.1f}-{stop:.1f} m  {state} clearance coverage")
+    for hit in r["_obstructions"]:
+        print(f"     {hit['m']:8.1f} m  {hit['mesh']}  {hit['inside']:.2f} m inside the edge,"
+              f" up to {hit['height']:.2f} m above pavement within car height")
     for a, b, v in r["_off_road"][:None if everything else 8]:
         print(f"     {a:7.0f}-{b:.0f} m  {v}")
     for u in r["_over_deck"]:           # (always a fault: the deck's height is meant to be the surface there)

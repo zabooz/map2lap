@@ -19,6 +19,7 @@ line here (`engine/tests/test_tools.py`).
 | All the data about a spot at once: map picture, roads and tags, heights, plans, decks, walls, surface, vegetation | `spot.py <track> --route <m>` |
 | What grows at a spot and why it looks so: climate zone, land cover, ground painted, the map's areas, trees and bushes by sprite, the tile's cap | `plants.py <track> --route <m>` |
 | The part of a long track that holds a bug, built into AC to drive it, a test track's not to be taken for | `debug_stretch.py <track> <from m> <to m>` |
+| Which collision meshes protrude into the car-height space over either lane? | The default report of `measure.py <track>` (`road_obstacles.py`), also with `--installed` |
 | How much area under each exported tunnel vault lacks wheel support? | `measure.py <track> --roof-holes` (`roof_holes.py` samples the retained OBJ triangles) |
 | Drives like grass: which physics (1ROAD, 1GRASS) lies under the line? | `measure.py <track> --surface --from <m> --to <m>` |
 | Why is the ground at a spot road or grass: the map's roads there, each painting step | `ground_paint.py <track> <AC x> <AC z>` |

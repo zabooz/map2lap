@@ -371,7 +371,11 @@ def road_paint(parts, log):
     """Return a sampler for the built carriageway paint beside the supplied terrain OBJ parts."""
     files = {os.path.basename(p)[2:-4]: side_file(p) for p in parts
              if re.fullmatch(r"t_-?\d+_-?\d+\.obj", os.path.basename(p))}
+    return road_paint_archives(files, log)
 
+
+def road_paint_archives(files, log):
+    """Sample built road paint from a mapping of tile keys to their exact retained or installed fact archives."""
     @functools.lru_cache(maxsize=4)
     def mask(tx, ty):
         path = files.get(f"{tx}_{ty}")
