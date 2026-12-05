@@ -13,11 +13,11 @@ import mapgeom
 import roadmesh
 
 from .style import BUILT, EDGE_DECAL, GUTTER, ROADS_IN_GROUND, SIDEWALK, SIMPLIFY_Z_M, log, look_of, terrain_surface
-from .specs import road_specs
+from .specs import DUAL_ANGLE_DEG, DUAL_MIN_MEDIAN_M, road_specs
 from .levels import PORTAL_EXTEND_MAX_M, TWIN_FRONT_STEP_M, gallery_parts, ground_parts, tunnel_parts, tunnel_specs
 from .tiles import _along, _chunk, split
 from .walks import clip_polyline, densify, extras, simplify
-from .rows import attach_rows, continuations, end_leg
+from .rows import attach_rows, continuations, end_leg, road_strip_faces
 from .decks import (CONCRETE_WALL_CLASSES, DECK_CURVE_K, SECTION_MIN_M, STACK_STEP_M, TUNNEL_COVER,
                     UNDER_DECK, _EndJoin, cover_roads, portal_cover)
 from .bridges import BridgeProfiles, DECK_STEP
@@ -1114,12 +1114,67 @@ def portal_floor_rows(chunks):
     return rows
 
 
-def approach_faces(rows, plans, cell, terrain, keys=None):
+def _paired_ground_faces(plans, cell, terrain, box):
+    """Road planes on each side of a mapped pair and the ground between their inner edges. Pure given terrain."""
+    from grading.profiles import _foot
+    triangles = []
+    for p in plans:
+        peers = {rid for fork in p.fork_peers if fork is not None and len(fork) == 3 for rid in fork[1]}
+        if not peers:
+            continue
+        if box is not None and (p.bbox[2] < box[0] or p.bbox[3] < box[1] or p.bbox[0] > box[2] or p.bbox[1] > box[3]):
+            continue
+        line = p.xy[:, :2]
+        arc = np.r_[0., np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
+        for q in plans:
+            if q.rid not in peers:
+                continue
+            # Include bends and ends of either arm in the cross sections.
+            # Joining only one centreline's knots cuts inside a bend of its peer.
+            _, crosses, _, seg, at = _foot(q.xy[:, :2], line)
+            other_knots = arc[seg] + at*(arc[seg+1] - arc[seg])
+            samples = np.unique(np.r_[arc, other_knots[crosses], np.arange(0., arc[-1], cell)])
+            samples = samples[np.r_[True, np.diff(samples) > 1e-6]]
+            xy = np.column_stack([np.interp(samples, arc, values) for values in line.T])
+            tangent = np.gradient(xy, axis=0)
+            tangent /= np.maximum(np.linalg.norm(tangent, axis=1)[:, None], 1e-9)
+            foot, inside, direction, k, t = _foot(xy, q.xy[:, :2])
+            delta = foot - xy
+            gap = np.linalg.norm(delta, axis=1)
+            # One terrain triangle can span both roads even when their edges
+            # clear one another. Constrain the pavement on both sides of that triangle.
+            near = (inside & (gap > DUAL_MIN_MEDIAN_M)
+                    & (gap < p.road_half + q.road_half + np.sqrt(2.)*cell)
+                    & (abs((tangent*direction).sum(1)) >= math.cos(math.radians(DUAL_ANGLE_DEG))))
+            adjacent = np.flatnonzero(near[1:] & near[:-1])
+            if not len(adjacent):
+                continue
+            normal = delta / np.maximum(gap[:, None], 1e-9)
+            # A mapped carriageway reaches at most its share of the space
+            # between the axes. Keep the change of level in the median.
+            available = gap / (p.road_half + q.road_half + DUAL_MIN_MEDIAN_M)
+            share = np.minimum(1., available)
+            zp, zq = np.split(terrain(np.vstack([xy, foot])), 2)
+            bp = 0. if p.bank is None else np.interp(samples, arc, p.bank)*(tangent[:,0]*normal[:,1] - tangent[:,1]*normal[:,0])
+            bq = 0. if q.bank is None else (q.bank[k]+t*(q.bank[k+1]-q.bank[k])) * (
+                direction[:,0]*normal[:,1] - direction[:,1]*normal[:,0])
+            rows = []
+            for axis, z, bank, offset in ((xy,zp,bp,-p.road_half), (xy,zp,bp,share*p.road_half),
+                                          (foot,zq,bq,-share*q.road_half), (foot,zq,bq,q.road_half)):
+                rows.append(np.column_stack([axis + normal*np.broadcast_to(offset, len(z))[:,None], z+bank*offset]))
+            cross = np.stack(rows, axis=1)
+            same_side = (delta[adjacent]*delta[adjacent + 1]).sum(1) > 0.
+            triangles.append(road_strip_faces(cross, adjacent[same_side]))
+    return np.concatenate(triangles) if triangles else np.empty((0, 3))
+
+
+def approach_faces(rows, plans, cell, terrain, keys=None, box=None):
     """The faces (6 k, 3: triangles) the ground lies on before each banked floor row (rows (n, 3, 3), portal_floor_rows)
     out to its approach's width: from the row back to the terrain (terrain(xy) -> heights) where an oblique row clears
     the terrain triangle reaching it. plans: the grading's plans near the rows (their portals, portal_keys, xy,
     road_half); keys: per row its portal's key (None: any plan's portal within APPROACH_JOIN_M). The ground
-    (structurecut.cut) and the marks draped on it (roadmesh.follow_ground) lie on them. Pure given terrain."""
+    (structurecut.cut) and the marks draped on it (roadmesh.follow_ground) lie on them. Paired carriageways in the
+    tile's box also retain their road planes where one terrain cell spans both. Pure given terrain."""
     surfaces = []
     for i, row in enumerate(rows):
         centre = row[1, :2]
@@ -1166,8 +1221,9 @@ def approach_faces(rows, plans, cell, terrain, keys=None):
         for k in np.flatnonzero(depths < 0.):
             rear_xy[k] = row[k, :2]
         surfaces.append((row, rear_xy))
+    paired = _paired_ground_faces(plans, cell, terrain, box)
     if not surfaces:
-        return np.empty((0, 3))
+        return paired
     points = np.concatenate([xy for _, xy in surfaces])
     rear = np.column_stack([points, terrain(points)]).reshape(-1, 3, 3)
     faces = []
@@ -1176,7 +1232,7 @@ def approach_faces(rows, plans, cell, terrain, keys=None):
         back[clipped] = row[clipped]
         for k in (0, 1):
             faces.extend((row[k], row[k+1], back[k+1], row[k], back[k+1], back[k]))
-    return np.asarray(faces)
+    return np.vstack([np.asarray(faces), paired])
 
 
 TUNNEL = {"m": "road_asphalt_2lane", "tl": 11.0, "p": 20}     # the road surface in a tunnel (a deck: collides)

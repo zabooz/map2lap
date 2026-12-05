@@ -897,7 +897,7 @@ def _terrain_borders(tx, ty):
     return {(j%2, at): p[structurecut.border_faces(p, faces, j%2, at)] for j, at in enumerate(box)}
 
 
-def _adjacent_ground(tx, ty, tiles, volumes):
+def _adjacent_ground(tx, ty, tiles, volumes, approaches=None):
     """Terrain across a tile boundary where a structure can subdivide either incident cell."""
     box = roadsmod.tile_bbox(tx, ty)
     for i, (dx, dy) in enumerate(((-1,0), (0,-1), (1,0), (0,1))):
@@ -905,8 +905,9 @@ def _adjacent_ground(tx, ty, tiles, volumes):
             continue
         axis, at = i%2, box[i]
         # The full-width approach can extend across this border even if its floor ends in the tile.
-        if any(len(terminals) or _touches_cut_buckets(floors, joins, axis, at)
-               for floors, _, joins, _, _, _, terminals in volumes):
+        road = approaches is not None and _touches_cut_buckets(approaches.reshape(-1, 3, 3), (), axis, at)
+        if road or any(len(terminals) or _touches_cut_buckets(floors, joins, axis, at)
+                       for floors, _, joins, _, _, _, terminals in volumes):
             yield axis, at, _terrain_borders(tx+dx, ty+dy)[axis, at]
 
 
@@ -1015,7 +1016,7 @@ def _scenery_tile(tx, ty, part_path):
                                      os.path.join(_ctx["tex_dir"], f"{gmat}.jpg"), log, _ctx["walls"],
                                      paint=obj.editor, dry=_ctx["dry"], volumes=volumes, paint_rows=paint_rows,
                                      approach_strips=approach_strips, road_footprints=road_footprints,
-                                     borders=_adjacent_ground(tx, ty, _ctx["tiles"], volumes))
+                                     borders=lambda approaches: _adjacent_ground(tx, ty, _ctx["tiles"], volumes, approaches))
     parking_points = P  # The same finished road surface used for physics and for tyre contact.
     grid = P[:ground.LATTICE ** 2]      # (the terrain's lattice: where the cheap bushes stand, bushes.tile_items)
     for pre, T in ggroups.items():

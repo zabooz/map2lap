@@ -36,6 +36,28 @@ class PairedApproachesTest(unittest.TestCase):
             z = grading.grade_points(x, x*0+y, x*0+100., [low, high])
             np.testing.assert_allclose(z, expected, atol=.015)
 
+    def test_two_wheel_tracks_on_each_carriageway_keep_their_road_plane(self):
+        from fast import _ef
+        from test_bridge_surfaces import top_at
+        low, high = self.pair()
+        low.road_half = high.road_half = 2.
+        high.xy[:, 1] = 2.8
+
+        def grade(xy):
+            return 100. + 1.4*np.clip(xy[:, 1]/2.8, 0., 1.)
+
+        # The portal lies in another tile. The same source plans are available on both sides.
+        patches = roads.approach_faces([], [low, high], 2., grade)
+        query = np.array([[16.3, y] for y in (-.8, .8, 2., 3.6)])
+        grid = np.array([[16., -2.], [18., -2.], [18., 0.], [16., 0.],
+                         [18., 2.], [16., 2.], [18., 4.], [16., 4.]])
+        triangles = np.array([[0,1,2], [0,2,3], [3,2,4], [3,4,5], [5,4,6], [5,6,7]])
+        vertices = np.column_stack([grid, grade(grid)])
+        extra, faces, _ = _ef.structure_cut(vertices, triangles, np.empty((0,3)), np.empty((0,3)), .5,
+                                            np.empty((0,3)), 4., approaches=patches)
+        surface = (np.vstack([vertices, extra]), faces, None, ["road"], np.zeros(len(faces), int))
+        np.testing.assert_allclose(top_at(surface, "road", query), [100.,100.,101.4,101.4], atol=.005)
+
     def test_one_shared_node_alone_does_not_bind_an_independent_road(self):
         low, _ = self.pair(common=False)
         self.assertEqual(low.fork_peers, [None, None])

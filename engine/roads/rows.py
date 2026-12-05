@@ -6,6 +6,31 @@ import numpy as np
 EndRow = collections.namedtuple("EndRow", "centre normal half z bank")
 
 
+def surface_plans(frame, grader, box, rows):
+    """Plans at a terrain tile and its neighbouring portal rows, in the tile frame."""
+    x0, y0, x1, y1 = box
+    corners = [[x0, y0], [x0, y1], [x1, y0], [x1, y1]]
+    points = np.vstack([rows[:, 1, :2], corners])
+    lat, lon, _ = frame.enu_to_geodetic(*points.T, 0.)
+    return grader.plans(lat, lon)
+
+
+def road_strip_faces(rows, segments):
+    """Triangles between successive 3D cross sections of a road (rows across the pavement) at segments. Pure."""
+    strips = []
+    for i in segments:
+        a, b = rows[i], rows[i + 1]
+        strips.extend((np.stack((a[:-1], a[1:], b[1:]), axis=1),
+                       np.stack((a[:-1], b[1:], b[:-1]), axis=1)))
+    if not strips:
+        return np.empty((0, 3))
+    faces = np.concatenate(strips)
+    ab, ac = faces[:, 1, :2]-faces[:, 0, :2], faces[:, 2, :2]-faces[:, 0, :2]
+    down = ab[:, 0]*ac[:, 1] < ab[:, 1]*ac[:, 0]
+    faces[down] = faces[down, ::-1]
+    return faces.reshape(-1, 3)
+
+
 def end_leg(xy, at):
     """The unit direction (2,) of a line's (k, 2+) first (at 0) or last (at -1) leg of any length, in the line's own
     direction, or None. Pure."""

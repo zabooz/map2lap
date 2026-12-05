@@ -460,24 +460,24 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     return P
 
 
-def _approach_faces(frame, g, chunks, elev):
+def _approach_faces(frame, g, chunks, elev, box):
     """The faces the ground lies on before the portal rows of chunks (roads.approach_faces, as the ground tile lays
-    them: scenery.ground), on the graded ground elev(lat, lon); None without grading or portal rows. The marks draped
+    them: scenery.ground), on the graded ground elev(lat, lon); None without grading. The marks draped
     on the lattice there rose to 10-27 cm over the road at the row (Gorges de Daluis): its corners in the bore stay on
     the hill over it, the ground before the row goes down to the floor."""
     import roadmesh as roadmeshmod
     import roads as roadsmod
     rows = roadsmod.portal_floor_rows(chunks)
-    if g is None or not rows:
+    if g is None:
         return None
     keys = [key for key, _, _ in rows]
-    rows = np.asarray([row for _, row, _ in rows], np.float64)
+    rows = np.asarray([row for _, row, _ in rows], np.float64).reshape(-1, 3, 3)
 
     def terrain(xy):
         la, lo, _ = frame.enu_to_geodetic(xy[:, 0], xy[:, 1], 0.0)
         return np.asarray(frame.geodetic_to_enu(la, lo, elev(la, lo))[2], np.float64)
-    la, lo, _ = frame.enu_to_geodetic(rows[:, 1, 0], rows[:, 1, 1], 0.0)
-    return roadsmod.approach_faces(rows, g.plans(la, lo), roadmeshmod.GRID_M, terrain, keys)
+    plans = roadsmod.surface_plans(frame, g, box, rows)
+    return roadsmod.approach_faces(rows, plans, roadmeshmod.GRID_M, terrain, keys, box)
 
 
 def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, buildings, left_hand, mph, q,
@@ -493,7 +493,7 @@ def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, 
     P.road_owners = []
     mesh = roadmeshmod.build(frame, P.chunks, P.elev, P.origin, lift, clip=P.box, follow=True, q=q, drawn=P.drawn,
                              context=P.ctx, face_owners=P.road_owners,
-                             approaches=_approach_faces(frame, g, P.chunks, P.elev))
+                             approaches=_approach_faces(frame, g, P.chunks, P.elev, P.box))
     mark("mesh")
     mesh = _with_plazas(mesh, frame, P.box, P.elev, P.origin, getattr(_s, "surface", None))
     if mesh is not None:

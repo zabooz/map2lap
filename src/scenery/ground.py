@@ -389,33 +389,37 @@ def build(frame, aid, tx, ty, g, dem, zoom, depth, md, tex_src, gc_dir, out_tex,
     idx = np.asarray(idx)
 
     cell_materials = idx[:-1, :-1].ravel()
+    def surface_height(xy, upper=False):
+        la, lon, _ = frame.enu_to_geodetic(*xy.T, 0.)
+        height = blockworker.ground(frame, la, lon, dem.sample(la, lon, zoom))
+        if g is not None:
+            height = g.apply(la, lon, height, gradingmod.ROAD_LIFT, upper=upper)
+        return np.asarray(frame.geodetic_to_enu(la, lon, height)[2])
+
+    openings = approaches = None
+    if g is not None:
+        unique = {(key, row.tobytes()): row for v in volumes if len(v) > 6 for key, row in v[6]}
+        rows = np.asarray(list(unique.values()), np.float64).reshape(-1, 3, 3)
+        keys = [key for key, _ in unique]
+        box = (x0, y0, x1, y1)
+        plans = roadsmod.surface_plans(frame, g, box, rows)
+        approaches = roadsmod.approach_faces(rows, plans, CELL, surface_height, keys, box)
     if volumes:
         floors, headroom, joins, depths, lays = (np.concatenate(values) for values in zip(*(v[:5] for v in volumes)))
         edges = [v[5] for v in volumes if len(v) > 5 and len(v[5])]
-        openings = approaches = None
-
-        def surface_height(xy, upper=False):
-            la, lon, _ = frame.enu_to_geodetic(*xy.T, 0.)
-            height = blockworker.ground(frame, la, lon, dem.sample(la, lon, zoom))
-            if g is not None:
-                height = g.apply(la, lon, height, gradingmod.ROAD_LIFT, upper=upper)
-            return np.asarray(frame.geodetic_to_enu(la, lon, height)[2])
-
         if edges:
             edges = np.concatenate(edges)
             lo, hi = edges[:, :, :2].min(1), edges[:, :, :2].max(1)
             # Include the source cells across the border that share cut vertices.
             near = ((hi >= (x0-CELL, y0-CELL)) & (lo <= (x1+CELL, y1+CELL))).all(1)
             openings = structurecut.opening_heights(edges[near], CELL, lambda xy: surface_height(xy, True))
-            if g is not None:
-                rows = [row for v in volumes if len(v) > 6 for row in v[6]]
-                if rows:
-                    unique = {(key, row.tobytes()): row for key, row in rows}
-                    keys = [key for key, _ in unique]
-                    rows = np.asarray(list(unique.values()))
-                    lat, lon, _ = frame.enu_to_geodetic(*rows[:, 1, :2].T, 0.)
-                    approaches = roadsmod.approach_faces(rows, g.plans(lat, lon), CELL, surface_height, keys)
-        P, faces, source = structurecut.cut(P, faces, floors, headroom, joins, borders, depths=depths, lays=lays,
+    elif approaches is not None and len(approaches):
+        floors = np.empty((0,3,3))
+        headroom = np.empty((0,3))
+        joins, depths, lays = (), None, None
+    if volumes or (approaches is not None and len(approaches)):
+        adjacent = borders(approaches) if callable(borders) else borders
+        P, faces, source = structurecut.cut(P, faces, floors, headroom, joins, adjacent, depths=depths, lays=lays,
                                             openings=openings, approaches=approaches, ground=surface_height)
         owners = owners[source]
         lift = np.pad(lift, (0, len(P) - len(lift)))
