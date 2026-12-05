@@ -5,6 +5,7 @@ import numpy as np
 
 from .rows import road_strip_faces
 from .specs import DUAL_ANGLE_DEG
+from .style import EDGE_LINE
 
 
 def _unit(values):
@@ -130,7 +131,102 @@ def _strip_faces(rows, segments, stations, anchors, tolerance):
     return np.vstack(strips)
 
 
-def _pavement_faces(plan, run, cell, terrain):
+def _return_edges(plan, run, cell, xy, mid, stations, anchors, roads):
+    """Usable half-width toward each facing leg of this same road, along the sampled normals. Pure."""
+    from grading.settings import BESIDE_LEVEL_FROM_M
+
+    centre = xy[:, mid]
+    normal = _unit(xy[:, -1] - centre)
+    forward = np.column_stack((normal[:, 1], -normal[:, 0]))
+    indices = np.r_[run, run[-1]+1]
+    own_z = np.interp(stations, stations[anchors], plan.z[indices])
+    nearest = np.full((len(centre), 2), np.inf)
+    limits = np.zeros_like(nearest)
+    cosine = math.cos(math.radians(DUAL_ANGLE_DEG))
+    # Intersect the actual opposite segments. Their nearest sampled vertex can miss
+    # a stripe by several metres on a bend. Two pieces may share one road ID.
+    for peer in roads:
+        if plan.rid < 0 or peer.rid != plan.rid:
+            continue
+        a, b = peer.xy[:-1, :2], peer.xy[1:, :2]
+        # One lattice diagonal at either edge can still span the separating bank.
+        reach = plan.road_half + peer.road_half + 2.*np.sqrt(2.)*cell
+        local = np.flatnonzero(((np.maximum(a, b) >= centre.min(axis=0)-reach) &
+                               (np.minimum(a, b) <= centre.max(axis=0)+reach)).all(axis=1))
+        if not len(local):
+            continue
+        for start in range(0, len(local), 64):
+            k = local[start:start+64]
+            segments = b[k] - a[k]
+            along = forward @ segments.T
+            opposite = along < -cosine*np.linalg.norm(segments, axis=1)
+            dot = ((centre[:, None] - a[k]) * forward[:, None]).sum(axis=2)
+            fraction = np.divide(dot, along, out=np.zeros_like(dot), where=along != 0.)
+            cross = a[k] + fraction[:, :, None]*segments
+            across = ((cross-centre[:, None])*normal[:, None]).sum(axis=2)
+            dz = peer.z[k] + fraction*(peer.z[k+1]-peer.z[k]) - own_z[:, None]
+            valid = (opposite & (fraction >= 0.) & (fraction <= 1.) &
+                     (abs(dz) >= BESIDE_LEVEL_FROM_M) & (abs(across) <= reach) &
+                     (abs(across) > max(plan.road_half, peer.road_half)))
+            for side, sign in enumerate((-1, 1)):
+                gap = np.min(np.where(valid & (sign*across > 0.), sign*across, np.inf), axis=1)
+                nearer = gap < nearest[:, side]
+                nearest[nearer, side] = gap[nearer]
+                # Share overlapping shoulders between the two axes. Keep half the
+                # space outside the paint for the separating face, half for the
+                # pavement at its lips; the face never needs more than a stripe width.
+                widths = plan.road_half + peer.road_half
+                spare = gap[nearer] - widths + 2*EDGE_LINE["inset"] - EDGE_LINE["w"]
+                seam = np.minimum(spare/2., EDGE_LINE["w"])
+                # Each side sacrifices the same shoulder beyond its stripe.
+                # A wider road does not have a wider verge outside the paint.
+                shoulder_loss = np.maximum(0., widths+seam-gap[nearer])/2.
+                # Superposed edge stripes cannot both be supported by one terrain
+                # surface. Keep their graded transition until the mapped widths fit.
+                limits[nearer, side] = np.where(spare > 0., plan.road_half-shoulder_loss, 0.)
+    return limits
+
+
+def _return_strip(xy, exact, grid, bank, col, width, mid, half, stations, anchors):
+    """Banked strip up to the inside edge where a switchback's terrain occupies its stripe. Pure."""
+    from grading.settings import ROAD_LIFT
+    import roadmesh
+
+    if not width.any():
+        return None
+    residual = exact - bank
+    rows = np.arange(len(xy))
+    # The grader blends between nearby axes. On a tight return its hillside can
+    # already occupy the painted stripe in the plan itself (Serra do Rio do Rastro).
+    # Anchor the missing sliver to the bank of this leg, up to its share of the gap.
+    offsets = np.arange(mid+1)*half/mid
+    stripe = max(0., half - EDGE_LINE["inset"])
+    stripe_column = int(np.argmin(abs(offsets-stripe)))
+    paved = np.logical_and.accumulate(abs(residual[:, col]-residual[:, mid, None]) <= ROAD_LIFT, axis=1)
+    inner = np.maximum(0, paved.sum(axis=1)-2)
+    outer = col[stripe_column:]
+    level = residual[:, mid, None]
+    step = np.maximum(abs(residual[:, outer] - level),
+                      abs(grid[:, outer] - bank[:, outer] - level))
+    damaged_edge = (step > roadmesh.FOLLOW_MAX_UP).any(axis=1)
+    affected = damaged_edge.copy()
+    for d in (1, 2):
+        affected[d:] |= damaged_edge[:-d]
+        affected[:-d] |= damaged_edge[d:]
+    exposed = (width > offsets[inner]) & affected
+    segments = np.flatnonzero(exposed[:-1] & exposed[1:])
+    if len(segments):
+        n = (xy[:, col[-1]]-xy[:, mid])/half
+        start = offsets[inner]
+        z = exact[rows, col[inner]]
+        slope = bank[:, col[-1]] / half
+        cross = [np.column_stack((xy[:, mid]+n*w[:, None], z+slope*(w-start)))
+                 for w in (start, (start+width)/2., width)]
+        return _strip_faces(np.stack(cross, axis=1), segments, stations, anchors, ROAD_LIFT/4.)
+    return None
+
+
+def _pavement_faces(plan, run, cell, terrain, roads):
     """Cross sections on the continuous pavement affected by a source cell spanning two levels. Pure given terrain."""
     from grading.settings import BESIDE_LEVEL_FROM_M, ROAD_LIFT
     import roadmesh
@@ -140,15 +236,20 @@ def _pavement_faces(plan, run, cell, terrain):
     if not (span >= BESIDE_LEVEL_FROM_M).any():
         return []
     exact = terrain(xy.reshape(-1, 2)).reshape(grid.shape)
+    bank = np.broadcast_to(bank, grid.shape)
     residual = exact - bank
     rows = np.arange(len(xy))
     strips = []
-    for sign in (-1, 1):
+    limits = _return_edges(plan, run, cell, xy, mid, stations, anchors, roads)
+    for side, sign in enumerate((-1, 1)):
         col = mid + sign*np.arange(mid+1)
         # A break larger than the pavement's vertical allowance in one lateral
         # sample belongs to the slope or the other road across it. Bank is already removed.
         continuous = np.c_[np.ones(len(rows), bool), abs(np.diff(residual[:, col], axis=1)) <= ROAD_LIFT]
         continuous = np.logical_and.accumulate(continuous, axis=1)
+        strip = _return_strip(xy, exact, grid, bank, col, limits[:, side], mid, plan.road_half, stations, anchors)
+        if strip is not None:
+            strips.append(strip)
         error = abs(grid[:, col] - exact[:, col])
         damaged = continuous & (error > roadmesh.FOLLOW_MAX_UP) & (span[:, col] >= BESIDE_LEVEL_FROM_M)
         if not damaged.any():
@@ -192,5 +293,5 @@ def road_edge_faces(plans, cell, terrain, bounds=None):
         if any(f is not None and len(f) == 3 for f in plan.fork_peers):
             continue
         for run in _facing_segments(plan, peers, cell, bounds):
-            faces.extend(_pavement_faces(plan, run, cell, terrain))
+            faces.extend(_pavement_faces(plan, run, cell, terrain, roads))
     return np.vstack(faces) if faces else np.empty((0, 3))
