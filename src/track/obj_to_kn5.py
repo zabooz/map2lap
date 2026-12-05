@@ -897,10 +897,14 @@ def _gate_distance(route, gates, near_m, kind):
     normal = np.asarray(gates[0].matrix[8:11])[[0, 2]] * [1, -1]
     den = delta @ normal
     t = np.divide((centre - xy[:-1]) @ normal, den, out=np.full(len(seg), np.nan), where=den > 0)
-    hits = np.flatnonzero((t >= 0) & (t <= 1))
+    # Averaging the gate posts can place an endpoint a few coordinate ULPs beyond the route.
+    # Limit acceptance in metres along the segment, including for nearly parallel gates.
+    scale = np.maximum(1., np.maximum(abs(xy[:-1]), abs(xy[1:])).max(axis=1))
+    tolerance = 4 * np.spacing(scale)
+    hits = np.flatnonzero((t * seg >= -tolerance) & ((t - 1) * seg <= tolerance))
     if not len(hits):
         raise RuntimeError(f"The {kind} gate does not cross the route in its driving direction")
-    at = s[hits] + t[hits] * seg[hits]
+    at = s[hits] + np.clip(t[hits], 0., 1.) * seg[hits]
     return float(at[np.argmin(np.abs(at - near_m))])
 
 

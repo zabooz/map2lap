@@ -171,6 +171,17 @@ class StartPositionsTest(unittest.TestCase):
             self.assertAlmostEqual(p[f"AC_TIME_{k}_L"][0], x)
             self.assertAlmostEqual(p[f"AC_TIME_{k}_R"][0], x)
 
+    def test_gate_at_rounded_route_endpoint_still_supplies_sector_splits(self):
+        xy = [[3000., 0.], [3010., 0.]]
+        def crossing(x):
+            gate = {"pos": [x, 0., 0.], "fwd": [1., 0., 0.], "left": 4., "right": 4.}
+            timing = {"start_m": 0., "finish_m": 10., "gates": {"start": gate, "finish": gate}}
+            gates = obj_to_kn5.ab_gates({}, xy, timing)
+            return obj_to_kn5._gate_distance(xy, gates[2:], 10., "finish")
+        self.assertEqual(crossing(np.nextafter(3010., np.inf)), 10.)
+        with self.assertRaises(RuntimeError):
+            crossing(3010.001)
+
     def test_route_sector_line_moves_away_from_a_second_crossing(self):
         route = [[50, 60], [250, 60], [250, 66.75], [200, 66.75], [200, 100]]
         timing = {"start_m": 30, "finish_m": 280}
