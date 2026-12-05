@@ -99,7 +99,7 @@ PROFILE_LANES = (-3.0, -2.0, 0.0, 2.0, 3.0)     # m across the route: a deck's w
 IN_FRONT_M = 0.4        # m in front of a wall's cut line the ground is read (--walls): 0.3 m in front of its face
 IN_FRONT_OVER_M = 0.3   # m over the lower road's level: a tooth there, under it the road's own cross slope
 WALL_SAMPLE_M = 0.5     # m between those points
-PROFILE_RUN_UP_M = 150.0   # m of road before a stretch to start the line on: longer than the bridges a stretch starts on
+PROFILE_RUN_UP_M = 150.0   # initial search distance for a single driving level before a partial profile
 TILE_M = 256.0          # m: a tile's side (roads.tile_bbox): t_<tx>_<ty>.obj covers x tx*256.., north ty*256.. (z = -north)
 TILE_REACH_M = 60.0     # m an object reaches past its tile: driving surfaces ~6, a building's collision wall 53 (Weblinger)
 ROAD = "1ROAD"          # the physics prefix of a road (AC's surfaces.ini; docs/ac-rules.md)
@@ -240,7 +240,7 @@ def _across(T3, D, P3, px, pz, nx, nz, h):
     """Per metre the carriageway's surface off a straight line across it (m, the largest), its width (m) and its outermost
     points (m across the line, + along the normal nx, nz; 0 where none): the visible carriageway's points around the line
     (a gap of one point bridged), the driving surface under each (the one closest to the visible one), a least-squares
-    line through them."""
+    line through the points within the route's own carriageway (route_road)."""
     offs = np.arange(-WIDTH_MAX_M, WIDTH_MAX_M + 1e-9, WIDTH_STEP_M)
     c = int(np.flatnonzero(np.abs(offs) < 1e-9)[0])
     qx = (px[:, None] + nx[:, None] * offs[None]).ravel()
@@ -248,11 +248,12 @@ def _across(T3, D, P3, px, pz, nx, nz, h):
     vis = _heights(P3, np.zeros(len(P3), bool), qx, qz) if len(P3) else [(np.zeros(0), None)] * len(qx)
     drv = _heights(T3, D, qx, qz)
     n, m = len(px), len(offs)
-    warp, width, lo, hi = np.zeros(n), np.zeros(n), np.zeros(n), np.zeros(n)
+    lo, hi = np.zeros(n), np.zeros(n)
+    heights = np.full((n, m), np.nan)
     for i in range(n):
         if np.isnan(h[i]):
             continue
-        z = np.full(m, np.nan)
+        z = heights[i]
         for j in range(m):
             v, (d, _) = vis[i * m + j][0], drv[i * m + j]
             if len(v) and len(d):
@@ -267,14 +268,18 @@ def _across(T3, D, P3, px, pz, nx, nz, h):
             a -= 1
         while b < m - 1 and (ok[b + 1] or (b < m - 2 and ok[b + 2])):
             b += 1
-        k = np.arange(a, b + 1)[ok[a:b + 1]]
         if offs[b] - offs[a] < 2.0:
             continue
-        fit = np.polyval(np.polyfit(offs[k], z[k], 1), offs[k])
-        warp[i] = float(np.abs(z[k] - fit).max())
-        width[i] = float(offs[b] - offs[a])
         lo[i], hi[i] = offs[a], offs[b]
-    return warp, width, lo, hi
+    lo, hi = route_road(lo, hi)
+    warp = np.zeros(n)
+    for i in np.flatnonzero(hi - lo >= 2.0):
+        on = (offs >= lo[i]) & (offs <= hi[i]) & np.isfinite(heights[i])
+        x, y = offs[on], heights[i, on]
+        if len(x) >= 3:
+            fit = np.polyval(np.polyfit(x, y, 1), x)
+            warp[i] = float(np.abs(y - fit).max())
+    return warp, hi - lo, lo, hi
 
 
 def lanes_across(hits, on, offsets, line):
@@ -588,6 +593,22 @@ def pad_triangles(T3, D):
     return out
 
 
+def _run_up(track, route, metres, start, step, installed):
+    """Stations before a partial report, back to a known driving level or the route start."""
+    count = int(start / step)
+    n = min(count, max(1, int(np.ceil(PROFILE_RUN_UP_M / step))))
+    while 0 < n < count:
+        x, z = (np.interp(start - n * step, metres, v) for v in route.T)
+        tri, deck, _ = _surfaces(track, (x-30., z-30., x+30., z+30.), installed)
+        heights = _heights(tri, deck, np.array([x]), np.array([z]))[0][0]
+        if len(heights) and np.ptp(heights) < 1e-6:
+            break
+        # The first sample on a long bridge also sees the ground below it.
+        # Enter from its actual approach so a partial report follows the same floor.
+        n = min(count, 2 * n)
+    return start - step * np.arange(n, 0, -1)
+
+
 def report_profile(track, start, end, step=1.0, across=PROFILE_LANES, installed=False):
     """A stretch's surfaces apart: per lane (across: m off the line, + right) deck and ground in cm against the straight
     grade between its ends (">": the ground over the deck; "p": that deck surface is a junction pad), then the line as
@@ -603,7 +624,7 @@ def report_profile(track, start, end, step=1.0, across=PROFILE_LANES, installed=
     tn = np.maximum(np.hypot(tx, tz), 1e-9)
     nx, nz = -tz / tn, tx / tn
     # (the line ridden from a run-up: started on a deck, _lane would take what lies under it)
-    up = np.arange(max(start - PROFILE_RUN_UP_M, 0.0), start, step)
+    up = _run_up(track, route, S, start, step, installed)
     ux, uz = np.interp(up, S, route[:, 0]), np.interp(up, S, route[:, 1])
     box = (min(px.min(), ux.min(initial=px.min())) - 30, min(pz.min(), uz.min(initial=pz.min())) - 30,
            max(px.max(), ux.max(initial=px.max())) + 30, max(pz.max(), uz.max(initial=pz.max())) + 30)
@@ -660,8 +681,13 @@ def report_surface(track, start, end, step=1.0, installed=False):
     tz = np.interp(ss + 1, S, route[:, 1]) - np.interp(ss - 1, S, route[:, 1])
     tn = np.maximum(np.hypot(tx, tz), 1e-9)
     nx, nz = -tz / tn, tx / tn
-    T3, D, N = _surfaces(track, (px.min() - 30, pz.min() - 30, px.max() + 30, pz.max() + 30), installed)
-    line, _d = _lane(_heights(T3, D, px, pz))
+    up = _run_up(track, route, S, start, step, installed)
+    ux, uz = (np.interp(up, S, v) for v in route.T)
+    box = (min(px.min(), ux.min(initial=px.min())) - 30, min(pz.min(), uz.min(initial=pz.min())) - 30,
+           max(px.max(), ux.max(initial=px.max())) + 30, max(pz.max(), uz.max(initial=pz.max())) + 30)
+    T3, D, N = _surfaces(track, box, installed)
+    line, _ = _lane(_heights(T3, D, np.r_[ux, px], np.r_[uz, pz]))
+    line = line[len(up):]
     rows = [names_at(T3, N, px + nx * w, pz + nz * w, line) for w in PROFILE_LANES]
     print(f"{track}, {start:.0f}-{end:.0f} m: the object under the line, the physics across it at "
           + " ".join(f"{w:+.0f}" for w in PROFILE_LANES) + " m")
@@ -675,7 +701,16 @@ def measure(track, start=None, end=None, installed=False):
     route = _route(track, installed)
     S = np.r_[0.0, np.cumsum(np.hypot(*np.diff(route, axis=0).T))]
     s0, s1 = (start or 0.0), min(end or S[-1], S[-1])
-    ss = np.arange(s0, s1, 1.0)
+    requested = np.arange(s0, s1, 1.0)
+    if not len(requested):
+        raise ValueError(f"No route metres in {s0:g}–{s1:g}")
+    # Enter the deck from the approach and see adjoining road widths even when
+    # the requested interval starts on a bridge beside a fork (Daluis 2441 m).
+    before = _run_up(track, route, S, s0, 1., installed)
+    n_before = len(before)
+    after = np.arange(requested[-1] + 1., min(S[-1], requested[-1] + 1. + ROAD_WINDOW_M))
+    ss = np.r_[before, requested, after]
+    selection = slice(n_before, n_before + len(requested))
     px, pz = np.interp(ss, S, route[:, 0]), np.interp(ss, S, route[:, 1])
     tx = np.interp(ss + 1, S, route[:, 0]) - np.interp(ss - 1, S, route[:, 0])
     tz = np.interp(ss + 1, S, route[:, 1]) - np.interp(ss - 1, S, route[:, 1])
@@ -687,7 +722,7 @@ def measure(track, start=None, end=None, installed=False):
     h, isd = _lane(_heights(T3, D, px, pz))           # the line
     warp, width, lo, hi = _across(T3, D, paint, px, pz, nx, nz, h)
     W = np.arange(-int(WIDTH_MAX_M), int(WIDTH_MAX_M) + 1)
-    on = lane_mask(W, *route_road(lo, hi))
+    on = lane_mask(W, lo, hi)
     W, on = W[on.any(1)], on[on.any(1)]
     hits = _heights(T3, D, np.concatenate([px + nx * w for w in W]), np.concatenate([pz + nz * w for w in W]))
     H = lanes_across(hits, on, W, h)
@@ -696,12 +731,17 @@ def measure(track, start=None, end=None, installed=False):
     ga = np.abs(np.nan_to_num(g))
     trans = []
     for e in np.flatnonzero(np.diff(isd.astype(int)) != 0):
+        if e < selection.start or e >= selection.stop:
+            continue
         w = slice(max(e - 12, 0), e + 13)
         trans.append({"m": float(ss[e]), "onto": bool(isd[e + 1]), "g": round(float(np.nanmax(ga[w])), 2),
                       "step": round(float(h[e + 1] - h[e]), 3)})
     gs = np.zeros(n)                                    # per metre the strongest G of the lanes
     gs[2:-2] = np.nan_to_num(np.abs(H[:, 4:] - 2 * H[:, 2:-2] + H[:, :-4])).max(0) / 4.0 * V ** 2 / 9.81
     edge = np.nan_to_num(np.abs(np.diff(H, 2, axis=0))).max(0) > EDGE_M
+    ss = requested
+    px, pz, nx, nz, lo, hi = (a[selection] for a in (px, pz, nx, nz, lo, hi))
+    h, isd, g, ga, gs, edge, warp, width = (a[selection] for a in (h, isd, g, ga, gs, edge, warp, width))
     worst = sorted(np.flatnonzero(ga > G_LIMIT), key=lambda k: -ga[k])
     spots = _ground_over_deck(terrain, T3, D, ss, px, pz, (nx, nz, lo, hi))
     kind = [physics(k) for k in names_at(T3, N, px, pz, h)]

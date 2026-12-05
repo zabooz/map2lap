@@ -599,6 +599,17 @@ class SurfaceTest(unittest.TestCase):
 
 
 class HeightsTest(unittest.TestCase):
+    def test_deck_report_reads_junction_pad_with_ground_faces_and_arms(self):
+        import contextlib
+        import io
+        pad = (np.array([[0., 0., 12.], [1., 0., 12.], [0., 1., 12.]]), [0., 0., 12.], [], [], [])
+        spot = unittest.mock.Mock()
+        spot.decks_and_pads.return_value = ([], [pad])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), unittest.mock.patch.object(measure, "_surfaces", return_value=([], [], [])):
+            heights.report_decks(spot, np.array([3.]), np.array([0.]), np.array([0.]))
+        self.assertIn("route 3 m: 3 ring points, z 12.00-12.00", out.getvalue())
+
     def test_a_stretch_is_metres_and_points_east_and_north(self):
         route = np.array([[0.0, 0.0], [100.0, 0.0], [100.0, -100.0]])     # (AC x, z: z = -north)
         ss, px, py = heights.stretch(route, 90.0, 120.0, 10.0)

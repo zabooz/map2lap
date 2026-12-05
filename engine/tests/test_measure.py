@@ -2,12 +2,20 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 import measure
 import check
+
+
+def strip(x0, x1, z0, z1, h0, h1):
+    """Two road triangles spanning x0..x1 with edge heights h0 and h1. Pure."""
+    a, b = [x0, h0, z0], [x1, h0, z0]
+    c, d = [x1, h1, z1], [x0, h1, z1]
+    return [[a, b, d], [d, b, c]]
 
 
 class HeightProbe(unittest.TestCase):
@@ -59,6 +67,43 @@ class LanesAcross(unittest.TestCase):
         lo, hi = np.full(101, -3.0), np.r_[np.full(50, 3.0), np.full(51, 5.0)]
         _lo, hi2 = measure.route_road(lo, hi)
         self.assertEqual(hi2[90], 5.0)
+
+    def test_warp_excludes_a_side_bridge_but_detects_a_ridge_on_the_route(self):
+        # A short bridge falls away from the route on the left at Daluis.
+        branch = strip(17., 21., -11., -3.25, -1.5, 0.)
+        px = np.arange(40.)
+        zero = np.zeros_like(px)
+        for ridge in (0., .4):
+            road = strip(-1., 40., -3., 0., 0., ridge) + strip(-1., 40., 0., 3., ridge, 0.)
+            tri = np.asarray(road + branch)
+            warp, _, _, _ = measure._across(tri, np.ones(len(tri), bool), tri, px, zero, zero, zero + 1, zero + ridge)
+            self.assertAlmostEqual(warp[19], warp[10])
+            if ridge:
+                self.assertGreater(warp[19], .15)
+
+    def test_short_section_on_a_bridge_uses_the_same_road_as_the_whole_route(self):
+        triangles, names, decks, painted = [], [], [], []
+
+        def surface(name, faces):
+            triangles.extend(faces)
+            names.extend([name] * 2)
+            decks.extend(["deck" in name] * 2)
+            if name.startswith("1ROAD"):
+                painted.extend(faces)
+
+        for x in range(0, 400, 5):
+            bridge = 40 <= x < 370
+            surface("1ROAD_deck_A" if bridge else "1ROAD_ground_A", strip(x, x + 5, -3., 3., 0., 0.))
+            if bridge:
+                surface("1GRAVEL_ground_A", strip(x, x + 5, -3., 3., -2., -2.))
+        surface("1ROAD_deck_B", strip(254., 259., -10., -3.25, -1.5, 0.))
+        parts = (np.array(triangles), np.array(decks), np.array(names)), np.array(painted), np.empty((0, 3))
+        with patch.object(measure, "_route", return_value=np.array([[0., 0.], [400., 0.]])), \
+             patch.object(measure, "_track_parts", return_value=parts):
+            result = measure.measure("route", 255., 259.)
+        self.assertEqual(result["off_road_m"], 0)
+        self.assertEqual(result["max_warp"], 0.)
+        self.assertEqual(result["length_m"], 400)
 
     def test_a_lane_on_a_banked_deck_follows_its_inner_neighbour(self):
         # (Sotschi 12035 m: 4-5 m out on a deck banked 8 %, the ground under it lay nearer the line's height than the deck)

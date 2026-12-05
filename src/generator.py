@@ -27,7 +27,7 @@ from track import build_tiles     # (first: sets the asphalt mesh switches and t
 from app import buildoptions, circuitlap, debugapp, mapcache, mytracks, raceway, settings, system, trackcode, version
 from app.paths import ROOT
 from scenery import dryness, farview, gates
-from track import aicorrections, aihints, ailinestate, aimargins, dnfparking, fastlane, make_obj, make_track_folder, obj_to_kn5, objectlist, parallel, route_race
+from track import aicorrections, aihints, ailinestate, aimargins, dnfparking, editorinfo, fastlane, make_obj, make_track_folder, obj_to_kn5, objectlist, parallel, route_race, routealignment
 
 blockworker = build_tiles.blockworker
 roadsmod = build_tiles.roadsmod
@@ -650,6 +650,22 @@ def _build(points, width, name, title, log, clean, area, progress, cache_gb, upt
 
     log("Terrain, water, trees, buildings ...")
     n_obj, n_verts, tris, parts = make_obj.main(tiles_dir, obj_dir, log=log, progress=progress)
+    if kind == "route" and line is None and raceway_course is None and timing and "finish_m" in timing:
+        # OSRM and the retained road layer can have different surveys of the same bend.
+        # Markers, the saved route and the AI all use the carriageway built from the tile facts.
+        facts = map(editorinfo.side_file, parts)
+        roads = ((geometry, width) for geometry, width, feature in obj_to_kn5.mapped_road_features(facts, log)
+                 if feature["spec"].get("kind") in ("paved", "cobble", "gravel", "dirt"))
+        aligned = routealignment.stage(xy, len(pts), frame, timing, roads)
+        if aligned is not None:
+            xy, pts, timing = aligned
+            anc.update(route=xy.round(2).tolist(), line=pts, timing=timing,
+                       length_m=round(float(np.linalg.norm(np.diff(xy[:len(pts)], axis=0), axis=1).sum()), 1))
+            head = resample(xy, 5.)
+            direction = head[min(6, len(head)-1)] - head[0]
+            anc["start"]["heading"] = math.atan2(direction[1], direction[0])
+            with open(os.path.join(tiles_dir, "anchor.json"), "w", encoding="utf-8") as f:
+                json.dump(anc, f)
     if upto == "obj":
         return {"work": work}
     return _finish(name, title, work, anc, xy, None if area else pts, parts, (n_obj, n_verts, tris), t_start, log, progress, clean,

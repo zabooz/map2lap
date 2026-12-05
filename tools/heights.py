@@ -365,7 +365,7 @@ def report_decks(sp, ss, px, py):
             decks.append((fid, xy))
     if not decks:
         print("  none")
-    for ring, centre, walls in pads:
+    for ring, centre, walls, *_ in pads:
         ring = np.asarray(ring, np.float64)
         if float(np.hypot(ring[:, 0, None] - px[None], ring[:, 1, None] - py[None]).min()) <= DECK_NEAR_M:
             d = np.hypot(px - centre[0], py - centre[1])
