@@ -5408,7 +5408,7 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fartex::season_img, m)?)?;
     m.add_function(wrap_pyfunction!(fartex::dds_levels, m)?)?;
     m.add_function(wrap_pyfunction!(fartex::jpeg_rgb, m)?)?;
-    m.add("VERSION", 135)?;            // separate switchback levels and keep junction pavement across retaining bands.
+    m.add("VERSION", 136)?;            // terrain pieces share approach cut knots before their heights are set.
     m.add("STRUCTURE_BUCKET_M", structurecut::BUCKET_M)?;
     m.add_function(wrap_pyfunction!(structurecut::structure_cut, m)?)?;
     m.add_function(wrap_pyfunction!(deckskin::deck_skin, m)?)?;

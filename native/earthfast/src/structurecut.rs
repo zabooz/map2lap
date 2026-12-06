@@ -143,6 +143,14 @@ fn split_rim_points(
     if rims.is_empty() {
         return;
     }
+    split_at_points(poly, || rims.iter().flat_map(|&j| segments[j]), clearance);
+}
+
+fn split_at_points<I: Iterator<Item = Point>>(
+    poly: &mut Vec<Point>,
+    points: impl Fn() -> I,
+    clearance: f64,
+) {
     let mut split = Vec::new();
     for i in 0..poly.len() {
         let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
@@ -153,16 +161,14 @@ fn split_rim_points(
             continue;
         }
         let mut knots = Vec::new();
-        for &j in rims {
-            for q in segments[j] {
-                let t = ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / len2;
-                if t <= EPS || t >= 1. - EPS || cross(a, b, q).abs() > EPS * len2.sqrt() {
-                    continue;
-                }
-                let z = a[2] + t * (b[2] - a[2]);
-                if (q[2] - z).abs() < clearance {
-                    knots.push((t, [q[0], q[1], z]));
-                }
+        for q in points() {
+            let t = ((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / len2;
+            if t <= EPS || t >= 1. - EPS || cross(a, b, q).abs() > EPS * len2.sqrt() {
+                continue;
+            }
+            let z = a[2] + t * (b[2] - a[2]);
+            if (q[2] - z).abs() < clearance {
+                knots.push((t, [q[0], q[1], z]));
             }
         }
         knots.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
@@ -442,10 +448,22 @@ fn portal_pieces(
             seams.insert(j);
         }
     }
+    // A finite approach edge can cut only one of two adjacent pieces. Insert
+    // its intersection into the other piece too, before lifting their common
+    // boundary. A long unsplit edge otherwise spans a different height at the knot.
+    let mut cut_points = Vec::new();
+    if !approach_ids.is_empty() && pieces.len() > 1 {
+        cut_points.extend(pieces.iter().flatten().copied());
+        cut_points.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+        cut_points.dedup_by(|a, b| a[0] == b[0] && a[1] == b[1]);
+    }
     let mut triangles = Vec::new();
     for mut poly in pieces {
         split_rim_points(&mut poly, ids, edges, f64::INFINITY);
         split_rim_points(&mut poly, &seams, approach_edges, f64::INFINITY);
+        if !cut_points.is_empty() {
+            split_at_points(&mut poly, || cut_points.iter().copied(), f64::INFINITY);
+        }
         let centre =
             std::array::from_fn(|k| poly.iter().map(|p| p[k]).sum::<f64>() / poly.len() as f64);
         for p in &mut poly {

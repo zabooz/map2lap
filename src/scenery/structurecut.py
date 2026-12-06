@@ -302,7 +302,7 @@ def cut(p, t, floors, headroom, joins=(), borders=(), depths=None, lays=None, *,
     under each floor corner (None: roadmesh.DECK_DEPTH); lays (n,): the floors whose terrain is laid on their bottom
     with a closed rim instead of removed (None: none); ground(xy): the ground's height, for open_slabs (None: every
     floor keeps its headroom). Pure given ground."""
-    fast.require(131, "structure_cut with bridge slabs, portal openings, strips facing the deck and welded knots")
+    fast.require(136, "structure_cut with shared approach knots inside terrain triangles")
     if ground is not None:
         headroom = open_slabs(floors, headroom, lays, ground)
     owned = len(t)

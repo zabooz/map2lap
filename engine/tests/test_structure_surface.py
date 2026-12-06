@@ -34,6 +34,25 @@ class StructureSurface(unittest.TestCase):
             np.testing.assert_array_equal(meshes["1ROAD_deck_asphalt"][1][:2],
                                           meshes["1WALL_tunnel_tub_00_1"][1][:2])
 
+    def test_neighbouring_approach_patches_share_interior_cut_edges(self):
+        from scenery import structurecut
+        # A patch can split just one side of an edge extended from another patch.
+        # Both sides must carry its new knot when constraint heights are applied.
+        vertices = np.array([[0., 0., 0.], [4., 0., 0.], [0., 4., 0.]])
+        patches = np.array([[1., 1., .02], [2., 1., .02], [1., 2., .02],
+                            [1.5, 1.5, .04], [2.5, 1.5, .04], [1.5, 2., .04]])
+        points, triangles, _ = structurecut.cut(vertices, np.array([[0, 1, 2]]),
+                                                 np.empty((0, 3)), np.empty((0, 3)), approaches=patches)
+        # At y = 2.25 the shared boundary is x = 1. The original source triangle
+        # is flat. The approach lifts its nearby corner to two centimetres.
+        heights = []
+        for tri in points[triangles]:
+            for a, b in zip(tri, np.roll(tri, -1, axis=0)):
+                if a[0] == b[0] == 1. and min(a[1], b[1]) <= 2.25 <= max(a[1], b[1]) and a[1] != b[1]:
+                    heights.append(a[2] + (b[2] - a[2]) * (2.25 - a[1]) / (b[1] - a[1]))
+        self.assertGreaterEqual(len(heights), 2)
+        self.assertLess(np.ptp(heights), 1e-8)
+
     def test_cut_ground_shares_the_exported_diagonal(self):
         from scenery import structurecut
         # Heiligenblut: only the north-west triangle gets cut. Its neighbour used
