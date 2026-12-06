@@ -142,6 +142,7 @@ def _return_edges(plan, run, cell, xy, mid, stations, anchors, roads):
     own_z = np.interp(stations, stations[anchors], plan.z[indices])
     nearest = np.full((len(centre), 2), np.inf)
     limits = np.zeros_like(nearest)
+    bank_middle = np.zeros_like(nearest)
     cosine = math.cos(math.radians(DUAL_ANGLE_DEG))
     # Intersect the actual opposite segments. Their nearest sampled vertex can miss
     # a stripe by several metres on a bend. Two pieces may share one road ID.
@@ -184,10 +185,39 @@ def _return_edges(plan, run, cell, xy, mid, stations, anchors, roads):
                 # Superposed edge stripes cannot both be supported by one terrain
                 # surface. Keep their graded transition until the mapped widths fit.
                 limits[nearer, side] = np.where(spare > 0., plan.road_half-shoulder_loss, 0.)
-    return limits
+                bank_middle[nearer, side] = (gap[nearer]+plan.road_half-peer.road_half)/2.
+    return limits, bank_middle
 
 
-def _return_strip(xy, exact, grid, bank, col, width, mid, half, stations, anchors):
+def _apex_ends(sections, segments, centres, anchors, stations, sign, half, cell, terrain):
+    """Meet the lattice where the inside shelf ends at the apex of a tight return. Pure given terrain."""
+    diagonal = np.sqrt(2.)*cell
+    # Signed curvature at a plan knot is the reciprocal of the circle through
+    # its two neighbours. Only an inside edge turning within one cell diagonal
+    # of the apex can be reached by the same source triangle across that apex.
+    legs = np.diff(centres[anchors], axis=0)
+    a, b = legs[:-1], legs[1:]
+    turn = sign*(a[:, 0]*b[:, 1]-a[:, 1]*b[:, 0])
+    product = np.linalg.norm(a, axis=1)*np.linalg.norm(b, axis=1)*np.linalg.norm(a+b, axis=1)
+    bends = stations[anchors[1:-1][(turn > 0.) & (2.*turn*(half+diagonal) >= product)]]
+    if not len(bends):
+        return sections
+    weight = np.ones(len(sections))
+    for run in np.split(segments, np.flatnonzero(np.diff(segments) != 1)+1):
+        a, b = run[0], run[-1]+1
+        span = stations[a:b+1]
+        for end in (a, b):
+            if np.min(abs(bends-stations[end])) <= half+diagonal:
+                weight[a:b+1] = np.minimum(weight[a:b+1], abs(span-stations[end])/diagonal)
+    ends = weight < 1.
+    if ends.any():
+        grid, _ = _grid_heights(sections[ends, :, :2], cell, terrain)
+        sections = sections.copy()
+        sections[ends, :, 2] = grid + weight[ends, None]*(sections[ends, :, 2]-grid)
+    return sections
+
+
+def _return_strip(xy, exact, grid, bank, col, width, middle, mid, half, stations, anchors, cell, terrain, bank_faces):
     """Banked strip up to the inside edge where a switchback's terrain occupies its stripe. Pure."""
     from grading.settings import ROAD_LIFT
     import roadmesh
@@ -222,11 +252,24 @@ def _return_strip(xy, exact, grid, bank, col, width, mid, half, stations, anchor
         slope = bank[:, col[-1]] / half
         cross = [np.column_stack((xy[:, mid]+n*w[:, None], z+slope*(w-start)))
                  for w in (start, (start+width)/2., width)]
-        return _strip_faces(np.stack(cross, axis=1), segments, stations, anchors, ROAD_LIFT/4.)
+        # Carry each corrected lip into the bank. Corners of the original terrain
+        # cell otherwise alternate between the new pavement and its old sloping
+        # edge along the ribbon (Irohazaka). Both legs meet the existing grading
+        # halfway across the space between their paved edges.
+        centre_xy = xy[:, mid]+n*middle[:, None]
+        centre = np.column_stack((centre_xy, terrain(centre_xy)))
+        lip = cross[-1]
+        sections = np.stack([*cross, (lip+centre)/2., centre], axis=1)
+        sections = _apex_ends(sections, segments, xy[:, mid], anchors, stations,
+                              np.sign(col[-1]-mid), half, cell, terrain)
+        pavement = _strip_faces(sections[:, :3], segments, stations, anchors, ROAD_LIFT/4.)
+        bank_strip = _strip_faces(sections[:, 2:], segments, stations, anchors, ROAD_LIFT/4.)
+        bank_faces.append(bank_strip)
+        return pavement
     return None
 
 
-def _pavement_faces(plan, run, cell, terrain, roads):
+def _pavement_faces(plan, run, cell, terrain, roads, bank_faces):
     """Cross sections on the continuous pavement affected by a source cell spanning two levels. Pure given terrain."""
     from grading.settings import BESIDE_LEVEL_FROM_M, ROAD_LIFT
     import roadmesh
@@ -240,14 +283,15 @@ def _pavement_faces(plan, run, cell, terrain, roads):
     residual = exact - bank
     rows = np.arange(len(xy))
     strips = []
-    limits = _return_edges(plan, run, cell, xy, mid, stations, anchors, roads)
+    limits, bank_middle = _return_edges(plan, run, cell, xy, mid, stations, anchors, roads)
     for side, sign in enumerate((-1, 1)):
         col = mid + sign*np.arange(mid+1)
         # A break larger than the pavement's vertical allowance in one lateral
         # sample belongs to the slope or the other road across it. Bank is already removed.
         continuous = np.c_[np.ones(len(rows), bool), abs(np.diff(residual[:, col], axis=1)) <= ROAD_LIFT]
         continuous = np.logical_and.accumulate(continuous, axis=1)
-        strip = _return_strip(xy, exact, grid, bank, col, limits[:, side], mid, plan.road_half, stations, anchors)
+        strip = _return_strip(xy, exact, grid, bank, col, limits[:, side], bank_middle[:, side], mid,
+                              plan.road_half, stations, anchors, cell, terrain, bank_faces)
         if strip is not None:
             strips.append(strip)
         error = abs(grid[:, col] - exact[:, col])
@@ -280,18 +324,22 @@ def _pavement_faces(plan, run, cell, terrain, roads):
     return strips
 
 
-def road_edge_faces(plans, cell, terrain, bounds=None):
-    """Road pavement triangles for mapped neighbouring levels inside tile bounds. Pure given terrain."""
+def road_edge_faces(plans, cell, terrain, bounds=None, *, bank_faces=None):
+    """Road and bank triangles for mapped neighbouring levels in bounds. Append the banks to bank_faces if given."""
     from grading.settings import VERTEX_STEP
 
     roads = [p for p in plans if not p.tunnel and len(p.xy) > 1 and p.road_half > 0.]
     max_half = max((p.road_half for p in roads), default=0.)
     peers = _neighbours(roads, bounds, 3*max_half + 3*np.sqrt(2.)*cell + 2*VERTEX_STEP)
-    faces = []
+    faces, banks = [], []
     for plan in roads:
         # The paired one-way structure approaches already have a joint median surface.
         if any(f is not None and len(f) == 3 for f in plan.fork_peers):
             continue
         for run in _facing_segments(plan, peers, cell, bounds):
-            faces.extend(_pavement_faces(plan, run, cell, terrain, roads))
-    return np.vstack(faces) if faces else np.empty((0, 3))
+            faces.extend(_pavement_faces(plan, run, cell, terrain, roads, banks))
+    if bank_faces is not None:
+        bank_faces.extend(banks)
+    # The cutter uses the first face covering a point. Preserve both road lips
+    # where the projected bank of a tight bend overlaps a pavement corner.
+    return np.vstack(faces+banks) if faces else np.empty((0, 3))

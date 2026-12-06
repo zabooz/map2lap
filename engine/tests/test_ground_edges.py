@@ -83,6 +83,61 @@ class PavementEdgesTest(unittest.TestCase):
                             [[.7, low_y+low.road_half-shoulder], [.7, high_y-high.road_half+shoulder]],
                             [100., 106.])
 
+    def test_bank_between_switchback_edges_meets_both_pavements_without_teeth(self):
+        # A diagonal Irohazaka bank is three metres wide. The lattice crosses its
+        # lower and upper lips at different stations along otherwise straight roads.
+        axis = np.array([.8, .6])
+        normal = np.array([-.6, .8])
+        stations = np.arange(-16., 21., 4.)
+        spacing, half = 8.6, 2.75
+        low = grading.Plan(stations[:, None]*axis, stations*0.+100., 5., road_half=half)
+        high = grading.Plan(stations[::-1, None]*axis+spacing*normal, stations*0.+105., 5., road_half=half)
+        low.rid = high.rid = 32
+
+        def terrain(points):
+            # The continuous grading has already begun blending toward the higher road
+            # inside each carriageway. The corrected lips move back onto their own roads.
+            return 100. + 5.*np.clip((points @ normal-1.6)/(spacing-3.2), 0., 1.)
+
+        offsets = np.array([half, half+.25, spacing-half-.25, spacing-half])
+        sites = np.arange(-2., 2.1, .5)[:, None, None]*axis + offsets[None, :, None]*normal
+        expected = 100. + 5.*(offsets-half)/(spacing-2.*half)
+        self.assert_surface([low, high], terrain, sites.reshape(-1, 2), np.tile(expected, len(sites)))
+        banks = []
+        all_faces = roads.approach_faces([], [low, high], 2., terrain, bank_faces=banks)
+        self.assertTrue(banks)
+        bank = np.vstack(banks)
+        across = bank[:, :2] @ normal
+        self.assertGreaterEqual(across.min(), half-1e-8)
+        self.assertLessEqual(across.max(), spacing-half+1e-8)
+        # The cutter takes the first patch at a point. Both road lips take
+        # precedence if a slanted or sharply turning bank overlaps their corners.
+        np.testing.assert_array_equal(all_faces[-len(bank):], bank)
+
+    def test_shelf_meets_the_original_ground_around_a_tight_return_only(self):
+        # The inner edge winds around a radius smaller than one lattice cell
+        # on this 4.3 m return. The last row of the straight shelf is angled
+        # into the apex and must meet the existing ground at its curved tip.
+        x = np.arange(-16., 1., 4.)
+        low, high = np.c_[x, x*0.], np.c_[x[::-1], x*0.+8.6]
+        angles = np.linspace(-np.pi/2., np.pi/2., 5)
+        bend = np.c_[4.3*np.cos(angles), 4.3*(1.+np.sin(angles))]
+        xyz = np.vstack((low, bend[1:-1], high))
+        levels = np.r_[x*0.+100., 100.+5.*np.arange(1,4)/4., x*0.+105.]
+        joined = grading.Plan(xyz, levels, 5., road_half=2.75)
+        joined.rid = 32
+        def terrain(points):
+            return 100. + 5.*np.clip((points[:, 1]-1.6)/5.4, 0., 1.)
+        tip = [-.11928, 2.92045]  # 2.75 m toward the inside of the last facing row
+        self.assert_surface([joined], terrain, [tip, [-6., 2.75]],
+                            [float(terrain(np.asarray([tip]))[0]), 100.])
+        # A map-way end at a straight shelf is not a turn. In particular the
+        # high side of a retaining wall must not creep back into its stripe.
+        low = grading.Plan(np.c_[np.arange(-16., 21., 4.), np.zeros(10)], np.full(10,100.), 5., road_half=2.75)
+        high = grading.Plan(high, x*0.+105., 5., road_half=2.75)
+        low.rid = high.rid = 32
+        self.assert_surface([low, high], terrain, [[0., 2.75]], [100.])
+
     def test_superposed_stripes_keep_the_graded_transition(self):
         x = np.arange(-16., 20., 4.)
         low = grading.Plan(np.c_[x, x*0.], x*0.+100., 6., road_half=4.3)

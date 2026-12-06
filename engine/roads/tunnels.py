@@ -1169,14 +1169,15 @@ def _paired_ground_faces(plans, cell, terrain, box):
     return np.concatenate(triangles) if triangles else np.empty((0, 3))
 
 
-def approach_faces(rows, plans, cell, terrain, keys=None, box=None):
+def approach_faces(rows, plans, cell, terrain, keys=None, box=None, *, bank_faces=None):
     """The faces (6 k, 3: triangles) the ground lies on before each banked floor row (rows (n, 3, 3), portal_floor_rows)
     out to its approach's width: from the row back to the terrain (terrain(xy) -> heights) where an oblique row clears
     the terrain triangle reaching it. plans: the grading's plans near the rows (their portals, portal_keys, xy,
     road_half); keys: per row its portal's key (None: any plan's portal within APPROACH_JOIN_M). The ground
     (structurecut.cut) and the marks draped on it (roadmesh.follow_ground) lie on them. Paired carriageways in the
     tile's box also retain their road planes where one terrain cell spans both. Ground edges follow the graded
-    pavement where a switchback or a mapped cut separates two road levels. Pure given terrain."""
+    pavement where a switchback or a mapped cut separates two road levels. Append the separating switchback
+    bank triangles to bank_faces if given."""
     surfaces = []
     for i, row in enumerate(rows):
         centre = row[1, :2]
@@ -1223,7 +1224,7 @@ def approach_faces(rows, plans, cell, terrain, keys=None, box=None):
         for k in np.flatnonzero(depths < 0.):
             rear_xy[k] = row[k, :2]
         surfaces.append((row, rear_xy))
-    ground = np.vstack((_paired_ground_faces(plans, cell, terrain, box), road_edge_faces(plans, cell, terrain, box)))
+    ground = np.vstack((_paired_ground_faces(plans, cell, terrain, box), road_edge_faces(plans, cell, terrain, box, bank_faces=bank_faces)))
     if not surfaces:
         return ground
     points = np.concatenate([xy for _, xy in surfaces])

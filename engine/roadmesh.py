@@ -488,6 +488,20 @@ def follow_ground(P, UV, T, grid, i0, j0, tol=None, cell=GRID_M, patches=None):
     return np.asarray(a), np.asarray(b), np.asarray(c), np.asarray(d)
 
 
+def _trim_gravel(points, faces, source, materials, source_material, bank_faces):
+    """Keep gravel on its shoulder after draping split its triangles at the switchback bank. Pure."""
+    import fast
+    from roads import EDGE_DECAL
+    if EDGE_DECAL["m"] not in materials:
+        return faces, source
+    gravel = source_material[source] == materials.index(EDGE_DECAL["m"])
+    centres = points[faces[gravel], :2].mean(axis=1)
+    banks = np.ascontiguousarray(np.concatenate(bank_faces)[:, :2].reshape(-1, 6))
+    keep = np.ones(len(faces), bool)
+    keep[gravel] = ~fast._ef.points_on_tris(banks, centres, GRID_M)
+    return faces[keep], source[keep]
+
+
 def _shared(P, UV, T):
     """The mesh with its equal points (position and uv to 0.1 mm) made one."""
     key = np.round(np.c_[P, UV] * 1e4).astype(np.int64)
@@ -688,7 +702,7 @@ def _end_at_rows(P, UV, T, per_face, owner, lines, rows):
 
 
 def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None, drawn=None, context=(),
-          clip_poly=None, face_owners=None, approaches=None):
+          clip_poly=None, face_owners=None, approaches=None, bank_faces=None):
     """The road mesh of a tile (render only; fixed markings follow deck()'s top): (positions
     relative to origin, tris, uvs, materials, tri material index), or None. elev(lat, lon) -> m (graded,
     as the physics block). One elev call. lift: m more for the draped surfaces (detail mode: the physics
@@ -810,6 +824,8 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
         if dr.any():
             grid, i0, j0 = _height_grid(frame, drawn or elev, P[np.unique(T[dr])][:, :2], q)
             fP, fUV, fT, src = follow_ground(P[:, :2], UV, T[dr], grid, i0, j0, patches=approaches)
+            if bank_faces:
+                fT, src = _trim_gravel(fP, fT, src, mats, M[dr], bank_faces)
             if len(fT):
                 lifts = TL[dr][src]
                 vl = np.zeros(len(fP))              # (a cut piece's points are its fan's: one lift each, set once)

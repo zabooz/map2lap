@@ -27,6 +27,30 @@ def slope(la, lo):
 
 
 class RoadMeshTest(unittest.TestCase):
+    def test_gravel_verge_ends_at_the_lip_of_a_switchback_bank(self):
+        # Both surfaces fit at the bottom of the bank. Only part of the gravel
+        # ribbon fits on the shoulder; the hillside rises 2 m immediately beyond it.
+        edge = chunk("ECA_road_edge_dirt", 1.6, [(0, 3., 0), (12., 3., 0)])
+        edge.update(surface_id="lower", layer="edge")
+        stripe = chunk("line_white", .15, [(0, 2., 0), (12., 2., 0)])
+        stripe["surface_id"] = "lower"
+        bank = np.array([[-2., 2.8, 0.], [14., 2.8, 0.], [14., 4., 2.],
+                         [-2., 2.8, 0.], [14., 4., 2.], [-2., 4., 2.]])
+        def flat(lat, lon):
+            return np.zeros(np.shape(lat))
+        owners = []
+        p, t, uv, mats, material = roadmesh.build(
+            FRAME, [edge, stripe], flat, (0., 0., 0.), follow=True, approaches=bank,
+            bank_faces=[bank], face_owners=owners)
+        gravel = p[t[material == mats.index(edge["m"])]]
+        self.assertAlmostEqual(gravel[:, :, 1].min(), 2.2)
+        self.assertAlmostEqual(gravel[:, :, 1].max(), 2.8)
+        self.assertLess(np.ptp(gravel[:, :, 2]), .001)
+        paint = p[t[material == mats.index(stripe["m"])]]
+        self.assertAlmostEqual(np.ptp(paint[:, :, 1]), .15)
+        self.assertEqual(len(owners), len(t))
+        self.assertTrue(np.isfinite(uv[t]).all())
+
     def test_ground_markings_keep_their_mapped_road_ids(self):
         first = chunk("line_white", 0.15, [(0, 0, 0), (20, 0, 0)])
         second = chunk("line_white", 0.15, [(0, 8, 0), (20, 8, 0)])
