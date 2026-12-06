@@ -59,13 +59,13 @@ test("Save or Play pressed while changes are still on their way says so at once,
   expect(editorToasts({...none, saving: true, waiting: null}, new Set(), actions)[0].message).toBe("Writing the track for Assetto Corsa …");
 });
 
-test("loading is a toast with its bar; a first opening says why it takes longer; a failure or the memory limit stays to be read", () => {
+test("loading shows its progress without extra detail; a failure or the memory limit stays to be read", () => {
   expect(loadingToast({text: ""})).toBeNull();
   expect(loadingToast({text: "12 parts loaded"})).toBeNull();
   expect(loadingToast({text: "Reading the track …", progress: null})).toMatchObject(
     {id: "edit-loading", tone: "info", title: "Loading track", message: "Reading the track …", progress: {value: null, label: "Loading track"}, dismissible: false});
   expect(loadingToast({text: "Loading: 3 of 9 parts", progress: 0.3})?.detail).toBeUndefined();
-  expect(loadingToast({text: "Preparing selection: 1 of 4", progress: 0.8, first: true})?.detail).toContain("sections");
+  expect(loadingToast({text: "Preparing selection: 1 of 4", progress: 0.8})?.detail).toBeUndefined();
   expect(loadingToast({text: "Could not load this track: The track changed", failed: "The track changed"})).toMatchObject(
     {id: "edit-load-failed", tone: "error", title: "Could not load this track", message: "The track changed"});
   expect(loadingToast({text: "Memory limit reached (Settings): 3 of 9 parts, the nearest ones", limited: true})).toMatchObject(

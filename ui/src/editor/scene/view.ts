@@ -5,7 +5,7 @@
 import type {Hovered, Picked, MenuAt, Place, Brush, WheelKeys, MeshInfo, TrackIndex} from "../types";
 import type {LoadAbout} from "../../types";
 
-/** What loading says: its text, how far (undefined: done, null: not known) and about it (a first opening, why it failed). */
+/** What loading says: its text, how far (undefined: done, null: not known), and any failure or memory limit. */
 export type Say = (text: string, progress?: number | null, about?: LoadAbout) => void;
 import {Navigation, VIEW_M, FLY_MAX_STEP_S} from "./navigation";
 import {FLOATS_PER_VERTEX, speedUpRays, meshBytes, meshUrl, fitSphere, makeGeometry} from "./geometry";
@@ -515,14 +515,13 @@ export class TrackView {
     const textureCount = neededImages.size;
     const tasks = total + textureCount + tiles.size;
     let preparedDone = 0, meshesReady = false;
-    const first = (data.surface_unprepared ?? 0) > 0;      // (its sections for selecting are computed now, once: surfaceindex)
     const report = () => {
       if (mine !== this.token) return;
       const text = !meshesReady ? `Loading: ${done + copiedDone} of ${total} parts`
         : texturesDone < textureCount && !this.overLimit ? `Loading textures: ${texturesDone} of ${textureCount}`
         : `Preparing selection: ${preparedDone} of ${prepared.size} (${done + copiedDone} parts)`;
       // Task counts describe work done, not time remaining. Only the final status ends the loading indicator.
-      say(text, Math.min(1, (done + copiedDone + texturesDone + preparedDone) / Math.max(1, tasks)), {first});
+      say(text, Math.min(1, (done + copiedDone + texturesDone + preparedDone) / Math.max(1, tasks)));
     };
     this.textures.setLoaded(() => { texturesDone++; report(); });
     const copied = data.meshes.some((m: MeshInfo) => m.copy) ? this.syncCopies(data).then(() => {

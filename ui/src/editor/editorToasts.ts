@@ -44,15 +44,13 @@ export function editorToasts(p: EditorProblems, dismissed: ReadonlySet<string>,
     .filter(t => !dismissed.has(t.key));
 }
 
-/** What a track's loading shows: its bar while it loads, with why a first opening takes longer (the sections for selecting
-    are computed once, then read); a failure or the memory limit stays to be read. Null when there is nothing to say. Pure. */
+/** Shows progress while the track loads, or a persistent failure or memory limit notice. Pure. */
 export function loadingToast(status: EditorLoadStatus): Posted | null {
   if (status.failed) return {id: "edit-load-failed", tone: "error", title: "Could not load this track", message: status.failed};
   if (status.limited) return {id: "edit-limited", tone: "warning", title: "Memory limit reached", message: status.text};
   if (status.progress === undefined) return null;
   return {id: "edit-loading", tone: "info", title: "Loading track", message: status.text, dismissible: false,
-    progress: {value: status.progress, label: "Loading track"},
-    ...(status.first ? {detail: "First opening of this track: Map2Lap computes its sections for selecting once. Next time it opens faster."} : {})};
+     progress: {value: status.progress, label: "Loading track"}};
 }
 
 /** The line update belongs to the saved folder, including while Save as opens its copy. */
