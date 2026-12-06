@@ -1,9 +1,8 @@
 import {useLayoutEffect, useRef, useState} from "react";
-import type {Track, TrackGroup} from "../types";
-import {groupOf} from "./MyTracksPane";
+import type {Track} from "../types";
 import styles from "./TrackPicker.module.css";
 
-const GROUPS: readonly [TrackGroup, string][] = [["built", "Built"], ["edited", "Edited"]];
+const GROUPS = [[false, "Built"], [true, "Edited"]] as const;
 const EMPTY = {name: "", title: "Choose a track"};
 
 /** Search installed tracks by title or folder name. Only a confirmed choice changes the Editor. */
@@ -17,7 +16,7 @@ export function TrackPicker({tracks, choice, onChoose}: {
   const restoreFocus = useRef(false);
   const open = query !== null;
   const needle = query?.trim().toLowerCase() ?? "";
-  const groups = GROUPS.map(([group, label]) => ({label, options: tracks.filter(t => t.kn5_bytes && groupOf(t) === group
+  const groups = GROUPS.map(([edited, label]) => ({label, options: tracks.filter(t => t.kn5_bytes && Boolean(t.edited) === edited
     && (t.name.toLowerCase().includes(needle) || t.title?.toLowerCase().includes(needle)))}));
   const options = [...(needle ? [] : [EMPTY]), ...groups.flatMap(g => g.options)];
   const active = options.find(t => t.name === cursor) ?? options[0];

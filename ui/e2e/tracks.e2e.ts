@@ -205,7 +205,7 @@ test("My tracks automatically picks the first track on entry and refresh, retain
   await expect(card(page)).toContainText('Alpha Test');
   await expect(page.getByRole('slider', {name: 'Corridor each side', exact: true})).toBeEnabled();
   await list.filter({hasText: 'Beta Test'}).click();
-  await page.getByRole('button', {name: 'Edited', exact: true}).click();
+  await page.getByRole('button', {name: 'Official', exact: true}).click();
   await expect(page.getByTestId('build-options')).toHaveCount(0);
   await page.getByRole('button', {name: 'Built', exact: true}).click();
   await expect(card(page)).toContainText('Beta Test');

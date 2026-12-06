@@ -152,7 +152,7 @@ test("terrain toggle follows codes, builds and rebuilds while the log remains ac
   await expect(card(page)).toContainText("Installed in Assetto Corsa.");
 });
 
-test("My tracks shares space between the list and build controls; Edited has no build controls", async ({page}) => {
+test("My tracks shares space between the list and build controls; Official has no build controls", async ({page}) => {
   await page.setViewportSize({width: 1500, height: 1280});
   await page.goto('/');
   await page.getByTestId('nav-my-tracks').click();
@@ -161,11 +161,11 @@ test("My tracks shares space between the list and build controls; Edited has no 
   const panel = (await page.getByTestId('build-options').boundingBox())!;
   expect(list.height).toBeGreaterThan(panel.height);
   expect(panel.y).toBeGreaterThanOrEqual(list.y + list.height);
-  await page.getByRole('button', {name: 'Edited', exact: true}).click();
+   await page.getByRole('button', {name: 'Official', exact: true}).click();
   await expect(page.getByTestId('build-options')).toHaveCount(0);
   await expect(page.getByTestId('build-log')).toHaveCount(0);
   await expect(page.getByRole('button', {name: 'Build as copy', exact: true})).toHaveCount(0);
-  await expect(page.locator('#go')).toHaveText('Edit');
+   await expect(page.locator('#go')).toHaveCount(0);
 });
 
 test("Editor tree spacing cannot restore trees removed during the build", async ({page, backend}) => {

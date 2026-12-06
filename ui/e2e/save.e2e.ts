@@ -1,4 +1,4 @@
-// Save in the Editor: in its place or as a new track, Play, what stands under Edited in My tracks.
+// Save in the Editor: in its place or as a new track, Play, and listing under Built.
 import {button, card, expect, openEditor, scene, startDriving, test} from "./fixtures";
 import {deleteTree, findTree, picture, saveTrack, saved, stored, treeCount} from "./edit-helpers";
 
@@ -260,12 +260,11 @@ test("the name left as it is, a new track gets its (copy) by itself", async ({pa
   await expect(page.locator("#edit-track option:checked")).toHaveText(/Alpha Test \(copy\)/);
   await page.getByTestId("nav-my-tracks").click();
   const list = page.locator("#pane-mine button");
-  await expect(list.filter({hasText: "Alpha Test"})).toHaveText([/^Alpha Test(?! \(copy\))/]);     // (the original is still a build)
-  await button(page, "Edited").click();
+  await expect(list.filter({hasText: "Alpha Test"})).toHaveCount(2);
+  await expect(list.filter({hasText: "Alpha Test (copy)"})).toContainText(" · Edited");
   await list.filter({hasText: "Alpha Test (copy)"}).click();
   await page.getByTestId("workspace-panel").getByRole("button", {name: "Delete track"}).click();
-  await expect(list).toHaveCount(0);
-  await expect(card(page)).toContainText("No edited tracks yet");
+  await expect(list.filter({hasText: "Alpha Test (copy)"})).toHaveCount(0);
 });
 
 test("nothing changed: Play asks for the session, then starts without asking to Save", async ({page}) => {
@@ -343,7 +342,7 @@ test("a change that can't be kept: Save says so and writes nothing", async ({pag
   expect((await treeCount(page))).toBe(trees);
 });
 
-test("Edited offers editing and Play without build controls; no build replaces its changes", async ({page}) => {
+test("Edited tracks under Built offer editing without build controls", async ({page}) => {
   await openEditor(page);
   await deleteTree(page);
   await saveTrack(page);
@@ -351,8 +350,11 @@ test("Edited offers editing and Play without build controls; no build replaces i
   await expect(page.locator('#edit-track optgroup[label="Edited"] option')).toHaveText(["Alpha Test_edit"]);
   await Promise.all([page.waitForResponse("**/api/tracks"), page.getByTestId("nav-my-tracks").click()]);
   const alpha = page.locator("#pane-mine button", {hasText: "Alpha Test"});
+  await expect(alpha.locator("small")).toHaveText(/^Route · .+ · Edited$/);
+  await button(page, "Official").click();
   await expect(alpha).toHaveCount(0);
-  await button(page, "Edited").click();
+  await expect(card(page)).toContainText("No official tracks yet");
+  await button(page, "Built").click();
   await expect(alpha).toHaveAttribute('aria-pressed', 'true');
   await expect(card(page)).toContainText('Alpha Test_edit');
   await page.reload();

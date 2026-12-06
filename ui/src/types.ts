@@ -5,7 +5,7 @@ export type Box = [number, number, number, number];
 export type Tab = "new" | "mine" | "edit";
 export type Mode = "route" | "area" | "circuit";
 export type TimedMode = "circuit" | "route";
-export type TrackGroup = "built" | "edited";
+export type TrackGroup = "built" | "official";
 export type TerrainCell = 1 | 2;
 export interface BuildOptions {terrain_cell_m: TerrainCell; parked_cars: boolean; tree_spacing_m: number; ground_quality: "sd" | "hd"; auto_stitch: boolean;}
 export interface BestLap {car: string; time_ms: number;}

@@ -15,7 +15,7 @@ import {activeInstallation, settingsAttention} from "./components/settingsAttent
 import {FeedbackDialog} from "./components/FeedbackDialog";
 import {useFeedback} from "./hooks/useFeedback";
 import {BugIcon, EditorIcon, GearIcon, MultiplayerIcon, MyTracksIcon, NewTrackIcon} from "./components/icons";
-import {groupOf, MyTracksPane, trackMode, type TrackFilter} from "./components/MyTracksPane";
+import {MyTracksPane, trackMode, type TrackFilter} from "./components/MyTracksPane";
 import {NewTrackPane} from "./components/NewTrackPane";
 import {SettingsDialog} from "./components/SettingsDialog";
 import {CardCode, PlayButton, StatusCard} from "./components/StatusCard";
@@ -35,7 +35,7 @@ import type {BuildOptions, EditorLoadStatus, Mode, Tab, TimedMode, Track, TrackG
 const EditorScene = lazy(() => import("./editor/EditorScene"));
 
 const TABS: readonly Tab[] = ["new", "mine", "edit"];
-const GROUPS: readonly TrackGroup[] = ["built", "edited"];
+const GROUPS: readonly TrackGroup[] = ["built", "official"];
 
 const NO_AC = "Assetto Corsa not found: choose its folder under Settings";
 const timedMode = (kind?: Mode, abTiming?: boolean): TimedMode | undefined =>
@@ -75,7 +75,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTarget, setSettingsTarget] = useState<InstallationTarget | null>(null);
   const [acknowledgedCspVersion, setAcknowledgedCspVersion] = useStored<string>("map2lap.acknowledgedCspVersion", "");
-  const [picks, setPicks] = useState<Record<TrackGroup, string | null>>({built: null, edited: null});
+  const [pickedName, setPickedName] = useState<string | null>(null);
   const [showResult, setShowResult] = useState(tab !== "mine");
   const [checkingRebuild, setCheckingRebuild] = useState(false);
   const [move, setMove] = useState<MapMove | null>(null);
@@ -106,14 +106,14 @@ export function App() {
   const acOk = settings.settings?.ac_ok ?? true;       // (an AC folder to install into: without it nothing can be built)
 
   const mine = tab === "mine", {busy, status} = build;
-  const groupTracks = tracks.filter(t => groupOf(t) === group);
+  const groupTracks = group === "built" ? tracks : [];
   const query = trackSearch.trim().toLowerCase();
   const shownTracks = groupTracks.filter(t => (trackFilter === "all" || trackMode(t) === trackFilter)
     && (t.title.toLowerCase().includes(query) || t.name.toLowerCase().includes(query)));
-  const picked = mine ? shownTracks.find(t => t.name === picks[group]) ?? shownTracks[0] : undefined;
+  const picked = mine ? shownTracks.find(t => t.name === pickedName) ?? shownTracks[0] : undefined;
   const pickedEditor = useTrackEditorState(picked);
   const pick = picked?.name ?? null;
-  const showBuildOptions = tab === "new" || (mine && group === "built" && !!picked);
+  const showBuildOptions = tab === "new" || (!!picked && !picked.edited);
   const options: BuildOptions = mine ? {terrain_cell_m: picked?.terrain_cell_m ?? 2, parked_cars: picked?.parked_cars ?? true,
     tree_spacing_m: picked?.tree_spacing_m ?? 0, ground_quality: picked?.ground_quality ?? "sd", auto_stitch: picked?.auto_stitch ?? false,
     ...(picked ? rebuildOptions[picked.name] : {})} : track.options;
@@ -135,7 +135,7 @@ export function App() {
     : car ? `Practice with ${car}, the car you drove last` : "Practice with the car you drove last";
 
   const pickTrack = (t: Track) => {
-    setPicks(old => ({...old, [groupOf(t)]: t.name}));
+    setPickedName(t.name);
     setShowResult(false);
     if (!t.area && t.kind === "circuit") {
       const coords = t.line ?? t.points;
@@ -196,15 +196,15 @@ export function App() {
     const r = await post("/api/delete", {name: gone.name});
     if (r.error) alert(r.error);
     else {
-      if (picked?.name === gone.name) setPicks(old => ({...old, [group]: null}));
+      if (pickedName === gone.name) setPickedName(null);
       void reload();
     }
   };
 
   const goDisabled = status.state === "stopping" || (!busy && (checkingRebuild || !acOk || !(mine ? picked : track.selection?.ok)));
   const goText = busy ? (status.state === "stopping" ? "Stopping …" : "Stop build") : !mine ? "Build track"
-    : group === "edited" ? "Edit" : checkingRebuild ? "Checking …" : "Rebuild";
-  const goTitle = busy ? undefined : !acOk ? NO_AC : !mine ? undefined : group === "edited" ? "Open it in the Editor" : "Build it again with this version and replace it";
+    : picked?.edited ? "Edit" : checkingRebuild ? "Checking …" : "Rebuild";
+  const goTitle = busy ? undefined : !acOk ? NO_AC : !mine ? undefined : picked?.edited ? "Open it in the Editor" : "Build it again with this version and replace it";
 
   const startPlay = (name: string, kind?: Mode, abTiming?: boolean) => {
     choose(name, timedMode(kind, abTiming));
@@ -284,7 +284,7 @@ export function App() {
                         disabled={busy} />}
 
             <div id="actions" className={`${styles.actions}${mine ? ` ${styles.mine}` : ""}`}>
-              {mine && group === "built" && (
+              {mine && group === "built" && !picked?.edited && (
                 <button title={acOk ? "Keep this track and build a new one next to it" : NO_AC}
                         disabled={busy || checkingRebuild || !picked || !acOk}
                         onClick={() => {      // (the new one is a build: it will stand under Built)
@@ -292,12 +292,12 @@ export function App() {
                             ...(picked.area ? {} : {width})}).then(refused => { if (!refused) setGroup("built"); });
                         }}>Build as copy</button>
               )}
-              <button data-testid="build-action" id="go" className={busy ? styles.danger : styles.primary} title={goTitle} disabled={goDisabled} onClick={onGo}>{goText}</button>
-              {mine && group === "built" && (
+              {(!mine || group === "built" || busy) && <button data-testid="build-action" id="go" className={busy ? styles.danger : styles.primary} title={goTitle} disabled={goDisabled} onClick={onGo}>{goText}</button>}
+              {mine && group === "built" && !picked?.edited && (
                 <button type="button" data-testid="my-tracks-edit" title="Open this track in the Editor"
                         disabled={busy || !acOk || !picked?.kn5_bytes} onClick={editPickedTrack}>Edit</button>
               )}
-              {mine && (
+              {mine && group === "built" && (
                 <button className={styles.playAct} title={playTitle(picked?.kind)} onClick={() => { if (picked) void startPlay(picked.name, picked.kind, picked.ab_timing); }}
                         disabled={busy || !picked?.kn5_bytes || starting || !acOk}>{starting ? "Starting …" : "▶ Play"}</button>
               )}

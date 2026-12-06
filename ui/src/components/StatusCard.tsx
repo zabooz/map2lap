@@ -146,8 +146,8 @@ function shownOf(a: {status: BuildStatus; showResult: boolean; tab: Tab; mode: M
     return {badge, time: fmtDate(t.saved ?? t.built), body: <PickedTrack track={t} version={a.version} repair={a.repair} />};
   }
   if (a.tab === "mine") {
-    return {badge: ["Ready", ""], body: a.hasTracks ? big("Pick a track", a.group === "edited" ? "Choose one from the list to edit it." : "Choose one from the list to rebuild it.")
-      : a.group === "edited" ? big("No edited tracks yet", "Tracks you save in the Editor show up here.")
+    return {badge: ["Ready", ""], body: a.hasTracks ? big("Pick a track", "Choose one from the list.")
+      : a.group === "official" ? big("No official tracks yet", "")
       : big("No tracks yet", "Tracks you build show up here.")};
   }
   if (sel?.kind === "route") {
