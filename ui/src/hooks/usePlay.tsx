@@ -21,7 +21,7 @@ export function usePlay() {
     const request = {name, timedMode, clock, weather: {...weather}, saving: !!saving, saveFailed: false};
     setAsking(request);
     if (saving) void saving.then(saved => setAsking(current => current === request
-      ? {...current, saving: false, saveFailed: saved === null} : current),
+      ? {...current, name: saved ?? current.name, saving: false, saveFailed: saved === null} : current),
     () => setAsking(current => current === request ? {...current, saving: false, saveFailed: true} : current));
   };
 

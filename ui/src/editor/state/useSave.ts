@@ -1,6 +1,6 @@
 // Saving goes as in a word processor: the changes are kept in the background by themselves (the draft, shown only when that fails), Save writes the track at once, ▾ asks again
 // (in its place or as a new track); Play saves first.
-import {useCallback, useState} from "react";
+import {useCallback, useEffect, useState} from "react";
 import {post} from "../../api";
 import {useToasts} from "../../components/toastStore";
 import {aiLineError, aiLineProgress, updateAiLine} from "../editorToasts";
@@ -24,13 +24,18 @@ export function needsAiUpdate(action: SaveAction, line: SavedLine) {
 
 /** Never saved here, nothing changed: nothing to save, as a file just opened. Pure. */
 const isAsBuilt = (s: EditState) => !isChanged(s) && !s.recipe;
+/** Saved here by a real Save. A fresh build with models or regional paints already has a recipe (trackmodels.cold_recipe) to
+    edit them by, but at 0: its first Save and Play still ask, in its place or a new track. Pure. */
+export const savedHere = (s: EditState) => !!s.recipe && s.recipe.at > 0;
+/** The new track Play's first Save just wrote: the Editor reopens with it (EditTools is keyed by the track), and its Play dialog opens there. */
+let playNext: string | null = null;
 const clock = (at: number) => new Date(at * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
 
 /** Saving the track name, whose edits have the state now. onSaved: the track is saved as name (a copy: another one). */
 export function useSave({name, timedMode, edits, state, view, onSaved, lanePending}: {
   lanePending: boolean; name: string; timedMode?: TimedMode; edits: TrackEdits; state: EditState; view: TrackView; onSaved: (name: string) => void;
 }) {
-  const [asking, setAsking] = useState<"save" | "recalculate" | null>(null);
+  const [asking, setAsking] = useState<SaveAction | null>(null);
   const [saving, setSaving] = useState<{action: SaveAction | null; text: string | null}>({action: null, text: null});
   const [waiting, setWaiting] = useState<SaveAction | null>(null);
   const {starting, choose, choosing, dialog} = usePlay();
@@ -39,6 +44,11 @@ export function useSave({name, timedMode, edits, state, view, onSaved, lanePendi
     : asking === "recalculate" ? "Choose where to save the edited track"
     : saving.action === "recalculate" ? "Saving the track before updating the AI line …" : null;
   useToasts(recalculatePhase ? [aiLineProgress("edit-recalculate-save", recalculatePhase)] : []);
+  useEffect(() => {
+    if (playNext !== name) return;
+    playNext = null;
+    choose(name, timedMode, view.clockHours(), view.weatherOptions());
+  }, [name]);       // eslint-disable-line react-hooks/exhaustive-deps -- (once, on the new track's first render)
   const current = isCurrent(state), asBuilt = isAsBuilt(state);
   const canSave = edits.canEdit() && !busy && !waiting && (state.inTurn > 0 || lanePending || (!current && !asBuilt));
 
@@ -64,6 +74,7 @@ export function useSave({name, timedMode, edits, state, view, onSaved, lanePendi
       return null;
     }
     setSaving({action: null, text: null});       // (a copy: the Editor shows it now, its name in the track field)
+    if (action === "play" && copyTitle !== null) playNext = r.name;
     if (copyTitle !== null) edits.handOver(r.name);
     else edits.markSaved();
     const line = r.aiLine;
@@ -93,7 +104,15 @@ export function useSave({name, timedMode, edits, state, view, onSaved, lanePendi
     /** What the Save dialog chose. */
     chosen: async (copyTitle: string | null) => {
       view.focus();
-      await write(copyTitle, asking ?? "save");
+      if (asking !== "play") return void await write(copyTitle, asking ?? "save");
+      if (copyTitle !== null) {         // (a new track: the Editor goes on with it, and Play asks there)
+        await settle("play");
+        return void await write(copyTitle, "play");
+      }
+      choose(name, timedMode, view.clockHours(), view.weatherOptions(), (async () => {
+        await settle("play");
+        return write(copyTitle, "play");
+      })());
     },
     cancel: useCallback(() => {
       setAsking(null);
@@ -111,13 +130,15 @@ export function useSave({name, timedMode, edits, state, view, onSaved, lanePendi
         return;
       }
       if (!edits.canEdit()) return;
-      if (now.recipe) void write(null, action);
+      if (savedHere(now)) void write(null, action);
       else setAsking(action);
     },
-    /** Play begins writing immediately, including the first in-place Save; its dialog waits for the write before AC starts. */
+    /** Play on a track never saved here with changes asks first, as Save does; otherwise it begins writing immediately. Its dialog
+        waits for the write before AC starts, and starts the track that was written (a new track: that one). */
     drive: async () => {
       const before = edits.state();
       const needsSave = !!before.inTurn || (!isCurrent(before) && !isAsBuilt(before));
+      if (needsSave && !savedHere(before) && edits.canEdit()) return setAsking("play");
       const prepared = needsSave ? (async () => {
         await settle("play");
         const now = edits.state();

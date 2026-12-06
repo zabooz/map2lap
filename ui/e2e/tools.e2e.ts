@@ -183,6 +183,7 @@ for (const [gesture, action] of [["move", "play"], ["redraw", "save"]] as const)
         await onRow(185);
       }
       await page.locator(`#edit-${action}`).click();
+      if (action === "play") await page.locator("#save-dialog").getByRole("button", {name:"Overwrite"}).click();
       await expect(page.getByText(/1 change still on its way/)).toBeVisible();
       if (action === "play")
         await expect(page.getByRole("dialog", {name:"Play"}).getByRole("button", {name:"Saving …"})).toBeDisabled();
@@ -394,6 +395,7 @@ test("Play saves a road change and Practice leaves its installed preview pending
   await page.locator("#edit-elevation").click();
   await brushStroke(page);
   await page.locator("#edit-play").click();
+  await page.locator("#save-dialog").getByRole("button",{name:"Overwrite"}).click();     // (a build: its first Save asks)
   await startDriving(page);
   await expect.poll(backend.calls).toContainEqual(["play","alpha"]);
   expect((await (await page.request.get(url)).json()).validity).toBe("pending");
@@ -1178,6 +1180,7 @@ test.describe("Danger zone", () => {
     await page.keyboard.press("Control+z");
     await expect.poll(margins).toEqual([margin]);
     await page.getByRole("button", {name: "Recalculate AI line"}).click();
+    await page.locator("#save-dialog").getByRole("button", {name: "Overwrite"}).click();     // (a build: its first Save asks)
     await expect.poll(async () => (await passingHints(page)).length).toBe(1);
     const sections = await passingHints(page);
     await test.info().attach("ai_hints.ini", {body: await (await page.request.get("/__test/ai-hints?name=alpha")).body(),

@@ -69,6 +69,7 @@ for (const course of ["circuit", "A–B route"]) test(`recording on ${course} pr
   await page.keyboard.press("Control+y"); await saved(page);
   expect((await draft()).aiLine).toBe(selected.aiLine);
   await page.locator("#edit-save").click();
+  await page.locator("#save-dialog").getByRole("button",{name:"Overwrite"}).click();     // (a build: its first Save asks)
   await expect(page.locator("#edit-saved")).toHaveText(/^Saved/);
   const chosen = await installed();
   expect(chosen.equals(bytes)).toBe(false);
@@ -107,6 +108,7 @@ for (const course of ["circuit", "A–B route"]) test(`kept hints on ${course} f
   await expect(dialog.getByText(/Braking.*Stored only/)).toHaveCount(1);
   await dialog.getByRole("button",{name:"Accept recording"}).click(); await saved(page);
   await page.locator("#edit-save").click();
+  await page.locator("#save-dialog").getByRole("button",{name:"Overwrite"}).click();     // (a build: its first Save asks)
   await expect(page.locator("#edit-saved")).toHaveText(/^Saved/);
   const read = async () => (await page.request.get("/api/editor/alpha/edits")).json();
   const kept = await read();
@@ -168,6 +170,7 @@ test("a braking zone colours the band beside the driven path on a recording with
   })).json();
   const recalculate = page.getByRole("button",{name:"Recalculate AI line"});
   await recalculate.click();
+  await page.locator("#save-dialog").getByRole("button",{name:"Overwrite"}).click();     // (a build: its first Save asks)
   await expect(recalculate).toBeDisabled();
   await expect(page.locator("#edit-saved")).toHaveText(/^Saved/);
   expect(await draft()).toMatchObject({aiLine, aiCorrections, aiMargins});
@@ -226,6 +229,7 @@ for (const course of ["circuit", "A–B route"]) test(`Move and Redraw on ${cour
   expect(chosen.skipped).toEqual({});
   expect(chosen.file).not.toBe(base.file);
   await page.locator("#edit-save").click();
+  await page.locator("#save-dialog").getByRole("button",{name:"Overwrite"}).click();     // (a build: its first Save asks)
   await expect(page.locator("#edit-saved")).toHaveText(/^Saved/);
   const binary = async (url:string) => {
     const meta = await (await page.request.get(url)).json();

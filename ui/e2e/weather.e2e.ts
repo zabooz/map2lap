@@ -236,6 +236,7 @@ test("Play saves current edits and keeps the chosen weather and clock", async ({
   await weather.getByRole("slider", {name: "Road temperature"}).fill("-6");
   await page.getByRole("slider", {name: "Time of day"}).fill("1110");
   await page.locator("#edit-play").click();
+  await page.locator("#save-dialog").getByRole("button",{name: "Overwrite"}).click();     // (a build: its first Save asks)
   const started = page.waitForRequest("**/api/play");
   await startDriving(page);
   await expect(page.locator("#save-dialog")).toBeHidden();

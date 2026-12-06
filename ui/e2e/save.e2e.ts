@@ -15,7 +15,7 @@ test("File keeps save status and Undo, without a Revert action", async ({page}) 
   await expect(page.locator("#edit-count")).toHaveText("1 object deleted");
 });
 
-test("Editor Play starts saving at once and holds Start driving until Save finishes", async ({page, backend}) => {
+test("Editor Play on a track never saved asks once, then holds Start driving until Save finishes", async ({page, backend}) => {
   await openEditor(page);
   await deleteTree(page);
   let release = () => {};
@@ -31,6 +31,8 @@ test("Editor Play starts saving at once and holds Start driving until Save finis
 
   await page.locator("#edit-play").click();
   const dialog = page.getByRole("dialog", {name: "Play"});
+  await expect(dialog).toBeHidden();
+  await page.locator("#save-dialog").getByRole("button", {name: "Overwrite"}).click();
   await expect(dialog).toBeVisible();
   await writing;
   await expect(dialog.getByRole("button", {name: "Saving …"})).toBeDisabled();
@@ -43,14 +45,34 @@ test("Editor Play starts saving at once and holds Start driving until Save finis
   await expect.poll(backend.calls).toContainEqual(["play", "alpha"]);
 });
 
-test("Cancelling Editor Play still keeps the save started by its first click", async ({page, backend}) => {
+test("Cancelling Editor Play still keeps the save chosen in its Save dialog", async ({page, backend}) => {
   await openEditor(page);
   await deleteTree(page);
   await page.locator("#edit-play").click();
+  await page.locator("#save-dialog").getByRole("button", {name: "Overwrite"}).click();
   await page.getByRole("dialog", {name: "Play"}).getByRole("button", {name: "Cancel"}).click();
   await expect(page.locator("#edit-saved")).toHaveText(/^Saved \d/);
   await expect(page.locator("#save-dialog")).toBeHidden();
   expect(await backend.calls()).not.toContainEqual(["play", "alpha"]);
+});
+
+test("Play's first Save dialog: Cancel writes nothing and starts nothing", async ({page, backend}) => {
+  await openEditor(page);
+  await deleteTree(page);
+  await page.locator("#edit-play").click();
+  await page.locator("#save-dialog").getByRole("button", {name: "Cancel"}).click();
+  await expect(page.getByRole("dialog", {name: "Play"})).toHaveCount(0);
+  await expect(page.locator("#edit-saved")).toHaveText("Not saved");
+  expect(await backend.calls()).not.toContainEqual(["play", "alpha"]);
+});
+
+test("Play's first Save as new track drives the new track", async ({page, backend}) => {
+  await openEditor(page);
+  await deleteTree(page);
+  await page.locator("#edit-play").click();
+  await page.locator("#save-dialog").getByRole("button", {name: "Save as new track", exact: true}).click();
+  await startDriving(page);
+  await expect.poll(async () => (await backend.calls()).filter(c => c[0] === "play").map(c => c[1])).toEqual(["alpha_test_copy"]);
 });
 
 test("a failed immediate Save keeps Start driving disabled", async ({page, backend}) => {
@@ -58,6 +80,7 @@ test("a failed immediate Save keeps Start driving disabled", async ({page, backe
   await deleteTree(page);
   await page.route("**/api/editor/alpha/save", route => route.fulfill({status: 409, json: {error: "Write refused"}}));
   await page.locator("#edit-play").click();
+  await page.locator("#save-dialog").getByRole("button", {name: "Overwrite"}).click();
   const dialog = page.getByRole("dialog", {name: "Play"});
   await expect(dialog).toContainText("Track could not be saved");
   await expect(dialog.getByRole("button", {name: "Start driving"})).toBeDisabled();

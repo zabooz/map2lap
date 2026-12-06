@@ -84,6 +84,8 @@ data and asset snapshots are distinct from disposable caches.
 `app/trackcopy.py` stages a complete track in a hidden folder, applies the draft to the retained source, writes/validates
 the replacement KN5, object list and recipe, then swaps it into place. Placement precedes height changes. Repeated Saves
 never add a deformation twice. Save refuses while AC holds the KN5; unchanged data is reused where possible.
+The first Save or Play with changes of a track never saved asks: Overwrite or Save as new track (Play then drives the one
+written). A fresh build's model/paint recipe (`trackmodels.cold_recipe`, saved at 0) does not count as saved.
 An in-place Save adds `_edit` once to the title shown in Map2Lap and Assetto Corsa. The track ID stays the same and
 continues to identify its draft and Undo/Redo history.
 
