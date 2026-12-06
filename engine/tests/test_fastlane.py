@@ -25,7 +25,7 @@ class LaneCodeVersionTest(unittest.TestCase):
             # Text mode makes the same source hash identical on CRLF and LF checkouts.
             digest.update((folder / f"{name}.py").read_text(encoding="utf-8").encode("utf-8"))
             digest.update(b"\0")
-        expected = (20, "d969e8d9e96403660be5b1802ee8e02d600c89f8cf9bb0c256eebb5c723bdd0b")
+        expected = (20, "87daec9e3640217582168ce7d6fdad58576769032c015ffb9918e3bd1544ad0f")
         self.assertEqual(expected, (ailinestate.CODE_VERSION, digest.hexdigest()),
                          "Bump CODE_VERSION and update the pair for code changes. "
                          "For comments or refactors proven to preserve the generated line, update only the digest.")
