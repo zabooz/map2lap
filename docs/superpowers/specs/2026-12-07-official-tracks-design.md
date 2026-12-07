@@ -109,10 +109,12 @@ app repo, because of the updater).
 
 ### Install / Update / Delete (server)
 
-1. Refuse while AC is running or holds the KN5 (as Save does), while a build or Save runs (`trackcopy` lock), and when
-   the disk lacks room for download + unpacked folder.
-2. Download the parts into a staging folder under `out/`, with progress (bytes done/total) and the updater's timeouts
-   and cancellation; verify each part's size and SHA-256 against the catalog.
+1. Refuse while AC is running (`route_race.ac_running`), while a build runs and while another install runs. An Editor
+   Save is not waited for: it writes only its own track folder and install only `m2l_<id>`, which the Editor never
+   opens. **Not built yet:** refusing when the disk lacks room for download + unpacked folder.
+2. Download the parts into `out/official-download/<id>/`, with progress (bytes done/total, `/api/official/progress`)
+   and the updater's timeout; verify each part's size and SHA-256 against the catalog while it arrives. **Not built
+   yet:** cancelling a running download.
 3. Unpack into `content/tracks/.map2lap_new_m2l_<id>`: relative paths only, no `..`, no links, bounded entry count and
    unpacked size, everything inside one top folder.
 4. Swap into place like `trackcopy._replace` (an Update keeps the old folder until the new one is whole); remove the
@@ -121,7 +123,8 @@ app repo, because of the updater).
 
 ### Publishing (`tools/publish_track.py <installed track> --id <id> [--description …]`)
 
-Refuses, saying why, when:
+**Not built yet.** Heiligenblut Short v1 was packed by hand along these steps (zip 68 % of the folder: 571 MB for
+845 MB). The tool is to refuse, saying why, when:
 - the track has an unsaved draft (`out/edits/<track>.json`) — publish only what was saved;
 - it uses imported models or materials (anything in its model/paint snapshots that is not a shipped
   `assets/library` package or a built-in object);
@@ -141,14 +144,13 @@ admin page.
 - StatusCard for official: as `PickedTrack`, with Install / progress / Update / Play / Delete track as above; no Edit,
   Rebuild, Build as copy.
 
-## Left to the builder
+## Open
 
 - Whether `extension/`'s Play-time rewrites or `dnfparking`'s `surfaces.ini` change matter for AC server checksums in
-  multiplayer; if so, report it, do not invent a fix.
-- Exact catalog fields beyond the list above, progress API shape, zip compression level (measure the ratio on a real
-  track and record it).
-- Where `mytracks.listing` and `StatusCard` branch on `official`, following `ui/AGENTS.md`.
-- Tests first (AGENTS.md): catalog parsing and schema refusal, part verification, unpack safety (`..`, links, size),
-  folder-collision refusal, listing grouping and `outdated` exclusion, Editor/Save/rebuild refusal, publish refusals;
-  an e2e for the Official tab's Install/Play/Update states.
-- Docs: GLOSSARY entry **Official track**; a short topic guide section on the catalog and install path.
+  multiplayer; untested. If so, report it, do not invent a fix.
+- The disk-space refusal and download cancellation (Install, above) and `tools/publish_track.py` with its refusals.
+- A track not installed has no line on the map: `track.json` carries no points.
+- Untested on a real install: the 544 MB Heiligenblut Short download into AC on Windows, and driving it afterwards.
+
+How it is built: [architecture.md](../../architecture.md#official-tracks). Tests: `engine/tests/test_official.py`,
+`engine/tests/test_server_official.py`, `ui/e2e/official.e2e.ts`.

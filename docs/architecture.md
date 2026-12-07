@@ -66,6 +66,27 @@ content-addressed cache entries (`app/tracknative.py`). It still writes and vali
 Painted ground samples the build's tile image itself, with no copy of it. The source and portable paint bundle remain
 necessary for subsequent edits and transfer.
 
+### Official tracks
+
+My tracks → Official installs finished tracks the author published ([GLOSSARY](../GLOSSARY.md), the design:
+[superpowers/specs/2026-12-07-official-tracks-design.md](superpowers/specs/2026-12-07-official-tracks-design.md)).
+Each version is a release of `zabooz/map2lap-tracks` (the zipped folder `m2l_<id>` and a `track.json`); the list comes
+from the Map2Lap site's `GET /api/tracks`, which lists only what the admin activated and released.
+
+- `app/official.py`: `parse_catalog` keeps only entries it can install (folder `m2l_<id>`, parts on the tracks repo's
+  release downloads, each with size and SHA-256); `listing` merges them with the installed official folders;
+  `install` downloads the parts into `out/official-download/<id>/`, checks each part while it arrives, checks every zip
+  path (inside `m2l_<id>/`, no `..`, no links, bounded count and unpacked size), unpacks into the hidden
+  `.map2lap_new_m2l_<id>` and swaps it in; an installed version is renamed aside and goes only once the new one is in.
+  It never replaces a folder without that track's `official` mark.
+- `server.py`: `GET /api/official` (the list; offline the last one read, `out/official-catalog.json`, with a note),
+  `POST /api/official/install` (background thread, refused while AC, a build or another install runs) and
+  `GET /api/official/progress`. Play and Delete track are the built tracks' own.
+- Finished as published: `mytracks.listing` never marks an official track old, `trackview.kn5_path` treats it as not
+  ours (so every Editor route refuses it; it ships without the Editor's files) and `/api/rebuild` refuses it.
+- Page: `ui/src/hooks/useOfficial.ts` reads the list each time the Official tab is shown; `StatusCard`'s
+  `OfficialTrack` shows install state and progress. `ui/e2e/server.py` serves a small official track from memory.
+
 ## Parallel (`track/parallel.py`)
 
 Tiles, scenery, minimap and kn5 meshes run per tile in a `ProcessPoolExecutor`. The generator page defaults to 75% of

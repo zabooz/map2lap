@@ -15,6 +15,9 @@ Use **Build as copy** to see how an existing track builds with these changes and
 
 ## My tracks
 
+- **Official tracks.** My tracks → **Official** lists finished tracks published by Map2Lap. **Install** downloads one,
+  checks every byte and puts it into Assetto Corsa; **Update** replaces it with a newer version. Official tracks play
+  and delete like your own, but cannot be edited or rebuilt. Close Assetto Corsa before installing.
 - The list and build-version labels appear while Map2Lap checks the selected track's Editor files in the background.
   The details show **Needs rebuild** if those files cannot be used with the installed track. Rebuild still checks for
   unsaved Editor changes before replacing the track.

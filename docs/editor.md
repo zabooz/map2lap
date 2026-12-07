@@ -96,6 +96,8 @@ Portable model/paint inputs have their own recovery rules in the linked topics. 
 
 Save, build and track deletion exclude each other under `trackcopy`/server locks. Updates also wait for Save; a restart
 cannot interrupt it. An Edited track cannot be rebuilt in place: server, `generator.build` and `finish_obj` enforce this.
+An official track ([GLOSSARY](../GLOSSARY.md)) is not opened at all: it stays as published and ships without the
+Editor's files, so `trackview.kn5_path` treats it as not ours and the Editor's list leaves it out.
 **Save as new track** applies the whole draft to a copy in the Editor. **Build as copy** in My tracks → Built runs the
 generator on the map inputs. The rebuild API carries saved AI moves, redraws and hint zones in the new build's
 recipe and resolves their anchors against its road. Other Editor changes require Save. OBJ-only analysis remains
