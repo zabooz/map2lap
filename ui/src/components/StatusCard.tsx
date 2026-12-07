@@ -102,10 +102,39 @@ function PickedTrack({track: t, version, repair}: {track: Track; version: string
   );
 }
 
+/** A picked official track: its description, version and install state. installing: share downloaded (null while
+    unknown) when it is being installed; failed: why the last install of it failed. */
+function OfficialTrack({track: t, installing, failed}: {track: Track; installing?: number | null; failed?: string | null}) {
+  const o = t.official!;
+  const installed = o.installed_version != null;
+  const versions = !installed ? `Version ${o.version}.` : o.update ? `Version ${o.installed_version} installed; version ${o.version} is out.`
+    : `Version ${o.installed_version}, installed in Assetto Corsa.`;
+  return (
+    <>
+      <h2 className={styles.title}>{t.title}</h2>
+      {o.description && <p className={styles.description}>{o.description}</p>}
+      <dl className={styles.stats}>
+        {(t.area_m || t.length_m > 0) && <Stat label={t.area_m ? "Dimensions" : "Length"} value={fmtSize(t)} />}
+        {t.tiles != null && <Stat label="Tiles" value={t.tiles} />}
+        {installed && !!t.kn5_bytes && <Stat label="Track file" value={fmtBytes(t.kn5_bytes)} />}
+        {(!installed || o.update) && !!o.download_bytes && <Stat label="Download" value={fmtBytes(o.download_bytes)} />}
+      </dl>
+      <p className="small muted">{versions}</p>
+      {installing !== undefined && <>
+        <div className={`${styles.bar}${installing === null ? ` ${styles.indet}` : ""}`}><i style={{width: `${installing === null ? 30 : (100 * installing).toFixed(1)}%`}} /></div>
+        <p className="small muted">{installing === null ? "Starting download …" : `Downloading … ${Math.floor(100 * installing)} %`}</p>
+      </>}
+      {failed && <p className={styles.err}>{failed}</p>}
+      {installed && <TrackTimes stage={t.ab_timing} circuit={t.kind === "circuit"} best={t.best_lap} />}
+    </>
+  );
+}
+
 /** What the card shows: a build's progress or result, the picked track, or what is selected. Pure. */
 function shownOf(a: {status: BuildStatus; showResult: boolean; tab: Tab; mode: Mode; group: TrackGroup; picked: Track | undefined;
                      title: string; installed: Track | undefined; selection: Selection | null; width: number;
                      options: BuildOptions; hasTracks: boolean; version: string; repair?: boolean;
+                     officialInstalling?: number | null; officialFailed?: string | null;
                      playButton: (name: string, kind?: Mode, abTiming?: boolean) => ReactNode}): Shown {
   const {status: s, picked: t, selection: sel} = a;
   const circuit = a.mode === "circuit";
@@ -139,6 +168,11 @@ function shownOf(a: {status: BuildStatus; showResult: boolean; tab: Tab; mode: M
   if (a.showResult && s.state === "stopped") {
     return {badge: ["Stopped", "bad"], time: fmtTime(s.elapsed),
             body: big("Build stopped", "Nothing half-built was left in Assetto Corsa.")};
+  }
+  if (t?.official) {
+    const o = t.official;
+    const badge: Shown["badge"] = o.installed_version == null ? ["Not installed", ""] : o.update ? ["Update available", "warn"] : ["Official", "ok"];
+    return {badge, time: o.published ?? "", body: <OfficialTrack track={t} installing={a.officialInstalling} failed={a.officialFailed} />};
   }
   if (t) {
     const badge: Shown["badge"] = !t.kn5_bytes ? ["No track file", "bad"] : a.repair ? ["Needs rebuild", "warn"] : t.edited ? ["Edited", "ok"]
@@ -221,7 +255,7 @@ export function StatusCard(props: Parameters<typeof shownOf>[0] & {footer: React
   const {status, picked, selection, installed} = props;
   const building = status.state === "running" || status.state === "stopping";
   const job = building || (props.showResult && status.state !== "idle");
-  const preview = picked ? !picked.edited : props.tab === "new" && selection?.ok;
+  const preview = picked ? !picked.edited && !picked.official : props.tab === "new" && selection?.ok;
   const showPlan = job ? building || status.plan || status.progress || status.result : preview;
   const area = job ? status.progress?.steps === AREA_STEPS.length || !!status.result?.area_m || !!installed?.area
     : picked ? !!picked.area : props.mode === "area";

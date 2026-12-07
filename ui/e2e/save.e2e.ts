@@ -353,7 +353,7 @@ test("Edited tracks under Built offer editing without build controls", async ({p
   await expect(alpha.locator("small")).toHaveText(/^Route · .+ · Edited$/);
   await button(page, "Official").click();
   await expect(alpha).toHaveCount(0);
-  await expect(card(page)).toContainText("No official tracks yet");
+  await expect(card(page)).toContainText("Delta Official");     // (the test server's one official track)
   await button(page, "Built").click();
   await expect(alpha).toHaveAttribute('aria-pressed', 'true');
   await expect(card(page)).toContainText('Alpha Test_edit');

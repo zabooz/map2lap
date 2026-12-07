@@ -41,6 +41,7 @@ import plancache  # noqa: E402  (the engine's: generator put it on the path)
 from app import (acplugin, ailanejobs, builtroad, csp, debugapp, feedback, mapcache, materiallibrary, objectlibrary, modeldata, mytracks, railbridges, roadbend, roadnet, roadregion, roadseparation, settings, sidewalkcuts, system, trackband, trackcode, trackcopy, trackedits, trackheights, trackkerbs, tracknative, trackstitch, tracksource, tracksurfaces,  # noqa: E402
                  trackdetail, trackinspect, trackpaint, trackview, updater, version, weather)
 from app.paths import ROOT, SRC  # noqa: E402
+from app import official  # noqa: E402
 from server_editor import EditorHandlers, IMAGE_TYPES  # noqa: E402
 from server_library import LibraryHandlers, MATERIAL_UPLOADS  # noqa: E402
 from server_roadtools import RoadToolHandlers  # noqa: E402
@@ -328,6 +329,82 @@ def delete_track(name):
     except trackcopy.Busy:
         return 409, {"error": "A track is being saved in the Editor: wait for it, then try again"}
     return 200, {"ok": True}
+
+
+def track_facts(ac, tracks):
+    """tracks (mytracks.listing) with what the page shows beside the settings: build_files, ab_timing (a route's kn5
+    has A-B gates) and best_lap from AC's personal bests. Returns tracks."""
+    if not tracks:
+        return tracks
+    times = personalbest.fastest_by_track(os.path.join(system.documents(ac), "Assetto Corsa"))
+    for track in tracks:
+        track["build_files"] = has_build_files(track["name"])
+        if track["kind"] == "route" and not track.get("area_m") and track["kn5_bytes"]:
+            name = track["name"]
+            track["ab_timing"] = _has_ab_timing(os.path.join(ac, "content", "tracks", name, name + ".kn5"))
+        if (best := times.get(track["name"].casefold())) is not None:
+            model, elapsed = best
+            track["best_lap"] = {"car": car_name(model), "time_ms": elapsed}
+    return tracks
+
+
+OFFICIAL_CATALOG = os.path.join(ROOT, "out", "official-catalog.json")     # (the last catalog read: offline, it is shown)
+official_state = {"state": "idle", "id": None, "done": 0, "total": 0, "error": None}
+
+
+def official_catalog():
+    """(entries, error): the site's catalog, saved for the next time; offline the last one saved, with a message."""
+    try:
+        entries = official.fetch_catalog()
+    except (OSError, ValueError) as e:
+        try:
+            with open(OFFICIAL_CATALOG, encoding="utf-8") as f:
+                entries = official.parse_catalog(json.load(f))
+        except (OSError, ValueError):
+            entries = []
+        why = str(e) if isinstance(e, ValueError) else "The official track list could not be reached"
+        return entries, why + ("; showing the last one read" if entries else "")
+    os.makedirs(os.path.dirname(OFFICIAL_CATALOG), exist_ok=True)
+    with open(OFFICIAL_CATALOG, "w", encoding="utf-8") as f:
+        json.dump({"schema": official.SCHEMA, "tracks": entries}, f)
+    return entries, None
+
+
+def official_tracks():
+    """My tracks → Official: (200, {tracks, error}); the installed ones with the same facts as My tracks → Built."""
+    entries, error = official_catalog()
+    ac = settings.ac_path()
+    mine = [t for t in mytracks.listing(ac) if t.get("official")]
+    return 200, {"tracks": track_facts(ac, official.listing(entries, mine)), "error": error}
+
+
+def official_install(track_id):
+    """Install (or update) the official track track_id in the background (official.install, progress in
+    official_state); not while AC runs (its files may be open), a build runs or another install runs.
+    Returns (HTTP code, response)."""
+    entry = next((e for e in official_catalog()[0] if e["id"] == track_id), None)
+    if entry is None:
+        return 404, {"error": "That track is not in the official list"}
+    if route_race.ac_running():
+        return 409, {"error": "Close Assetto Corsa first: it may be using the track's files"}
+    with lock:
+        if job["state"] in ("running", "stopping"):
+            return 409, {"error": "Not while a build is running"}
+        if official_state["state"] == "downloading":
+            return 409, {"error": "A track is already being installed"}
+        official_state.update(state="downloading", id=track_id, done=0, total=entry.get("download_bytes") or 0, error=None)
+    threading.Thread(target=_official_install, args=(settings.ac_path(), entry), daemon=True).start()
+    return 200, {"ok": True}
+
+
+def _official_install(ac, entry):
+    try:
+        official.install(ac, entry, state=official_state)
+    except Exception as e:      # (any failure: the page shows it; official.install left nothing behind)
+        official_state.update(state="error", error=str(e) if isinstance(e, ValueError) else
+                              "The download stopped (try again)")
+        return
+    official_state["state"] = "done"
 
 
 def race_ini():
@@ -1075,19 +1152,12 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
         elif self.path == "/api/settings":
             self._send(200, settings_view())
         elif self.path == "/api/tracks":
-            ac = settings.ac_path()
-            tracks = mytracks.listing(ac)
-            if tracks:
-                times = personalbest.fastest_by_track(os.path.join(system.documents(ac), "Assetto Corsa"))
-                for track in tracks:
-                    track["build_files"] = has_build_files(track["name"])
-                    if track["kind"] == "route" and not track.get("area_m") and track["kn5_bytes"]:
-                        name = track["name"]
-                        track["ab_timing"] = _has_ab_timing(os.path.join(ac, "content", "tracks", name, name + ".kn5"))
-                    if (best := times.get(track["name"].casefold())) is not None:
-                        model, elapsed = best
-                        track["best_lap"] = {"car": car_name(model), "time_ms": elapsed}
-            self._send(200, {"tracks": tracks, "car": play_car()[1]})
+            self._send(200, {"tracks": track_facts(settings.ac_path(), mytracks.listing(settings.ac_path())),
+                             "car": play_car()[1]})
+        elif self.path == "/api/official":
+            self._send(*official_tracks())
+        elif self.path == "/api/official/progress":
+            self._send(200, official_state)
         elif (selected := re.fullmatch(r"/api/tracks/([a-z0-9_]+)/editor-state", self.path)):
             self._send(200, editor_state(settings.ac_path(), selected[1]), headers={"Cache-Control": "no-store"})
         elif self.path == "/api/cars":
@@ -1385,6 +1455,8 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                 info = mytracks.load(os.path.join(settings.ac_path(), "content", "tracks", name))
                 if info is None:
                     return self._send(404, {"error": "No saved build settings for this track"})
+                if info.get("official"):            # (finished as published: app/official.py)
+                    return self._send(409, {"error": "An official track is not rebuilt"})
                 title = info["title"]
                 mode = {"kind": "circuit", "circuit_source": name} if info.get("kind") == "circuit" else {}
                 edits = info.get("edits") or {}
@@ -1405,6 +1477,8 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                     self._send(*play(generator.slug(body.get("name") or ""), body.get("clock"), body.get("weather"),
                                      body.get("car"), session=body.get("session"), laps=body.get("laps"), ai=body.get("ai"),
                                      grip=body.get("grip")))
+            elif self.path == "/api/official/install":
+                self._send(*official_install(str(body.get("id") or "")))
             elif self.path == "/api/delete":
                 self._send(*delete_track(generator.slug(body.get("name") or "")))
             elif self.path == "/api/cache/clear":

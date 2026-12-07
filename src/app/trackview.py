@@ -40,10 +40,13 @@ def _revision(stat):
 
 
 def kn5_path(ac, name):
-    """The kn5 of the track name in the AC folder ac: its own, the one AC drives."""
+    """The kn5 of the track name in the AC folder ac: its own, the one AC drives. An official track (app/official.py)
+    is finished as published and ships without the Editor's files, so the Editor treats it as not ours."""
     root = os.path.join(ac, "content", "tracks", name)
     path = os.path.join(root, name + ".kn5")
     if not (os.path.exists(os.path.join(root, mytracks.FILE)) and os.path.exists(path)):
+        raise NotOurs(name)
+    if (mytracks.load(root) or {}).get("official"):
         raise NotOurs(name)
     return path
 

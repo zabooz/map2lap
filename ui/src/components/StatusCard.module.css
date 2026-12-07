@@ -67,3 +67,4 @@
 .code { display: flex; flex-direction: column; gap: 7px; flex: none; padding-top: 10px; border-top: 1px solid var(--line); }
 .code label { color: var(--muted); font-size: 12px; }
 .code input { height: 34px; background: var(--panel); }
+.description { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }

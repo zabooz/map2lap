@@ -29,7 +29,7 @@ import furniture  # noqa: E402
 import roadmesh  # noqa: E402
 import server  # noqa: E402
 import server_editor  # noqa: E402
-from app import circuitlap, mapcache, materiallibrary, objectlibrary, mytracks, parkedmodels, settings, system, trackcode, trackedits, updater, version  # noqa: E402
+from app import circuitlap, mapcache, official, materiallibrary, objectlibrary, mytracks, parkedmodels, settings, system, trackcode, trackedits, updater, version  # noqa: E402
 from scenery import cars, treefx  # noqa: E402
 from track import ailinestate, buildscenery, editorinfo, fastlane, kn5, make_track_folder, objectlist, obj_to_kn5, surfaceindex  # noqa: E402
 from track.textures import dds_mipmaps  # noqa: E402
@@ -49,6 +49,7 @@ BUILD_STEP_S = 0.3
 calls = []                  # what the page asked of the stand-ins
 reports = []
 release = {}                # the newest release version.latest answers
+catalog = {"offline": False, "entries": [], "files": {}}     # the official tracks the site lists, their downloads
 stopped = threading.Event()
 ac_open = threading.Event()
 lane_publish = threading.Event()
@@ -411,6 +412,36 @@ def remove_tree(path):
     raise RuntimeError(f"still there: {path}")
 
 
+def official_track(version=1):
+    """An official track as published: Delta Official, zipped in its folder m2l_delta with its official mark, in the
+    catalog with its download served from memory (official._open's stand-in). Its folder is not left in AC."""
+    import hashlib, io, zipfile
+    name = "m2l_delta"
+    root = Path(AC, "content", "tracks", name)
+    installed = root.with_name(".e2e_installed_" + name)
+    if root.exists():                   # (the version installed stays as it is)
+        root.rename(installed)
+    make_track(name, "Delta Official", built=time.time() - 30, north=42.93, with_trees=False)
+    info = json.loads((root / mytracks.FILE).read_text(encoding="utf-8"))
+    info["official"] = {"id": "delta", "version": version}
+    (root / mytracks.FILE).write_text(json.dumps(info), encoding="utf-8")
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as z:
+        for f in sorted(root.rglob("*")):
+            if f.is_file():
+                z.write(f, f.relative_to(root.parent).as_posix())
+    shutil.rmtree(root)
+    if installed.exists():
+        installed.rename(root)
+    raw = stream.getvalue()
+    url = f"{official.DOWNLOADS}delta-v{version}/{name}.zip"
+    catalog["files"] = {url: raw}
+    catalog["entries"] = [{"id": "delta", "folder": name, "version": version, "title": "Delta Official", "kind": "route",
+                           "length_m": 1000.0, "tiles": 2, "kn5_bytes": len(raw), "download_bytes": len(raw),
+                           "description": "A short climb for the tests.", "published": "2026-12-07",
+                           "parts": [{"url": url, "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}]}]
+
+
 def fill():
     """Everything as new: the tracks, a car, the settings."""
     reports.clear()
@@ -432,6 +463,9 @@ def fill():
     make_track("alpha", "Alpha Test", built=now)
     make_track("beta", "Beta Test", built=now - 60)
     make_track("gamma", "Gamma Old", files=False, built=now - 120, track_version="0.0.1", north=42.91)
+    catalog["offline"] = False
+    official_track()
+    server.official_state.update(state="idle", id=None, done=0, total=0, error=None)
     if os.path.exists(settings.FILE):
         os.remove(settings.FILE)
     settings.save({"ac_path": AC, "clean": False, "debug_app": False})
@@ -489,6 +523,14 @@ def stand_ins():
                                   "onlyone": [{"name": "Onlytown, Somewhere, Country, Far", "lat": 47.0, "lon": 11.0}]}.get(q.lower(), [])
     version.latest = lambda fresh=False: dict(release) or {"version": version.VERSION, "url": "https://example.invalid/", "archive": None}
     updater.possible = lambda root=None: False
+    server.OFFICIAL_CATALOG = os.path.join(TMP, "out", "official-catalog.json")
+
+    def fetch_catalog(timeout=10):
+        if catalog["offline"]:
+            raise OSError("offline")
+        return official.parse_catalog({"schema": official.SCHEMA, "tracks": catalog["entries"]})
+    official.fetch_catalog = fetch_catalog
+    official._open = lambda url: __import__("io").BytesIO(catalog["files"][url])
     # Ordinary page tests start with a working patch; installation warnings supply their own local-status responses.
     server.feedback._call = feedback_service
     server.csp.inspect = lambda ac: {"status": "installed", "version": "0.2.11", "build": 3465, "enabled": True}
@@ -524,7 +566,7 @@ def stand_ins():
     server.start_build = start_build
     system.kill_tree = lambda pid: stopped.set()
     server.tidy_interrupted = record("tidy")
-    assert settings.FILE.startswith(TMP) and server.ROOT == TMP and mytracks.ROOT == TMP and materiallibrary.ROOT == TMP
+    assert settings.FILE.startswith(TMP) and server.OFFICIAL_CATALOG.startswith(TMP) and server.ROOT == TMP and mytracks.ROOT == TMP and materiallibrary.ROOT == TMP
 
 
 def start_build(name, title, points, width, area, terrain_cell_m=2, parked_cars=True, tree_spacing_m=0, ground_quality="sd",
@@ -643,6 +685,10 @@ class Handler(server.Handler):
                 shutil.rmtree(os.path.join(TMP, relative), ignore_errors=True)
         elif self.path == "/__test/release":
             release.update(body)
+        elif self.path == "/__test/official":     # (offline: the site unreachable; version: a newer one published)
+            catalog["offline"] = bool(body.get("offline"))
+            if body.get("version"):
+                official_track(body["version"])
         elif self.path == "/__test/rebuild":    # (the track built again: a new file, a new date)
             make_track(body["name"], body["title"], built=time.time() + 100, with_trees=body.get("trees", True), car=body.get("car"), house=body.get("house", False),
                        pole=body.get("pole", False), hill=body.get("hill", False), verge=body.get("verge", False), grass=body.get("grass", False),

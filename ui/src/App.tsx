@@ -16,6 +16,7 @@ import {FeedbackDialog} from "./components/FeedbackDialog";
 import {useFeedback} from "./hooks/useFeedback";
 import {BugIcon, EditorIcon, GearIcon, MultiplayerIcon, MyTracksIcon, NewTrackIcon} from "./components/icons";
 import {MyTracksPane, trackMode, type TrackFilter} from "./components/MyTracksPane";
+import {fmtBytes} from "./format";
 import {NewTrackPane} from "./components/NewTrackPane";
 import {SettingsDialog} from "./components/SettingsDialog";
 import {CardCode, PlayButton, StatusCard} from "./components/StatusCard";
@@ -25,6 +26,7 @@ import {useBuild} from "./hooks/useBuild";
 import {useControls} from "./hooks/useControls";
 import {useCspStatus} from "./hooks/useCspStatus";
 import {useNewTrack, type MapMove} from "./hooks/useNewTrack";
+import {useOfficial} from "./hooks/useOfficial";
 import {usePlay} from "./hooks/usePlay";
 import {useRelease} from "./hooks/useRelease";
 import {useSettings} from "./hooks/useSettings";
@@ -83,6 +85,8 @@ export function App() {
   const [rebuildOptions, setRebuildOptions] = useState<Record<string, Partial<BuildOptions & {width: number}>>>({});
 
   const {tracks, car, reload} = useTracks();
+  const own = tracks.filter(t => !t.official);      // (official ones stand under Official only, never in the Editor)
+  const official = useOfficial(tab === "mine" && group === "official", () => void reload());
   const settings = useSettings();
   const patch = useCspStatus(settings.settings?.ac_ok ? settings.settings.ac_path : null);
   const installation = activeInstallation(installationNotice(settings.settings?.ac_ok, patch.info, patch.error), acknowledgedCspVersion);
@@ -106,14 +110,16 @@ export function App() {
   const acOk = settings.settings?.ac_ok ?? true;       // (an AC folder to install into: without it nothing can be built)
 
   const mine = tab === "mine", {busy, status} = build;
-  const groupTracks = group === "built" ? tracks : [];
+  const groupTracks = group === "built" ? own : official.tracks;
   const query = trackSearch.trim().toLowerCase();
   const shownTracks = groupTracks.filter(t => (trackFilter === "all" || trackMode(t) === trackFilter)
     && (t.title.toLowerCase().includes(query) || t.name.toLowerCase().includes(query)));
   const picked = mine ? shownTracks.find(t => t.name === pickedName) ?? shownTracks[0] : undefined;
   const pickedEditor = useTrackEditorState(picked);
   const pick = picked?.name ?? null;
-  const showBuildOptions = tab === "new" || (!!picked && !picked.edited);
+  const showBuildOptions = tab === "new" || (!!picked && !picked.edited && !picked.official);
+  const pickedOfficial = picked?.official;
+  const installingPicked = official.installing && official.installing.id === pickedOfficial?.id ? official.installing : null;
   const options: BuildOptions = mine ? {terrain_cell_m: picked?.terrain_cell_m ?? 2, parked_cars: picked?.parked_cars ?? true,
     tree_spacing_m: picked?.tree_spacing_m ?? 0, ground_quality: picked?.ground_quality ?? "sd", auto_stitch: picked?.auto_stitch ?? false,
     ...(picked ? rebuildOptions[picked.name] : {})} : track.options;
@@ -126,7 +132,7 @@ export function App() {
     if (mine && picked) setRebuildOptions(old => ({...old, [picked.name]: {...old[picked.name], width: value}}));
     else track.setWidth(value);
   };
-  const editing = tracks.find(t => t.name === editTrack && t.kn5_bytes);      // (deleted meanwhile: none)
+  const editing = own.find(t => t.name === editTrack && t.kn5_bytes);      // (deleted meanwhile: none)
   const shownEditTrack = editing ? editTrack : "";
   const result = ["done", "error", "stopped"].includes(status.state) && showResult;
   const installed = tracks.find(t => t.name === status.result?.name);
@@ -137,6 +143,7 @@ export function App() {
   const pickTrack = (t: Track) => {
     setPickedName(t.name);
     setShowResult(false);
+    if (!t.area && !(t.line ?? t.points).length) return;     // (an official track not installed: no line yet)
     if (!t.area && t.kind === "circuit") {
       const coords = t.line ?? t.points;
       if (coords.length) setMove({kind: "fitCircuit", coords, padding: 40, maxZoom: 16});
@@ -191,13 +198,14 @@ export function App() {
   }, [reload, setEditTrack]);
 
   /** One of our tracks deleted, once asked: the one picked in My tracks or the one open in the Editor. */
-  const deleteTrack = async (gone: {name: string; title: string}) => {
+  const deleteTrack = async (gone: {name: string; title: string; official?: Track["official"]}) => {
     if (!confirm(`Delete “${gone.title}”?\n\nIt is removed from Assetto Corsa. This cannot be undone.`)) return;
     const r = await post("/api/delete", {name: gone.name});
     if (r.error) alert(r.error);
     else {
-      if (pickedName === gone.name) setPickedName(null);
+      if (pickedName === gone.name && !("official" in gone && gone.official)) setPickedName(null);
       void reload();
+      void official.reload();
     }
   };
 
@@ -268,12 +276,12 @@ export function App() {
         </div>
 
         <div ref={panelBody} className={styles.panelBody} data-testid="workspace-panel">
-          <EditorPanel tracks={tracks} choice={shownEditTrack} status={editStatus} hidden={tab !== "edit"} fileRef={setFileHost} savedRef={setSavedHost} toolsRef={setToolsHost} onChoose={setEditTrack} />
+          <EditorPanel tracks={own} choice={shownEditTrack} status={editStatus} hidden={tab !== "edit"} fileRef={setFileHost} savedRef={setSavedHost} toolsRef={setToolsHost} onChoose={setEditTrack} />
 
           <div id="work" className="view" hidden={tab === "edit"}>
             <div className={`${styles.panes}${mine ? ` ${styles.mine}` : ""}`}>
               <NewTrackPane track={track} off={tab !== "new"} busy={busy} onMove={setMove} />
-              {mine && <MyTracksPane tracks={shownTracks} group={group} pick={pick} search={trackSearch} filter={trackFilter}
+              {mine && <MyTracksPane tracks={shownTracks} group={group} pick={pick} search={trackSearch} filter={trackFilter} note={official.note}
                 onFilter={value => { setTrackFilter(value); setShowResult(false); }}
                 onSearch={value => { setTrackSearch(value); setShowResult(false); }}
                 onGroup={value => { setGroup(value); setShowResult(false); }} onPick={pickTrack} />}
@@ -301,7 +309,19 @@ export function App() {
                 <button className={styles.playAct} title={playTitle(picked?.kind)} onClick={() => { if (picked) void startPlay(picked.name, picked.kind, picked.ab_timing); }}
                         disabled={busy || !picked?.kn5_bytes || starting || !acOk}>{starting ? "Starting …" : "▶ Play"}</button>
               )}
-              {picked && !busy && !result && <button type="button" className={styles.delete} disabled={checkingRebuild}
+              {mine && group === "official" && pickedOfficial && (!picked?.kn5_bytes || pickedOfficial.update) && (
+                <button type="button" className={styles.primary} disabled={!!official.installing || busy || !acOk}
+                        title={acOk ? "Download it from Map2Lap's official tracks and put it into Assetto Corsa" : NO_AC}
+                        onClick={() => void official.install(pickedOfficial.id)}>
+                  {installingPicked ? "Installing …" : picked?.kn5_bytes ? `Update to v${pickedOfficial.version}`
+                    : `Install${pickedOfficial.download_bytes ? ` (${fmtBytes(pickedOfficial.download_bytes)})` : ""}`}
+                </button>
+              )}
+              {mine && group === "official" && !!picked?.kn5_bytes && (
+                <button className={styles.playAct} title={playTitle(picked.kind)} onClick={() => void startPlay(picked.name, picked.kind, picked.ab_timing)}
+                        disabled={busy || starting || !acOk || !!installingPicked}>{starting ? "Starting …" : "▶ Play"}</button>
+              )}
+              {picked && !busy && !result && (!picked.official || !!picked.kn5_bytes) && <button type="button" className={styles.delete} disabled={checkingRebuild || !!installingPicked}
                 onClick={() => void deleteTrack(picked)}>Delete track</button>}
             </div>
 
@@ -318,7 +338,9 @@ export function App() {
           <StatusCard status={status} showResult={showResult} tab={tab} mode={track.mode} group={group} picked={picked} repair={pickedEditor?.repair}
                       installed={installed} title={track.title.trim()} selection={track.selection} width={width}
                       options={options} hasTracks={groupTracks.length > 0} version={version}
-                      playButton={playButton} footer={!busy && !result && picked && !picked.edited && (
+                      officialInstalling={installingPicked ? installingPicked.part : undefined}
+                      officialFailed={official.failed && official.failed.id === pickedOfficial?.id ? official.failed.error : null}
+                      playButton={playButton} footer={!busy && !result && picked && !picked.edited && !picked.official && (
             <CardCode code={picked.code ?? ""} />
           )} />
           {showBuildOptions && <BuildLog box={buildLog} text={build.log} started={status.started} />}

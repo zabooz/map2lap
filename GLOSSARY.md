@@ -454,6 +454,11 @@ Map2Lap's CSP app in AC: shows the route metre, marks spots, records drives.
 **Mark**:
 A spot saved from AC by the Track Debug app, with the focused car's telemetry around it and a screenshot (`tools/mark.py` reads it).
 
+**Official track**:
+A finished track the author published, installed from My tracks → Official (`app/official.py`): the folder `m2l_<id>`
+with `"official": {"id", "version"}` in `data/map2lap.json`, the same for every user. Never edited or rebuilt; a newer
+version replaces it whole.
+
 **Comic look**:
 Map2Lap's drawn style: textures painted in code, not photos.
 _Avoid_: toon, cartoon

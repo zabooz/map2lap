@@ -10,6 +10,16 @@ export type TerrainCell = 1 | 2;
 export interface BuildOptions {terrain_cell_m: TerrainCell; parked_cars: boolean; tree_spacing_m: number; ground_quality: "sd" | "hd"; auto_stitch: boolean;}
 export interface BestLap {car: string; time_ms: number;}
 export interface TrackEditorState {draft: number; repair: boolean;}
+/** An official track (My tracks → Official): the catalog's version, the installed one (null: not installed). */
+export interface OfficialInfo {
+  id: string;
+  version: number;
+  installed_version?: number | null;
+  update?: boolean;
+  download_bytes?: number | null;
+  description?: string;
+  published?: string | null;
+}
 
 export interface Track extends Partial<BuildOptions> {
   name: string;
@@ -33,6 +43,7 @@ export interface Track extends Partial<BuildOptions> {
   code?: string;
   best_lap?: BestLap;
   ab_timing?: boolean;
+  official?: OfficialInfo;   // an official track: finished as published, never edited or rebuilt
 }
 
 export type TrackBuildOptions = Pick<Track, keyof BuildOptions | "width">;
