@@ -14,8 +14,7 @@ test("install, roll once, then launch the assigned AC session without an admin o
   await page.goto("/");
   await page.getByRole("button", {name: "Multiplayer", exact: true}).click();
   const controls = page.getByTestId("workspace-panel");
-  const details = page.getByRole("complementary", {name: "Race details"});
-  await expect(details.getByText("Registration closes in")).toBeVisible();
+  await expect(controls.getByText("Registration closes in")).toBeVisible();
   await expect(page.locator(".leaflet-container")).toBeVisible();
   await controls.getByRole("button", {name: "Install race track"}).click();
   await page.getByRole("button", {name: "Roll & enter race"}).click();
@@ -26,6 +25,7 @@ test("install, roll once, then launch the assigned AC session without an admin o
   expect(JSON.stringify(await (await page.request.get("/api/multiplayer")).json())).not.toContain("private-e2e-ticket");
   await page.getByRole("button", {name:"Join in Assetto Corsa"}).click();
   await expect.poll(backend.calls).toContainEqual(["online","203.0.113.42","m2l_delta","car_a"]);
+  await expect.poll(backend.calls).toContainEqual(["race weather","2","autumn",true]);
   await expect(page.getByText("Assetto Corsa launched")).toBeVisible();
   await backend.post("/__test/ac-running", {running:false});
 });

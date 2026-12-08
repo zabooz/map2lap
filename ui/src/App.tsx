@@ -285,7 +285,7 @@ export function App() {
           <EditorPanel tracks={own} choice={shownEditTrack} status={editStatus} hidden={tab !== "edit"} fileRef={setFileHost} savedRef={setSavedHost} toolsRef={setToolsHost} onChoose={setEditTrack} />
 
           {tab === "multiplayer" && <Multiplayer acOk={acOk} settings={() => openInstallation("ac")}
-            details={raceDetails} onTrack={showRaceTrack} trackTitle={raceTrack?.title} />}
+            details={raceDetails} onTrack={showRaceTrack} localTrack={raceTrack} />}
           <div id="work" className="view" hidden={tab === "edit" || tab === "multiplayer"}>
             <div className={`${styles.panes}${mine ? ` ${styles.mine}` : ""}`}>
               <NewTrackPane track={track} off={tab !== "new"} busy={busy} onMove={setMove} />

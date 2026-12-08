@@ -93,11 +93,13 @@ def has_car(ac, model):
 def player_view(value, ac, name):
     """Enrich public grid data with local content availability. Never expose a join secret."""
     result = {k: value.get(k) for k in ("round_id", "track", "track_version", "cars", "grid_size",
-                                         "scheduled_ms", "server_time_ms", "entries", "entry", "preparing", "removed")}
+                                         "scheduled_ms", "server_time_ms", "entries", "entry", "preparing", "removed",
+                                         "track_info", "record", "conditions", "car_names")}
     result.update(driver=name, installed=installed(ac, value["track"], value["track_version"]),
                   installed_cars=[c for c in value["cars"] if has_car(ac, c)], join=None)
     if ticket := value.get("join"):
-        result["join"] = {k: ticket.get(k) for k in ("race_id", "slot", "track", "track_version", "car", "name", "start_at_ms")}
+        result["join"] = {k: ticket.get(k) for k in ("race_id", "slot", "track", "track_version", "car", "name", "start_at_ms",
+                                                      "track_info", "record", "conditions", "starting_grid")}
         result["join"].update(installed=installed(ac, ticket["track"], ticket.get("track_version")),
                               car_installed=has_car(ac, ticket["car"]))
     return result
@@ -124,8 +126,9 @@ def _write(path, data):
         name.unlink(missing_ok=True)
 
 
-def prepare(path, ticket, skin):
+def prepare(path, ticket, skin, *, effects=True):
     """Save the offline session before atomically installing the site's AC connection details."""
+    from app import weather
     fields = ("car", "track", "name", "host", "password")
     if any(not isinstance(ticket.get(k), str) or not ticket[k] or any(ord(c) < 32 for c in ticket[k]) for k in fields):
         raise Refused("The site returned an invalid race entry.")
@@ -147,6 +150,8 @@ def prepare(path, ticket, skin):
         ini["RACE"].update(TRACK=ticket["track"], CONFIG_TRACK="", MODEL=ticket["car"], MODEL_CONFIG="", SKIN=skin, CARS="1")
         ini["CAR_0"] = dict(MODEL="-", SKIN=skin, DRIVER_NAME=ticket["name"])
         ini["SESSION_0"] = dict(NAME="Race", TYPE="3", LAPS="1", SPAWN_SET="START")
+        weather.apply_session(ini, weather.parse(ticket.get("conditions") or {}))
+        ini["LIGHTING"]["__MAP2LAP_WEATHER_EFFECTS"] = str(int(effects))
         ini["REMOTE"] = dict(ACTIVE="1", SERVER_IP=ticket["host"], SERVER_PORT=str(ticket["port"]),
                              NAME=ticket["name"], TEAM="", GUID="", REQUESTED_CAR=ticket["car"], PASSWORD=ticket["password"])
         for section in ("REPLAY", "BENCHMARK", "RESTART", "__PREVIEW_GENERATION"):

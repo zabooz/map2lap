@@ -2,16 +2,19 @@ import {useEffect, useState} from "react";
 import {createPortal} from "react-dom";
 import {get, post} from "../api";
 import shell from "../App.module.css";
-import card from "./StatusCard.module.css";
+import type {Track as InstalledTrack} from "../types";
+import {RaceGridPanel, RaceTrackPanel, type RaceFacts, type GridPlace} from "./RacePanels";
 import styles from "./Multiplayer.module.css";
 
 interface Seat {name: string; roll: number; car?: string}
-interface Track {track: string; track_version: number | null; installed: boolean}
-interface Ticket extends Track {race_id: string; slot: number; start_at_ms: number; car: string; car_installed: boolean; name: string}
+interface Track extends RaceFacts {track_version: number | null; installed: boolean}
+interface Frozen extends RaceFacts {race_id: string; slot: number; car: string; starting_grid?: GridPlace[]}
+interface Ticket extends Frozen {installed: boolean; start_at_ms: number; car_installed: boolean; name: string}
 interface Grid extends Track {
   round_id: string; server_time_ms: number; scheduled_ms: number | null; grid_size: number; driver: string;
   cars: string[]; installed_cars: string[]; entries: Seat[]; entry: Seat | null; join: Ticket | null;
-  preparing: {race_id: string; slot: number; track: string; car: string} | null;
+  car_names?: Record<string,string>;
+  preparing: Frozen | null;
   launch_pending: boolean;
   removed: boolean;
   install_progress: {state: string; id: string | null; done: number; total: number; error: string | null};
@@ -21,11 +24,10 @@ function remaining(ms: number) {
   const seconds = Math.max(0, Math.ceil(ms / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
-const title = (folder: string) => folder.replace(/^m2l_/, "").replaceAll("_", " ");
 
 /** Public races from the site. Only the local Python process reads the AC ticket. */
-export function Multiplayer({acOk, settings, details, onTrack, trackTitle}: {
-  acOk: boolean; settings: () => void; details: HTMLElement | null; onTrack: (name: string) => void; trackTitle?: string;
+export function Multiplayer({acOk, settings, details, onTrack, localTrack}: {
+  acOk: boolean; settings: () => void; details: HTMLElement | null; onTrack: (name: string) => void; localTrack?: InstalledTrack;
 }) {
   const [grid, setGrid] = useState<Grid | null>(null);
   const [car, setCar] = useState("");
@@ -78,35 +80,28 @@ export function Multiplayer({acOk, settings, details, onTrack, trackTitle}: {
   const installing = progress?.state === "downloading";
   const installError = progress?.id === track?.track.replace(/^m2l_/, "") && progress?.state === "error" ? progress.error : "";
   const blocked = working || offline || installing;
+  const frozen = ticket ?? grid?.preparing;
+  const rows = frozen ? frozen.starting_grid ?? [] :
+    (grid?.entries ?? []).map((seat, i): GridPlace => ({position: i + 1, name: seat.name, kind: "player"}));
 
   return <section className={styles.controls} aria-label="Multiplayer">
     <header className={styles.head}><h2>Multiplayer</h2>
       <button type="button" onClick={() => setRefresh(v => v + 1)} disabled={working}>Refresh</button></header>
     {offline && <p role="status" className={styles.notice}>Race service unavailable. Reconnecting…</p>}
     {!grid || !track ? <p>{offline ? "Check your internet connection." : "Reading the next grid…"}</p> : <>
-      {details && createPortal(<>
-        <article className={card.card}><div className={card.content}>
-          <div className={card.top}><span className={`${card.badge} ${ticket ? card.ok : card.run}`}>
-            {ticket ? "Your grid is ready" : grid.preparing ? "Your race" : "Next grid"}</span>
-            <span className={card.time}>{track.track_version ? `Official · v${track.track_version}` : "Official track"}</span></div>
-          <h2 className={card.title}>{trackTitle || title(grid.preparing?.track ?? track.track)}</h2>
-          <dl className={card.stats}><div><dt>{ticket ? "Green in" : grid.preparing ? "Server status" : "Registration closes in"}</dt>
-            <dd>{grid.preparing ? "Loading grid" : deadline ? remaining(deadline - now) : "Manual start"}</dd></div></dl>
-        </div></article>
-        <section className={card.card}><div className={card.content}>
-          <div className={card.top}><h2 className={card.title}>Next race entries</h2>
-            <span className={card.time}>{grid.entries.length} / {grid.grid_size}</span></div>
-          {grid.entries.length ? <ol className={styles.list}>{grid.entries.map((seat, i) => <li key={i}>
-            <span>{seat.name}</span><strong>{seat.roll}</strong></li>)}</ol> : <p className={styles.note}>No players entered yet.</p>}
-        </div></section>
-      </>, details)}
+      <RaceTrackPanel race={frozen ?? grid} local={localTrack} stage={ticket ? "Your grid is ready" : frozen ? "Your race" : "Next grid"}
+        clockLabel={ticket ? "Green in" : frozen ? "Server status" : "Registration closes in"}
+        clock={frozen && !ticket ? "Loading grid" : deadline ? remaining(deadline - now) : "Manual start"} />
+      {details && createPortal(<RaceGridPanel rows={rows} frozen={!!frozen} capacity={grid.grid_size}
+        record={(frozen ?? grid).record} />, details)}
         <section className={styles.entry}><h3>Your entry</h3><p>{ticket?.name || grid.driver}</p>
-          {ticket ? <p>Grid #{ticket.slot} · <strong>{ticket.car}</strong></p> : grid.preparing ? <p>Assigned car: {grid.preparing.car}</p> :
+          {ticket ? <p>Grid #{ticket.slot} · <strong>{grid.car_names?.[ticket.car] ?? ticket.car}</strong></p> :
+            grid.preparing ? <p>Assigned car: {grid.car_names?.[grid.preparing.car] ?? grid.preparing.car}</p> :
             <label className={styles.label}>Car<select value={selected} disabled={blocked || !!grid.entry}
                 onChange={event => setCar(event.target.value)}>
               {!selected && <option value="">No eligible car installed</option>}
               {grid.cars.map(model => <option key={model} value={model} disabled={!grid.installed_cars.includes(model)}>
-                {model}{grid.installed_cars.includes(model) ? "" : " · not installed"}</option>)}</select></label>}
+                {grid.car_names?.[model] ?? model}{grid.installed_cars.includes(model) ? "" : " · not installed"}</option>)}</select></label>}
           <div className={shell.actions}>
           {!acOk ? <button onClick={settings}>Set Assetto Corsa folder</button>
             : grid.preparing ? <p className={styles.entered}>Grid #{grid.preparing.slot}. Your join button will appear here.</p>

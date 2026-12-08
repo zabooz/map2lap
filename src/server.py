@@ -640,6 +640,7 @@ def join_multiplayer(race_id):
             raise multiplayer.Refused("Start Steam and sign in, then try again.")
         if not system.WIN and not system.proton(str(ac)):
             raise multiplayer.Refused("Drive once in Assetto Corsa via Steam so Map2Lap can find Proton.")
+        asked = time.monotonic()
         next_race = multiplayer.request()
         ticket = next_race.get("join")
         if not ticket or ticket["race_id"] != race_id or ticket["start_at_ms"] <= next_race["server_time_ms"]:
@@ -650,15 +651,25 @@ def join_multiplayer(race_id):
             raise multiplayer.Refused("The assigned car is not installed.")
         skins = _car_skins(str(ac), ticket["car"])
         path = Path(race_ini())
+        effects = settings.load()["weather_effects"]
+        conditions = weather.parse(ticket.get("conditions") or {})
         with lock:
             if error := _play_blocker():
                 raise multiplayer.Refused(error)
             if official_state["state"] == "downloading":
                 raise multiplayer.Refused("Wait until the track installation finishes.")
-            multiplayer.prepare(path, ticket, skins[0] if skins else "")
+            try:
+                with trackcopy.alone():
+                    weather.install_track(ac / "content/tracks" / ticket["track"], conditions, effects=effects)
+                    weather.install_controller(ac)
+            except trackcopy.Busy:
+                raise multiplayer.Refused("Wait for the Editor save before starting this race.") from None
+            if (time.monotonic() - asked) * 1000 >= ticket["start_at_ms"] - next_race["server_time_ms"]:
+                raise multiplayer.Refused("The race has started. Enter the next grid.")
+            multiplayer.prepare(path, ticket, skins[0] if skins else "", effects=effects)
             try:
                 multiplayer.watch(path)
-                system.start_ac(str(ac), weather_effects=False)
+                system.start_ac(str(ac), weather_effects=effects)
             except Exception:
                 multiplayer.restore(path)
                 raise

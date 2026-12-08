@@ -552,6 +552,7 @@ def stand_ins():
         if mp_grid.get("closed") and entry:
             ticket = dict(race_id="round-1", slot=3, track="m2l_delta", track_version=1,
                           car=entry["car"], name=entry["name"], host="203.0.113.42", port=9600,
+                          conditions={**server.weather.DEFAULT, "kind":"rain", "intensity":"heavy", "season":"autumn"},
                           start_at_ms=now+90000, password="private-e2e-ticket")
         return dict(round_id="round-2" if ticket else "round-1", track="m2l_delta",track_version=1,
                     cars=["car_a"],grid_size=12,scheduled_ms=now+900000,server_time_ms=now,
@@ -578,6 +579,8 @@ def stand_ins():
         ini = server.multiplayer._ini(Path(server.race_ini()).read_bytes())
         if ini.get("REMOTE","ACTIVE",fallback="0") == "1":
             calls.append(["online",ini.get("REMOTE","SERVER_IP"),ini.get("RACE","TRACK"),ini.get("REMOTE","REQUESTED_CAR")])
+            calls.append(["race weather",ini["LIGHTING"]["__CM_WEATHER_TYPE"],ini["LIGHTING"]["__MAP2LAP_SEASON"],
+                          Path(AC, "extension/weather-controllers/map2lap/controller.lua").is_file()])
     system.start_ac = start_ac
     calculate = server.ailanejobs.compute
     def lane_worker(*args):

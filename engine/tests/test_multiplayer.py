@@ -10,6 +10,32 @@ from app import multiplayer
 
 
 class MultiplayerTest(unittest.TestCase):
+    def test_track_conditions_belong_to_the_joined_race_not_the_next_grid(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "race.ini"
+            path.write_bytes(b"[TEMPERATURE]\nAMBIENT=40\n")
+            wet = {"kind": "rain", "intensity": "heavy", "season": "autumn", "airTemperature": 9,
+                   "roadTemperature": 12, "windSpeed": 25, "windDirection": 90, "fog": True}
+            info = {"title": "Hill climb", "length_m": 7300, "kind": "route"}
+            ticket = dict(race_id="current", track="m2l_hill", track_version=2, car="bmw",
+                          name="Driver", password="race-password", host="203.0.113.42", port=9600,
+                          conditions=wet, track_info=info)
+            draft = dict(track="m2l_other", track_version=1, cars=["bmw"], conditions={"kind": "dry"},
+                         track_info={"title": "Other"}, join=ticket)
+            view = multiplayer.player_view(draft, Path(root), "Driver")
+            self.assertEqual(view["join"]["track_info"], info)
+            self.assertEqual(view["join"]["conditions"]["season"], "autumn")
+            self.assertEqual(view["conditions"]["kind"], "dry")
+            multiplayer.prepare(path, ticket, "skin")
+            ini = configparser.ConfigParser()
+            ini.read(path)
+            self.assertEqual(ini["LIGHTING"]["__MAP2LAP_SEASON"], "autumn")
+            self.assertEqual(ini["LIGHTING"]["__CM_WEATHER_TYPE"], "2")
+            self.assertEqual(ini["TEMPERATURE"]["AMBIENT"], "9")
+            self.assertEqual(ini["WIND"]["DIRECTION_DEG"], "270")
+            multiplayer.restore(path)
+            self.assertEqual(path.read_bytes(), b"[TEMPERATURE]\nAMBIENT=40\n")
+
     def test_join_only_changes_drive_temporarily(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "race.ini"
