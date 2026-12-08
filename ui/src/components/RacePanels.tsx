@@ -1,5 +1,5 @@
 import {fmtBytes, fmtLap, fmtSize} from "../format";
-import {fmtGap, type LiveRace} from "./liveRace";
+import {gapLabel, type LiveRace} from "./liveRace";
 import type {Mode, Track} from "../types";
 import {DEFAULT_WEATHER, type WeatherOptions} from "../editor/scene/weather";
 import card from "./StatusCard.module.css";
@@ -73,16 +73,15 @@ export function RaceGridPanel({rows, frozen, capacity, record}: {
   </>;
 }
 
-/** The race that runs now: each car's place, name and gap to the car ahead (a finisher: its race time). */
+/** The race that runs now: each car's place, name and gap to the car ahead (the leader once finished: its race time;
+ * a retired car: DNF). */
 export function LiveRacePanel({race}: {race: LiveRace}) {
   return <section className={card.card} aria-label="Live race"><div className={card.content}>
     <div className={card.top}><h2 className={card.title}>Live</h2>
       <span className={card.time}>{race.state === "waiting" ? "On the grid" : `${race.cars.length} cars`}</span></div>
     <ol className={styles.list}>{race.cars.map(car => <li key={car.slot} value={car.place}>
       <span className={styles.place}>{car.place}</span><span>{car.name}{car.kind === "ai" && <small> AI</small>}</span>
-      <span className={styles.gap}>{car.total_ms != null && car.place === 1 ? fmtLap(car.total_ms)
-        : car.place === 1 ? "Leader" : fmtGap(car.gap_ahead_ms)}</span>
+      <span className={styles.gap}>{gapLabel(car)}</span>
     </li>)}</ol>
-    <p className={styles.note}>Gap to the car ahead.</p>
   </div></section>;
 }

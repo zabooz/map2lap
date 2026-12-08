@@ -8,7 +8,7 @@ import {circuitLine, longitudeNear} from "../circuitLongitude";
 import type {MapMove, NewTrack, Point} from "../hooks/useNewTrack";
 import type {Box, LatLon, Tab, Track} from "../types";
 import {arrowsAlong} from "./lapArrows";
-import type {LiveCar} from "./liveRace";
+import type {LiveCar, LiveTrail} from "./liveRace";
 import styles from "./TrackMap.module.css";
 
 const VIEW_KEY = "map2lap.view";
@@ -210,25 +210,66 @@ function Picked({track: t}: {track: Track}) {
   return <Polyline positions={coords} interactive={false} pathOptions={{color: ROUTE_COLOR, weight: 4}} />;
 }
 
-/** A car of the live race: its place in a dot, the player's in the route colour, the AI's grey; its name on hover. */
+/** A car of the live race: its place in a dot, the player's in the route colour, the AI's grey. Pure. */
 const carIcon = (place: number, kind: LiveCar["kind"]) => L.divIcon({
   className: `${styles.car} ${kind === "player" ? styles.player : styles.ai}`, iconSize: [22, 22],
   html: `<span>${place}</span>`,
 });
 
-/** The cars of the live race where they are now, the leader on top. */
-function LiveCars({cars}: {cars: LiveCar[]}) {
-  return <>{cars.map(car => car.at && (
-    <Marker key={car.slot} position={car.at} icon={carIcon(car.place, car.kind)} zIndexOffset={1000 - car.place}
-            keyboard={false}>
-      <Tooltip direction="top" offset={[0, -12]}>{car.name}</Tooltip>
-    </Marker>
-  ))}</>;
+/** A live car's marker and the place and kind its icon shows. */
+interface CarMarker {marker: L.Marker; icon: string}
+
+/** The cars of the live race, the leader on top, its name on hover. Leaflet markers kept outside React: `cars` (the
+ * newest view, four a second) adds and removes them and sets their icons; every animation frame moves them to where
+ * `trail` glides them. A car without a place in the newest view (`at` null) has no marker. */
+function LiveCars({cars, trail}: {cars: LiveCar[]; trail: LiveTrail}) {
+  const map = useMap();
+  const markers = useRef(new Map<number, CarMarker>());
+  useEffect(() => {
+    const shown = markers.current;
+    for (const car of cars) {
+      if (!car.at) continue;
+      const icon = `${car.place}:${car.kind}`;
+      let one = shown.get(car.slot);
+      if (!one) {
+        one = {marker: L.marker(car.at, {keyboard: false, icon: carIcon(car.place, car.kind)})
+          .bindTooltip("", {direction: "top", offset: [0, -12]}).addTo(map), icon};
+        shown.set(car.slot, one);
+      } else if (one.icon !== icon) {
+        one.marker.setIcon(carIcon(car.place, car.kind));
+        one.icon = icon;
+      }
+      // the name as text: Leaflet takes a string as HTML, and players choose their names
+      const name = document.createElement("span");
+      name.textContent = car.name;
+      one.marker.setTooltipContent(name).setZIndexOffset(1000 - car.place);
+    }
+    for (const [slot, one] of shown) {
+      if (!cars.some(car => car.slot === slot && car.at)) { one.marker.remove(); shown.delete(slot); }
+    }
+  }, [cars, map]);
+  useEffect(() => {
+    const shown = markers.current;
+    let frame = requestAnimationFrame(function step() {
+      const at = trail.at(Date.now());
+      for (const [slot, one] of shown) {
+        const here = at.get(slot);
+        if (here) one.marker.setLatLng(here);
+      }
+      frame = requestAnimationFrame(step);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [trail]);
+  useEffect(() => {
+    const shown = markers.current;
+    return () => { for (const one of shown.values()) one.marker.remove(); shown.clear(); };
+  }, [map]);
+  return null;
 }
 
 /** The map (worldCopyJump: dragged around the earth it stays on the real one, its clicks' longitudes within -180 .. 180). */
-export function TrackMap({tab, track, picked, move, cars}: {tab: Tab; track: NewTrack; picked: Track | undefined;
-                                                            move: MapMove | null; cars?: LiveCar[]}) {
+export function TrackMap({tab, track, picked, move, cars, trail}: {tab: Tab; track: NewTrack; picked: Track | undefined;
+                                                            move: MapMove | null; cars?: LiveCar[]; trail: LiveTrail}) {
   const [first] = useState(savedView);
   return (
     <MapContainer className={styles.map} center={first.center} zoom={first.zoom} worldCopyJump>
@@ -238,7 +279,7 @@ export function TrackMap({tab, track, picked, move, cars}: {tab: Tab; track: New
       {tab === "new" && track.mode !== "area" && <Route track={track} />}
       {tab === "new" && track.mode === "area" && <Area track={track} />}
       {(tab === "mine" || tab === "multiplayer") && picked && <Picked track={picked} />}
-      {tab === "multiplayer" && cars && <LiveCars cars={cars} />}
+      {tab === "multiplayer" && cars && <LiveCars cars={cars} trail={trail} />}
     </MapContainer>
   );
 }

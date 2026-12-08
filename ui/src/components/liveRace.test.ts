@@ -1,5 +1,5 @@
 import {expect, test} from "bun:test";
-import {fmtGap, livePollMs} from "./liveRace";
+import {fmtGap, gapLabel, glide, LiveTrail, type LiveCar, type LiveRace} from "./liveRace";
 
 test("a gap reads as seconds with a tenth, past a minute with minutes", () => {
   expect(fmtGap(500)).toBe("+0.5 s");
@@ -8,9 +8,48 @@ test("a gap reads as seconds with a tenth, past a minute with minutes", () => {
   expect(fmtGap(null)).toBe("—");
 });
 
-test("a running race is asked for twice a second, otherwise every few seconds", () => {
-  expect(livePollMs("racing")).toBe(500);
-  expect(livePollMs("waiting")).toBe(500);
-  expect(livePollMs("idle")).toBe(3000);
-  expect(livePollMs(undefined)).toBe(3000);
+test("each row shows the leader, a finisher's time, a retired car as DNF, else its gap", () => {
+  const car: LiveCar = {slot: 0, place: 2, name: "AI 2", kind: "ai", at: null, heading_deg: null, progress_m: 5,
+    gap_ahead_ms: 314_000, gap_leader_ms: 315_000, total_ms: null};
+  expect(gapLabel({...car, place: 1})).toBe("Leader");
+  expect(gapLabel({...car, place: 1, total_ms: 61_500})).toBe("1:01.500");
+  expect(gapLabel({...car, retired: true, gap_ahead_ms: null})).toBe("DNF");
+  expect(gapLabel({...car, gap_ahead_ms: 1800})).toBe("+1.8 s");
+});
+
+const car: LiveCar = {slot: 0, place: 1, name: "A", kind: "ai", at: null, heading_deg: null, progress_m: null,
+  gap_ahead_ms: null, gap_leader_ms: null, total_ms: null};
+const view = (time: number, ...cars: Partial<LiveCar>[]): LiveRace =>
+  ({state: "racing", server_time_ms: time, cars: cars.map(c => ({...car, ...c}))});
+
+test("a car glides between the two views around the time shown", () => {
+  // 0.0001° of latitude is about 11 m: 11 m in 250 ms is 44 m/s, driving
+  const frames = [view(1000, {at: [47, 12]}), view(1250, {at: [47.0001, 12]})];
+  expect(glide(frames, 1125).get(0)![0]).toBeCloseTo(47.00005, 7);
+  expect(glide(frames, 900).get(0)).toEqual([47, 12]);
+  expect(glide(frames, 2000).get(0)).toEqual([47.0001, 12]);
+});
+
+test("a car moved further than any car drives (into its pit box) jumps instead of gliding across the map", () => {
+  const frames = [view(1000, {at: [47, 12]}), view(1250, {at: [47.01, 12]})];
+  expect(glide(frames, 1200).get(0)).toEqual([47, 12]);
+  expect(glide(frames, 1250).get(0)).toEqual([47.01, 12]);
+});
+
+test("a car new on the road shows where it is, a car off the road is not shown", () => {
+  const frames = [view(1000, {slot: 0, at: [47, 12]}), view(1250, {slot: 0, at: null}, {slot: 1, at: [46, 11]})];
+  const at = glide(frames, 1100);
+  expect(at.has(0)).toBe(false);
+  expect(at.get(1)).toEqual([46, 11]);
+});
+
+test("the trail shows a moment behind the newest view, on the server's clock", () => {
+  const trail = new LiveTrail();
+  // the server's clock runs 5 s ahead of the browser's; each view arrives 20 ms after it was made
+  trail.push(view(10_000, {at: [47, 12]}), 5_020);
+  trail.push(view(10_250, {at: [47.0001, 12]}), 5_270);
+  const shown = trail.at(5_270 + 350 - 125)!.get(0)![0];
+  expect(shown).toBeCloseTo(47.00005, 7);
+  trail.clear();
+  expect(trail.at(5_270).size).toBe(0);
 });

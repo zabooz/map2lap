@@ -92,7 +92,7 @@ export function App() {
   const [raceTrackName, setRaceTrackName] = useState("");
   const [raceDetails, setRaceDetails] = useState<HTMLElement | null>(null);
   const raceTrack = tracks.find(t => t.name === raceTrackName);
-  const live = useLiveRace(tab === "multiplayer");
+  const {live, trail} = useLiveRace(tab === "multiplayer");
   const showRaceTrack = useCallback((name: string) => { setRaceTrackName(name); void reload(); }, [reload]);
   const own = tracks.filter(t => !t.official);      // (official ones stand under Official only, never in the Editor)
   const official = useOfficial(tab === "mine" && group === "official", () => void reload());
@@ -343,7 +343,7 @@ export function App() {
       <main className={`${styles.main} ${tab !== "edit" ? styles.withDetails : ""}`} inert={settingsOpen}>
         <div className={styles.mapSpace}>
           <TrackMap tab={tab} track={track} picked={tab === "multiplayer" ? raceTrack : picked} move={move}
-                    cars={isOn(live) ? live.cars : undefined} />
+                    cars={isOn(live) ? live.cars : undefined} trail={trail} />
           {hint && <div data-testid="map-hint" className={styles.hint}>{hint}</div>}
         </div>
         {tab === "multiplayer" && <aside ref={setRaceDetails} className={styles.details} aria-label="Race details" />}

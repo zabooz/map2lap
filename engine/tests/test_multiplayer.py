@@ -1,4 +1,5 @@
 import configparser
+import json
 import sys
 import tempfile
 import unittest
@@ -58,6 +59,22 @@ class MultiplayerTest(unittest.TestCase):
         self.assertIsNone(gone["at"])
         self.assertEqual([c["place"] for c in view["cars"]], [1, 2, 3])
         self.assertEqual(multiplayer.live_view({**race, "anchor": None})["cars"][0]["at"], None)
+
+    def test_the_live_stream_turns_each_event_into_a_map_view_and_a_comment_into_none(self):
+        car = dict(slot=0, place=1, name="Lea", kind="player", position=[0.0, 0.0, 0.0])
+        race = dict(state="racing", anchor=[47.0, 12.0], cars=[car])
+        lines = [b"data: " + json.dumps(race).encode() + b"\n", b"\n", b": unavailable\n", b"\n",
+                 b"data: " + json.dumps({**race, "state": "idle", "cars": []}).encode() + b"\n", b"\n"]
+        views = list(multiplayer.live_events(lines))
+        self.assertEqual(len(views), 3)
+        self.assertAlmostEqual(views[0]["cars"][0]["at"][0], 47.0, places=6)
+        self.assertIsNone(views[1])
+        self.assertEqual(views[2]["state"], "idle")
+
+    def test_a_retired_car_is_marked_out_of_the_race(self):
+        car = dict(slot=0, place=1, name="AI 2", kind="ai", position=None, retired=True)
+        view = multiplayer.live_view(dict(state="racing", anchor=None, cars=[car, {**car, "slot": 1, "retired": False}]))
+        self.assertEqual([c["retired"] for c in view["cars"]], [True, False])
 
     def test_join_only_changes_drive_temporarily(self):
         with tempfile.TemporaryDirectory() as folder:

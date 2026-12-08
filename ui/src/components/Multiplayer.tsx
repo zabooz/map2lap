@@ -90,10 +90,11 @@ export function Multiplayer({acOk, settings, details, onTrack, localTrack, live}
     <header className={styles.head}><h2>Multiplayer</h2></header>
     {offline && <p role="status" className={styles.notice}>Race service unavailable. Reconnecting…</p>}
     {!grid || !track ? <p>{offline ? "Check your internet connection." : "Reading the next grid…"}</p> : <>
-      <RaceTrackPanel race={frozen ?? grid} local={localTrack} stage={ticket ? "Your grid is ready" : frozen ? "Your race" : "Next grid"}
-        clockLabel={ticket ? "Green in" : frozen ? "Server status" : "Registration closes in"}
-        clock={frozen && !ticket ? "Loading grid" : deadline ? remaining(deadline - now) : "Manual start"} />
-      {details && createPortal(<>{isOn(live) && <LiveRacePanel race={live} />}
+      {details && createPortal(<>
+        <RaceTrackPanel race={frozen ?? grid} local={localTrack} stage={ticket ? "Your grid is ready" : frozen ? "Your race" : "Next grid"}
+          clockLabel={ticket ? "Green in" : frozen ? "Server status" : "Registration closes in"}
+          clock={frozen && !ticket ? "Loading grid" : deadline ? remaining(deadline - now) : "Manual start"} />
+        {isOn(live) && <LiveRacePanel race={live} />}
         <RaceGridPanel rows={rows} frozen={!!frozen} capacity={grid.grid_size} record={(frozen ?? grid).record} /></>, details)}
         <section className={styles.entry}><h3>Your entry</h3><p>{ticket?.name || grid.driver}</p>
           {ticket ? <p>Grid #{ticket.slot} · <strong>{grid.car_names?.[ticket.car] ?? ticket.car}</strong></p> :

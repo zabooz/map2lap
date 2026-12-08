@@ -1183,14 +1183,36 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
         except (ValueError, KeyError, TypeError, OSError):
             return self._send(400, {"error": "Could not prepare the race. Check the track and AC settings."}, headers=headers)
 
+    def _live_stream(self):
+        """GET /api/multiplayer/live: the site's live race stream passed on to the page as Server-Sent Events, each
+        view put on the map (multiplayer.live_view). Always 200: a browser's EventSource gives up for good on an error
+        status, but connects again after a closed stream. So when the site cannot be reached or the stream stalls,
+        the page gets `: unavailable` and the stream ends; the page's EventSource asks again after `retry` ms."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.close_connection = True
+        try:
+            self.end_headers()
+            self.wfile.write(b"retry: 1000\n\n")
+            events = multiplayer.live_stream()
+            try:
+                for view in events:
+                    self.wfile.write(b": unavailable\n\n" if view is None else
+                                     b"data: " + json.dumps(view, ensure_ascii=False).encode("utf-8") + b"\n\n")
+            except (multiplayer.Refused, OSError, ValueError):
+                self.wfile.write(b": unavailable\n\n")
+            finally:
+                events.close()
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            pass                            # the page closed the stream (left the Multiplayer workspace)
+
     def do_GET(self):
         if self.path == "/api/multiplayer":
             return self._multiplayer("next")
         if self.path == "/api/multiplayer/live":
-            try:
-                return self._send(200, multiplayer.live_view(multiplayer.request("live")), headers={"Cache-Control": "no-store"})
-            except multiplayer.Refused as exc:
-                return self._send(exc.status, {"error": str(exc)}, headers={"Cache-Control": "no-store"})
+            return self._live_stream()
         if self.path in ("/api/feedback", "/api/feedback?open=1"):
             return self._feedback()
         lane = re.fullmatch(r"/api/editor/([a-z0-9_]+)/ai-line/progress", self.path)

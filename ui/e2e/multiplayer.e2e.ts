@@ -31,11 +31,13 @@ test("install, roll once, then launch the assigned AC session without an admin o
 
 test("spectators see the running race live: cars on the map and places with their gaps", async ({page}) => {
   const car = {kind:"ai", heading_deg:90, progress_m:300, gap_leader_ms:null, total_ms:null};
-  await page.route("**/api/multiplayer/live", r => r.fulfill({json:{state:"racing", race_id:"r1", track:"m2l_delta",
+  // the stream as the local server sends it: one view, then the stream ends and the page's EventSource asks again
+  await page.route("**/api/multiplayer/live", r => r.fulfill({contentType:"text/event-stream", body:`retry: 1000\n\ndata: ${
+    JSON.stringify({state:"racing", race_id:"r1", track:"m2l_delta",
     track_version:1, start_at_ms:Date.now()-60000, server_time_ms:Date.now(), cars:[
       {...car, slot:4, place:1, name:"Lea", kind:"player", at:[47.001, 11.001], gap_ahead_ms:null},
       {...car, slot:0, place:2, name:"AI 0", at:[47.0, 11.0], gap_ahead_ms:1849, gap_leader_ms:1849},
-      {...car, slot:1, place:3, name:"AI 1", at:null, gap_ahead_ms:null, gap_leader_ms:null}]}}));
+      {...car, slot:1, place:3, name:"AI 1", at:null, gap_ahead_ms:null, gap_leader_ms:null}]})}\n\n`}));
   await page.goto("/");
   await page.getByTestId("nav-multiplayer").click();
   await expect(page.getByRole("button", {name: "Refresh", exact: true})).toHaveCount(0);

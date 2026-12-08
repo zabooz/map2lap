@@ -26,17 +26,21 @@ class Refused(Exception):
         self.status = status
 
 
-def request(path="next", fields=None):
-    """Authenticated request to the race site; never forward credentials on redirects."""
+def _site(path, fields=None):
+    """The authenticated request for the race site's `/api/races/<path>`; never forwards credentials on redirects."""
     base = os.environ.get("MAP2LAP_RACES_URL", feedback.BASE_URL).rstrip("/")
     req = urllib.request.Request(f"{base}/api/races/{path}", headers={"User-Agent": version.USER_AGENT})
     req.add_unredirected_header("Authorization", "Bearer " + feedback.installation_key())
     if fields is not None:
         req.add_header("Content-Type", "application/json")
         req.data = json.dumps(fields).encode()
+    return req
+
+
+def _open(req, timeout):
+    """The site's response to `req`; Refused with the site's message or 503 when it cannot be reached."""
     try:
-        with urllib.request.urlopen(req, timeout=12) as response:
-            return json.load(response)
+        return urllib.request.urlopen(req, timeout=timeout)
     except urllib.error.HTTPError as exc:
         try:
             message = json.load(exc).get("error")
@@ -47,12 +51,52 @@ def request(path="next", fields=None):
         raise Refused("Race service unavailable. Check your internet connection.", 503) from exc
 
 
-LIVE_CAR = ("slot", "place", "name", "kind", "heading_deg", "progress_m", "gap_ahead_ms", "gap_leader_ms", "total_ms")
+def request(path="next", fields=None):
+    """Authenticated request to the race site, its JSON answer."""
+    with _open(_site(path, fields), 12) as response:
+        try:
+            return json.load(response)
+        except (ValueError, OSError) as exc:
+            raise Refused("Race service unavailable. Check your internet connection.", 503) from exc
+
+
+# The site sends a view every 250 ms, or a comment every few seconds when the race server does not answer; a stream
+# silent this long has stalled (a lost connection), and the page connects again.
+LIVE_SILENT_S = 15
+
+
+def live_stream():
+    """The site's live race stream (`GET /api/races/live`, Server-Sent Events) as `live_events`; Refused when it
+    cannot be opened. Close the returned generator to close the connection."""
+    response = _open(_site("live"), LIVE_SILENT_S)
+    try:
+        yield from live_events(response)
+    finally:
+        response.close()
+
+
+def live_events(lines):
+    """Each event of a Server-Sent Events stream (`lines`: bytes lines) as the page's view of it (`live_view`), each
+    comment (the site's keep-alive) as None. Pure."""
+    data = []
+    for raw in lines:
+        line = raw.decode("utf-8").rstrip("\r\n")
+        if line.startswith(":"):
+            yield None
+        elif line.startswith("data:"):
+            data.append(line[5:].removeprefix(" "))
+        elif not line and data:
+            yield live_view(json.loads("\n".join(data)))
+            data = []
+
+
+LIVE_CAR = ("slot", "place", "name", "kind", "heading_deg", "progress_m", "gap_ahead_ms", "gap_leader_ms", "total_ms",
+            "retired")
 
 
 def live_view(race):
-    """The site's live race (GET /api/races/live) for the page: each car's AC position (metres, x east, z south of
-    the track's anchor) as "at": [lat, lon] on the map, None without a position or anchor. Pure."""
+    """One view of the site's live race stream (GET /api/races/live) for the page: each car's AC position (metres,
+    x east, z south of the track's anchor) as "at": [lat, lon] on the map, None without a position or anchor. Pure."""
     cars = [car for car in race.get("cars") or [] if isinstance(car, dict)]
     anchor, frame = race.get("anchor"), None
     if isinstance(anchor, list) and len(anchor) == 2:

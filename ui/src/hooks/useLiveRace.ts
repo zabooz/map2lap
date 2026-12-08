@@ -1,24 +1,35 @@
 import {useEffect, useState} from "react";
-import {get} from "../api";
-import {livePollMs, type LiveRace} from "../components/liveRace";
+import {LiveTrail, type LiveRace} from "../components/liveRace";
 
-/** The race that runs now while `active` (the Multiplayer workspace is open), asked for as often as livePollMs says;
- * null when inactive or the race service does not answer. */
-export function useLiveRace(active: boolean): LiveRace | null {
+/** No view for this long, ms: the race is gone from view (the race server or the site does not answer). The site
+ * sends a view every 250 ms; a race server that does not answer holds it up to 4 s (the site's timeout), so a single
+ * failed read does not empty the map. */
+const STALE_MS = 6000;
+
+/** The race that runs now while `active` (the Multiplayer workspace is open), from the stream of
+ * GET /api/multiplayer/live: `live` is the newest view (places, names, gaps; null when inactive or nothing arrived
+ * for STALE_MS), `trail` the views to glide the cars on the map between. The browser's EventSource connects again by
+ * itself after the stream ends. */
+export function useLiveRace(active: boolean): {live: LiveRace | null; trail: LiveTrail} {
   const [live, setLive] = useState<LiveRace | null>(null);
+  const [trail] = useState(() => new LiveTrail());
   useEffect(() => {
     if (!active) return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function read() {
-      const next = await get<LiveRace & {error?: string}>("/api/multiplayer/live", controller.signal);
-      if (controller.signal.aborted) return;
-      const ok = next && !next.error && Array.isArray(next.cars) ? next : null;
-      setLive(ok);
-      timer = setTimeout(() => void read(), livePollMs(ok?.state));
-    }
-    void read();
-    return () => { controller.abort(); clearTimeout(timer); setLive(null); };
-  }, [active]);
-  return active ? live : null;
+    const source = new EventSource("/api/multiplayer/live");
+    let stale: ReturnType<typeof setTimeout>;
+    const fresh = () => {
+      clearTimeout(stale);
+      stale = setTimeout(() => { trail.clear(); setLive(null); }, STALE_MS);
+    };
+    source.onmessage = event => {
+      let next: LiveRace;
+      try { next = JSON.parse(event.data); } catch { return; }
+      if (!Array.isArray(next?.cars)) return;
+      trail.push(next, Date.now());
+      setLive(next);
+      fresh();
+    };
+    return () => { source.close(); clearTimeout(stale); trail.clear(); setLive(null); };
+  }, [active, trail]);
+  return {live: active ? live : null, trail};
 }
