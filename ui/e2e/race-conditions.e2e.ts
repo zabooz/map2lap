@@ -21,7 +21,7 @@ test("the next grid stands on the left with its rolls, the current race on the r
     await expect(right.getByText(fact,{exact:true})).toBeVisible();
   }
   await expect(right.getByText("Green in")).toBeVisible();
-  await expect(right.getByText("Your race")).toBeVisible();
+  await expect(right.getByText("Current race")).toBeVisible();
   const left = page.getByTestId("workspace-panel");
   await expect(left.getByRole("heading",{name:"Next valley"})).toBeVisible();
   await expect(left.getByText("6:40.000 · Next driver",{exact:true})).toBeVisible();

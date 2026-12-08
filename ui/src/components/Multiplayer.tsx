@@ -100,7 +100,6 @@ export function Multiplayer({acOk, settings, details, onTrack, localTrack, live}
   const installing = progress?.state === "downloading";
   const installError = progress?.id === track?.track.replace(/^m2l_/, "") && progress?.state === "error" ? progress.error : "";
   const blocked = working || offline || installing;
-  const frozen = ticket ?? grid?.preparing;
   const current = grid?.current;
   const [clockLabel, clockValue] = current ? raceClock(current, now) : ["", ""];
 
@@ -109,7 +108,7 @@ export function Multiplayer({acOk, settings, details, onTrack, localTrack, live}
     {offline && <p role="status" className={styles.notice}>Race service unavailable. Reconnecting…</p>}
     {!grid || !track ? <p>{offline ? "Check your internet connection." : "Reading the next grid…"}</p> : <>
       {details && current && createPortal(<>
-        <RaceTrackPanel race={current} local={localTrack} stage={frozen?.race_id === current.race_id ? "Your race" : "Current race"}
+        <RaceTrackPanel race={current} local={localTrack} stage="Current race"
           clockLabel={clockLabel} clock={clockValue} />
         {isOn(live) && <LiveRacePanel race={live} />}</>, details)}
       <RaceTrackPanel race={grid} local={localTrack} stage="Next grid" clockLabel="Registration closes in"
