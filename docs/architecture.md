@@ -84,6 +84,8 @@ from the Map2Lap site's `GET /api/tracks`, which lists only what the admin activ
   `GET /api/official/progress`. Play and Delete track are the built tracks' own.
 - Finished as published: `mytracks.listing` never marks an official track old, `trackview.kn5_path` treats it as not
   ours (so every Editor route refuses it; it ships without the Editor's files) and `/api/rebuild` refuses it.
+- Publishing is a developer step: `tools/publish_track.py` packs an installed track as `m2l_<id>`, refuses what may not
+  be given away and uploads the release only after a yes (the design's Publishing).
 - Page: `ui/src/hooks/useOfficial.ts` reads the list each time the Official tab is shown; `StatusCard`'s
   `OfficialTrack` shows install state and progress. `ui/e2e/server.py` serves a small official track from memory.
 

@@ -121,21 +121,22 @@ app repo, because of the updater).
    staged download.
 5. Delete track works as for built tracks.
 
-### Publishing (`tools/publish_track.py <installed track> --id <id> [--description …]`)
+### Publishing (`tools/publish_track.py <installed track> --id <id> [--title T --version N --description D] [--upload]`)
 
-**Not built yet.** Heiligenblut Short v1 was packed by hand along these steps (zip 68 % of the folder: 571 MB for
-845 MB). The tool is to refuse, saying why, when:
-- the track has an unsaved draft (`out/edits/<track>.json`) — publish only what was saved;
-- it uses imported models or materials (anything in its model/paint snapshots that is not a shipped
-  `assets/library` package or a built-in object);
-- any file contains a personal path or name (user home, user name, the machine's absolute paths);
-- AC holds the track.
+Built (Heiligenblut Short v1 was still packed by hand along the same steps: zip 68 % of the folder). It refuses, saying
+why, when:
+- the Editor has unsaved changes for the track (`trackedits.changes`) — publish only what was saved;
+- its model or paint snapshots hold anything that is neither built in nor a shipped `assets/library` package;
+- any file contains a user folder's path (`C:\Users\…`, `/home/…`, `/Users/…`) or this machine's home, checkout or AC
+  folder, in UTF-8 or UTF-16;
+- AC is running, or the track is an official one already.
 
-Then: copy the folder into a staging folder, drop `data/map2lap_objects.json`, `data/map2lap_editor/`,
-`data/map2lap_paints/`, `data/map2lap_models/`, rewrite `data/map2lap.json` (add `official`, drop `edits`), add
-`ATTRIBUTION.txt`, zip, split below 2 GiB, hash, show a summary and **ask before uploading** (it is public). Upload with
-`gh release create` to `zabooz/map2lap-tracks` with `track.json` beside the zip; then release it on the site's
-admin page.
+Then: copy the folder into `out/official/<id>-v<version>/stage/`, drop `data/map2lap_objects.json`, `data/map2lap_editor/`,
+`data/map2lap_paints/`, `data/map2lap_models/` and what Play added (`models.ini`, `map2lap_dnf.kn5`, `*.backup`), rename the
+kn5 to `m2l_<id>.kn5`, rewrite `data/map2lap.json` (add `official`, drop `edits`, the title) and `ui/ui_track.json`'s name,
+add `ATTRIBUTION.txt`, zip (split into `.zip.001`, … when above 2,000,000,000 bytes) and write `track.json`. Only with
+`--upload` does it **ask before uploading** (the repo is public) and run `gh release create` on `zabooz/map2lap-tracks`; then
+activate or release it on the site's admin page.
 
 ### Page
 
@@ -148,9 +149,9 @@ admin page.
 
 - Whether `extension/`'s Play-time rewrites or `dnfparking`'s `surfaces.ini` change matter for AC server checksums in
   multiplayer; untested. If so, report it, do not invent a fix.
-- The disk-space refusal and download cancellation (Install, above) and `tools/publish_track.py` with its refusals.
+- The disk-space refusal and download cancellation (Install, above).
 - A track not installed has no line on the map: `track.json` carries no points.
 - Untested on a real install: the 544 MB Heiligenblut Short download into AC on Windows, and driving it afterwards.
 
 How it is built: [architecture.md](../../architecture.md#official-tracks). Tests: `engine/tests/test_official.py`,
-`engine/tests/test_server_official.py`, `ui/e2e/official.e2e.ts`.
+`engine/tests/test_server_official.py`, `ui/e2e/official.e2e.ts`, `engine/tests/test_publish_track.py`.
