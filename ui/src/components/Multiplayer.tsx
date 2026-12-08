@@ -1,11 +1,15 @@
-import {useEffect, useState} from "react";
+import {lazy, Suspense, useEffect, useState} from "react";
 import {createPortal} from "react-dom";
 import {get, post} from "../api";
 import shell from "../App.module.css";
 import type {Track as InstalledTrack} from "../types";
 import {isOn, type LiveRace} from "./liveRace";
 import {LiveRacePanel, RaceGridPanel, RaceTrackPanel, type RaceFacts, type GridPlace} from "./RacePanels";
+import type {Qualified} from "./QualifyingDialog";
 import styles from "./Multiplayer.module.css";
+
+// (the dice need three.js: loaded with the dialog, so the tab itself stays light)
+const QualifyingDialog = lazy(() => import("./QualifyingDialog").then(m => ({default: m.QualifyingDialog})));
 
 interface Seat {name: string; roll: number; car?: string}
 interface Track extends RaceFacts {track_version: number | null; installed: boolean}
@@ -59,6 +63,7 @@ export function Multiplayer({acOk, settings, details, onTrack, localTrack, live}
   const [refresh, setRefresh] = useState(0);
   const [clock, setClock] = useState(() => Date.now());
   const [offset, setOffset] = useState(0);
+  const [qualifying, setQualifying] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -83,7 +88,7 @@ export function Multiplayer({acOk, settings, details, onTrack, localTrack, live}
     return () => {controller.abort(); clearTimeout(timer); clearInterval(tick);};
   }, [refresh, onTrack]);
 
-  const action = async (kind: "join" | "roll" | "leave" | "install", body: object) => {
+  const action = async (kind: "join" | "leave" | "install", body: object) => {
     setWorking(true); setIssue("");
     try {
       const answer = await post(`/api/multiplayer/${kind}`, body);
@@ -91,6 +96,16 @@ export function Multiplayer({acOk, settings, details, onTrack, localTrack, live}
       else if (kind === "join") setLaunched(grid?.join?.race_id ?? "");
       setRefresh(v => v + 1);
     } finally { setWorking(false); }
+  };
+  /** The one roll of this round, for the dialog: the site's roll and the starting place it gives now. */
+  const qualify = async (round: Grid, car: string): Promise<Qualified> => {
+    const answer = await post<Grid>("/api/multiplayer/roll",
+      {round_id: round.round_id, track: round.track, track_version: round.track_version, car});
+    setRefresh(v => v + 1);
+    const entry = answer.entry;
+    if (answer.error || !entry) return {error: answer.error || "The race service sent no roll. Refresh the grid."};
+    const place = answer.starting_grid?.find(row => row.kind === "player" && row.name === entry.name)?.position ?? null;
+    return {roll: entry.roll, place};
   };
   const now = clock + offset;
   const ticket = grid?.join && grid.join.start_at_ms > now ? grid.join : null;
@@ -133,15 +148,17 @@ export function Multiplayer({acOk, settings, details, onTrack, localTrack, live}
               {grid.launch_pending || launched === ticket.race_id ? "Assetto Corsa launched" : working ? "Starting…" : ticket.car_installed ? "Join in Assetto Corsa" : "Install the assigned car"}</button>
             : grid.entry ? <p className={styles.entered}>Entered · rolled {grid.entry.roll}. Join here when the grid closes.</p>
             : grid.removed ? <p role="status">Out of this round. You can enter the next race.</p>
-            : <button className={shell.primary} disabled={blocked || !selected || !grid.scheduled_ms || grid.scheduled_ms <= now || grid.entries.length >= grid.grid_size} onClick={() =>
-              void action("roll", {round_id: grid.round_id, track: grid.track, track_version: grid.track_version, car: selected})}>
-                {working ? "Entering…" : !grid.scheduled_ms ? "Registration paused" : grid.entries.length >= grid.grid_size ? "Grid full" : "Roll & enter race"}</button>}
+            : <button className={shell.primary} disabled={blocked || !selected || !grid.scheduled_ms || grid.scheduled_ms <= now || grid.entries.length >= grid.grid_size}
+              onClick={() => setQualifying(true)}>
+                {!grid.scheduled_ms ? "Registration paused" : grid.entries.length >= grid.grid_size ? "Grid full" : "Qualifying"}</button>}
           {grid.entry && <button type="button" disabled={working || offline || !grid.scheduled_ms || grid.scheduled_ms <= now}
             title="Give up your place and roll for this round" onClick={() => void action("leave", {round_id: grid.round_id})}>Leave queue</button>}
           </div>
           {(issue || installError) && <p className={styles.notice} role="alert">{issue || installError}</p>}
-          <p className={styles.note}>One roll per driver. Higher rolls start ahead; the earlier entry wins a tie.</p>
         </section>
+      {qualifying && <Suspense fallback={null}>
+        <QualifyingDialog car={grid.car_names?.[selected] ?? selected} onRoll={() => qualify(grid, selected)}
+          onClose={() => setQualifying(false)} /></Suspense>}
     </>}
   </section>;
 }

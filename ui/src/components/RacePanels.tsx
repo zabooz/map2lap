@@ -62,7 +62,6 @@ export function RaceGridPanel({rows, frozen, players, capacity}: {
   return <section className={card.card} aria-label="Starting grid"><div className={card.content}>
     <div className={card.top}><h2 className={card.title}>Starting grid</h2>
       <span className={card.time}>{frozen ? `${rows.length} slots` : `${players} / ${capacity} players`}</span></div>
-    {!frozen && <p className={styles.note}>Provisional until registration closes.</p>}
     {rows.length ? <ol className={styles.list}>{rows.map(row => <li key={row.position} value={row.position}>
       <span className={styles.place}>{row.position}</span><span>{row.name}{row.kind === "ai" && <small> AI</small>}</span>
       <span className={styles.gap} title="Roll">{row.roll}</span>

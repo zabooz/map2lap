@@ -559,6 +559,8 @@ def stand_ins():
         return dict(round_id="round-2" if ticket else "round-1", track="m2l_delta",track_version=1,
                     cars=["car_a"],grid_size=12,scheduled_ms=now+900000,server_time_ms=now,
                     entries=[entry] if entry and not ticket else [],entry=None if ticket else entry,
+                    starting_grid=[dict(position=1, name=entry["name"], kind="player", roll=entry["roll"])]
+                    if entry and not ticket else [],
                     removed=mp_grid.get("removed", False),join=ticket)
     server.multiplayer.request = multiplayer_service
     server.multiplayer.driver = lambda path: "Test Driver"
