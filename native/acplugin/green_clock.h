@@ -31,8 +31,10 @@ static bool change_timer(unsigned char *base, bool enable) {
                                enable ? green_clock : tick_clock, sizeof(tick_clock));
 }
 
+// Online too: on Map2Lap's race server AC's own clock would still start at each car's start
+// gate. Other tracks stay stock, online and offline (the track gate).
 static const wchar_t *green_gate(void) {
-    return race_gate(false);
+    return race_gate(false, true);
 }
 
 static const wchar_t *green_start(unsigned char *base) {

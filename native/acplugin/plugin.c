@@ -173,12 +173,14 @@ static bool race_ini(wchar_t ini[320]) {
            append(ini, 320, L"\\Assetto Corsa\\cfg\\race.ini");
 }
 
-static const wchar_t *race_gate(bool allow_circuit) {
+/* A Race session on a Map2Lap track (a Route; also a Circuit with allow_circuit), not a replay.
+   allow_online: also on a race server, where the client's own clock still times the player. */
+static const wchar_t *race_gate(bool allow_circuit, bool allow_online) {
     wchar_t ini[320];
     if (!race_ini(ini)) return L"off: race.ini";
     if (!setting(ini, L"SESSION_0", L"TYPE", L"3")) return L"off: session";
     if (!allow_circuit && !one_lap(ini)) return L"off: laps";
-    if (!setting(ini, L"REMOTE", L"ACTIVE", L"0")) return L"off: remote";
+    if (!allow_online && !setting(ini, L"REMOTE", L"ACTIVE", L"0")) return L"off: remote";
     if (!setting(ini, L"REPLAY", L"ACTIVE", L"0")) return L"off: replay";
     return track_metadata(ini, allow_circuit) ? NULL : L"off: track";
 }

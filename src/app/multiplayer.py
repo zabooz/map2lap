@@ -221,6 +221,8 @@ def prepare(path, ticket, skin, *, effects=True):
         ini["LIGHTING"]["__MAP2LAP_WEATHER_EFFECTS"] = str(int(effects))
         ini["REMOTE"] = dict(ACTIVE="1", SERVER_IP=ticket["host"], SERVER_PORT=str(ticket["port"]),
                              NAME=ticket["name"], TEAM="", GUID="", REQUESTED_CAR=ticket["car"], PASSWORD=ticket["password"])
+        if not ini.has_section("REPLAY"):
+            ini.add_section("REPLAY")  # map2lap.dll times from the green light only with ACTIVE=0 written
         for section in ("REPLAY", "BENCHMARK", "RESTART", "__PREVIEW_GENERATION"):
             if ini.has_section(section):
                 ini[section]["ACTIVE"] = "0"

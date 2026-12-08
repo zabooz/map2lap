@@ -130,9 +130,14 @@ int main(int argc, char **argv) {
     type=L"1"; inactive();
     assert(acpGetName(pending) && wcsstr(pending,L"rollover=off: session"));
     type=L"3";
-    remote=L"1"; inactive();
-    assert(acpGetName(pending) && wcsstr(pending,L"rollover=off: remote"));
-    remote=L""; inactive(); remote=L"0";
+    // Online the green clock times a Map2Lap route as offline; the AI features stay offline-only.
+    remote=L"1";
+    assert(acpGetName(pending) && wcsstr(pending,L"green=pending"));
+    assert(wcsstr(pending,L"rollover=off: remote") && wcsstr(pending,L"spacing=off: remote"));
+    missing_file=true; inactive(); missing_file=false;  // other tracks stay stock online too
+    laps=race_laps=L"2"; inactive(); laps=race_laps=L"1";
+    remote=L""; assert(acpGetName(pending) && wcsstr(pending,L"rollover=off: remote"));
+    remote=L"0";
     replay=L"1"; inactive();
     assert(acpGetName(pending) && wcsstr(pending,L"rollover=off: replay"));
     replay=L"0";

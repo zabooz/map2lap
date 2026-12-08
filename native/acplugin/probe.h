@@ -160,7 +160,7 @@ static void probe_log_cars(void) {
 
 static const wchar_t *probe_gate(void) {
     wchar_t ini[320];
-    const wchar_t *reason = race_gate(true);
+    const wchar_t *reason = race_gate(true, false);
     if (reason) return reason;
     if (!race_ini(ini) || !setting(ini, L"MAP2LAP_PROBE", L"ACTIVE", L"1")) return L"off: not requested";
     return NULL;

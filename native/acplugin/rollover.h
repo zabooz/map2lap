@@ -38,7 +38,7 @@ static void spawn_or_retire(unsigned char *avatar, const void *matrix, const Spa
     ((void (*)(void *, const void *))(rollover_base + FORCE_POSITION))(avatar, matrix);
 }
 
-static const wchar_t *rollover_gate(void) { return race_gate(true); }
+static const wchar_t *rollover_gate(void) { return race_gate(true, false); }
 
 static const wchar_t *rollover_start(unsigned char *base) {
     static const unsigned char recovery[] = {0xe8,0xe5,0xec,0xff,0xff};

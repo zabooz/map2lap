@@ -666,6 +666,10 @@ def join_multiplayer(race_id):
                 raise multiplayer.Refused("Wait for the Editor save before starting this race.") from None
             if (time.monotonic() - asked) * 1000 >= ticket["start_at_ms"] - next_race["server_time_ms"]:
                 raise multiplayer.Refused("The race has started. Enter the next grid.")
+            try:
+                acplugin.install(ac)  # its green clock times the server's Map2Lap route as offline
+            except (OSError, UnicodeError) as error:
+                print(f"AC timing plugin could not be installed: {error}", flush=True)
             multiplayer.prepare(path, ticket, skins[0] if skins else "", effects=effects)
             try:
                 multiplayer.watch(path)

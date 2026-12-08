@@ -100,6 +100,8 @@ class MultiplayerTest(unittest.TestCase):
             self.assertEqual(live["REMOTE"]["password"], ticket["password"])
             self.assertEqual(live["REMOTE"]["active"], "1")
             self.assertEqual(live["RACE"]["track"], "m2l_test")
+            # map2lap.dll's green clock needs it explicit, and this session has no [REPLAY] yet
+            self.assertEqual(live["REPLAY"]["active"], "0")
             multiplayer.restore(path)
             self.assertEqual(path.read_bytes(), original)
             multiplayer.prepare(path, ticket, "LUK")

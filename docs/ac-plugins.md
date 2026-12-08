@@ -62,8 +62,12 @@ Activation requires all of the following conditions.
 - `[RACE] TRACK` names one track folder under `content/tracks` beside the running game. Its
   `data/map2lap.json` is a readable JSON object. A Route can omit `kind` (older builds) or set it to
   `"route"`. Its top-level `area` is absent or null. Circuit, Area and malformed metadata close the gate.
-- `[SESSION_0] TYPE=3`, `[REMOTE] ACTIVE=0` and `[REPLAY] ACTIVE=0` are explicit. At least one of
+- `[SESSION_0] TYPE=3` and `[REPLAY] ACTIVE=0` are explicit. At least one of
   `[SESSION_0] LAPS` and `[RACE] RACE_LAPS` must be present and every supplied count must be `1`.
+- Offline and online alike (`[REMOTE] ACTIVE` is not read): on a race server AC's own clock would still
+  start at each car's start gate. Only Map2Lap Routes are touched, so other tracks stay stock online too.
+  The multiplayer join installs the DLL as Play does and writes `[REPLAY] ACTIVE=0`. Whether
+  `startTimeMS` is the race server's green light in an online session is not yet measured in AC.
 - The loaded `acs.exe` matches the supported PE header offset, timestamp, image size and CodeView GUID
   and age. The 476-byte `TimeTransponder::step` fingerprint and the original 25 CLOCK bytes must match.
 
@@ -90,8 +94,9 @@ differences were 8.55 ms and 9.60 ms respectively, measured from the interpolate
 the first finish flag with one counted lap. Play also installed a missing DLL and launched an 18-opponent
 Race with the correct finish order and a maximum difference of 11.51 ms. In a stock Magione Race, a
 Drau Hotlap and a two-lap Drau Race,
-all 476 timer bytes matched the original after initialization. The simulated host also exercises online,
-replay, conflicting counts, differing image/code bytes, a failed write, rollback and shutdown.
+all 476 timer bytes matched the original after initialization. The simulated host also exercises online
+(green pending, the AI features off), replay, conflicting counts, differing image/code bytes, a failed
+write, rollback and shutdown.
 
 ### AI retirement on rollover recovery
 

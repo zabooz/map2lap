@@ -75,7 +75,7 @@ static bool spacing_value(const wchar_t *ini, const SpacingSite *site, float *ou
 static const wchar_t *spacing_gate(void) {
     wchar_t ini[320];
     float v;
-    const wchar_t *reason = race_gate(true);
+    const wchar_t *reason = race_gate(true, false);
     if (reason) return reason;
     if (!race_ini(ini)) return L"off: race.ini";
     for (size_t i = 0; i < COUNT(spacing_sites); ++i)

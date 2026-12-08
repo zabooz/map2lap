@@ -113,6 +113,33 @@ class LaunchTest(unittest.TestCase):
                 self.assertEqual(dll.read_bytes(), b'old')
                 self.assertEqual(ini.read_bytes(), FOREIGN)
 
+    def test_multiplayer_join_installs_and_a_failed_update_still_drives(self):
+        """The green clock times a race server's Map2Lap route too: a player who never raced offline needs the DLL."""
+        import server
+        from app import multiplayer, system, weather
+        (self.play.ac / 'acs.exe').write_bytes(b'')
+        ticket = dict(race_id='round-1', host='127.0.0.1', port=9600, car='car', name='Driver', track='one',
+                      password='test-password', start_at_ms=60_000)
+        for failure in (None, PermissionError('busy file')):
+            with self.subTest(failure=failure), \
+                    patch.object(server.settings, 'ac_path', return_value=str(self.play.ac)), \
+                    patch.object(server, '_play_blocker', return_value=None), \
+                    patch.object(server, 'race_ini', return_value=str(self.play.race)), \
+                    patch.object(server, '_car_skins', return_value=[]), \
+                    patch.object(system, 'ensure_steam', return_value=True), \
+                    patch.object(system, 'proton', return_value='proton'), \
+                    patch.object(system, 'start_ac') as launch, \
+                    patch.object(multiplayer, 'request', return_value={'join': ticket, 'server_time_ms': 0}), \
+                    patch.object(multiplayer, 'installed', return_value=True), \
+                    patch.object(multiplayer, 'has_car', return_value=True), \
+                    patch.object(multiplayer, 'watch'), \
+                    patch.object(weather, 'install_track'), patch.object(weather, 'install_controller'), \
+                    patch('app.acplugin.install', side_effect=failure) as install:
+                self.assertEqual({'ok': True}, server.join_multiplayer('round-1'))
+                install.assert_called_once_with(self.play.ac)
+                self.assertTrue(launch.called)
+                multiplayer.restore(self.play.race)
+
 
 class ArtifactTest(unittest.TestCase):
     def test_win64_unwind_table_for_recovery_caller_check(self):
