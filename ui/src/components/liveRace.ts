@@ -34,6 +34,18 @@ export function gapLabel(car: LiveCar) {
   return fmtGap(car.gap_ahead_ms);
 }
 
+/** One place of a finished race as the race server reported it to the site (`current.results` of the next grid view):
+ * DNF with `total_ms` null, finishers before every DNF. */
+export interface RaceResult {position: number; name: string; kind: "player" | "ai"; car: string; total_ms: number | null}
+
+/** What a result row shows on the right: the winner's race time, a finisher's gap to the winner (`winnerMs`), "DNF".
+ * Pure. */
+export function resultLabel(row: RaceResult, winnerMs: number | null) {
+  if (row.total_ms == null) return "DNF";
+  if (row.position === 1 || winnerMs == null) return fmtLap(row.total_ms);
+  return fmtGap(row.total_ms - winnerMs);
+}
+
 /** How far behind the newest view the map shows the cars, ms: the site sends a view every 250 ms, plus 100 ms for
  * views delayed on the way, so the next view is almost always there when a car glides on to it. */
 export const GLIDE_DELAY_MS = 350;

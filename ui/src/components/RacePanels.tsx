@@ -1,5 +1,5 @@
 import {fmtBytes, fmtLap, fmtSize} from "../format";
-import {gapLabel, type LiveRace} from "./liveRace";
+import {gapLabel, resultLabel, type LiveRace, type RaceResult} from "./liveRace";
 import type {Mode, Track} from "../types";
 import {DEFAULT_WEATHER, type WeatherOptions} from "../editor/scene/weather";
 import card from "./StatusCard.module.css";
@@ -78,6 +78,20 @@ export function LiveRacePanel({race}: {race: LiveRace}) {
     <ol className={styles.list}>{race.cars.map(car => <li key={car.slot} value={car.place}>
       <span className={styles.place}>{car.place}</span><span>{car.name}{car.kind === "ai" && <small> AI</small>}</span>
       <span className={styles.gap}>{gapLabel(car)}</span>
+    </li>)}</ol>
+  </div></section>;
+}
+
+/** A finished race's classification as the race server reported it: place, name and the winner's time or the gap to
+ * the winner (DNF). It stays until the next grid freezes and its race takes the right panel. */
+export function RaceResultsPanel({results}: {results: RaceResult[]}) {
+  const winner = results[0]?.total_ms ?? null;
+  return <section className={card.card} aria-label="Race results"><div className={card.content}>
+    <div className={card.top}><h2 className={card.title}>Results</h2>
+      <span className={card.time}>{results.length} cars</span></div>
+    <ol className={styles.list}>{results.map(row => <li key={row.position} value={row.position}>
+      <span className={styles.place}>{row.position}</span><span>{row.name}{row.kind === "ai" && <small> AI</small>}</span>
+      <span className={styles.gap}>{resultLabel(row, winner)}</span>
     </li>)}</ol>
   </div></section>;
 }

@@ -3,8 +3,8 @@ import {createPortal} from "react-dom";
 import {get, post} from "../api";
 import shell from "../App.module.css";
 import type {Track as InstalledTrack} from "../types";
-import {isOn, type LiveRace} from "./liveRace";
-import {LiveRacePanel, RaceGridPanel, RaceTrackPanel, type RaceFacts, type GridPlace} from "./RacePanels";
+import {isOn, type LiveRace, type RaceResult} from "./liveRace";
+import {LiveRacePanel, RaceGridPanel, RaceResultsPanel, RaceTrackPanel, type RaceFacts, type GridPlace} from "./RacePanels";
 import type {Qualified} from "./QualifyingDialog";
 import styles from "./Multiplayer.module.css";
 
@@ -18,6 +18,8 @@ interface Ticket extends Frozen {installed: boolean; start_at_ms: number; car_in
 /** The latest frozen race, for every viewer, until the next one freezes. */
 interface Current extends RaceFacts {
   race_id: string; phase: "loading" | "waiting" | "racing" | "finished" | "failed"; start_at_ms: number | null;
+  /** The classification once the race server reported it; null before. */
+  results?: RaceResult[] | null;
 }
 interface Grid extends Track {
   round_id: string; server_time_ms: number; scheduled_ms: number | null; grid_size: number; driver: string;
@@ -125,7 +127,8 @@ export function Multiplayer({acOk, settings, details, onTrack, localTrack, live}
       {details && current && createPortal(<>
         <RaceTrackPanel race={current} local={localTrack} stage="Current race"
           clockLabel={clockLabel} clock={clockValue} />
-        {isOn(live) && <LiveRacePanel race={live} />}</>, details)}
+        {current.results?.length ? <RaceResultsPanel results={current.results} />
+          : isOn(live) && <LiveRacePanel race={live} />}</>, details)}
       <RaceTrackPanel race={grid} local={localTrack} stage="Next grid" clockLabel="Registration closes in"
         clock={grid.scheduled_ms ? remaining(grid.scheduled_ms - now) : "Manual start"} />
       <RaceGridPanel rows={grid.starting_grid ?? []} frozen={false} players={grid.entries.length} capacity={grid.grid_size} />

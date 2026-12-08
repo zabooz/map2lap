@@ -1,5 +1,5 @@
 import {expect, test} from "bun:test";
-import {fmtGap, gapLabel, glide, LiveTrail, type LiveCar, type LiveRace} from "./liveRace";
+import {fmtGap, gapLabel, glide, LiveTrail, resultLabel, type LiveCar, type LiveRace} from "./liveRace";
 
 test("a gap reads as seconds with a tenth, past a minute with minutes", () => {
   expect(fmtGap(500)).toBe("+0.5 s");
@@ -15,6 +15,13 @@ test("each row shows the leader, a finisher's time, a retired car as DNF, else i
   expect(gapLabel({...car, place: 1, total_ms: 61_500})).toBe("1:01.500");
   expect(gapLabel({...car, retired: true, gap_ahead_ms: null})).toBe("DNF");
   expect(gapLabel({...car, gap_ahead_ms: 1800})).toBe("+1.8 s");
+});
+
+test("a result shows the winner's race time, a finisher's gap to the winner, a DNF as DNF", () => {
+  const row = {position: 2, name: "Alice", kind: "player" as const, car: "bmw", total_ms: 402_300};
+  expect(resultLabel({...row, position: 1, total_ms: 400_000}, 400_000)).toBe("6:40.000");
+  expect(resultLabel(row, 400_000)).toBe("+2.3 s");
+  expect(resultLabel({...row, total_ms: null}, 400_000)).toBe("DNF");
 });
 
 const car: LiveCar = {slot: 0, place: 1, name: "A", kind: "ai", at: null, heading_deg: null, progress_m: null,
