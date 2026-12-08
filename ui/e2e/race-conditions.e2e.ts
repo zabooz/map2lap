@@ -27,3 +27,24 @@ test("the next grid stands on the left with its rolls, the current race on the r
   await expect(left.getByText("6:40.000 · Next driver",{exact:true})).toBeVisible();
   await expect(left.getByRole("region",{name:"Starting grid"}).getByRole("listitem")).toHaveText([/1\s*AI 7\s*AI\s*93/, /2\s*AI 2\s*AI\s*12/]);
 });
+
+test("a race that is over stays on the right as the last race until the next one takes its place", async ({page}) => {
+  const conditions = {season:"summer", kind:"dry", intensity:"light", airTemperature:20, roadTemperature:26, windSpeed:0, windDirection:0, fog:false};
+  const next = {round_id:"next", track:"m2l_future", track_version:1, installed:false, installed_cars:["car_a"],
+    track_info:{title:"Next valley",kind:"route",length_m:4600}, conditions, record:null, cars:["car_a"], grid_size:12,
+    entries:[], entry:null, launch_pending:false, driver:"Driver", preparing:null, starting_grid:[]};
+  const results = [{position:1,name:"AI 1",kind:"ai",car:"car_a",total_ms:13842}, {position:2,name:"AI 2",kind:"ai",car:"car_a",total_ms:15142}];
+  let phase = "finished";
+  await page.route("**/api/multiplayer", r => r.fulfill({json:{...next, server_time_ms:Date.now(), scheduled_ms:Date.now()+600000,
+    current:{track:"m2l_hill", track_version:2, track_info:{title:"Hill climb", kind:"route", length_m:7300}, conditions, record:null,
+      race_id:"current", phase, start_at_ms:Date.now()-60000, results: phase === "finished" ? results : null}}}));
+  await page.goto("/");
+  await page.getByTestId("nav-multiplayer").click();
+  const right = page.getByRole("complementary",{name:"Race details"});
+  await expect(right.getByText("Last race")).toBeVisible();
+  await expect(right.getByText("Current race")).toHaveCount(0);
+  await expect(right.getByRole("region",{name:"Race results"}).getByRole("listitem")).toHaveText([/1\s*AI 1/, /2\s*AI 2\s*AI\s*\+1\.3 s/]);
+  phase = "failed";  // a cancelled race is over too
+  await expect(right.getByText("Cancelled")).toBeVisible();
+  await expect(right.getByText("Last race")).toBeVisible();
+});

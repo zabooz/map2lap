@@ -139,7 +139,7 @@ export function Multiplayer({acOk, settings, details, onTrack, localTrack, live}
     {offline && <p role="status" className={styles.notice}>Race service unavailable. Reconnecting…</p>}
     {!grid || !track ? <p>{offline ? "Check your internet connection." : "Reading the next grid…"}</p> : <>
       {details && current && createPortal(<>
-        <RaceTrackPanel race={current} local={localTrack} stage="Current race"
+        <RaceTrackPanel race={current} local={localTrack} stage={running(current) ? "Current race" : "Last race"}
           clockLabel={clockLabel} clock={clockValue} />
         {current.results?.length ? <RaceResultsPanel results={current.results} />
           : isOn(live) && <LiveRacePanel race={live} />}</>, details)}
