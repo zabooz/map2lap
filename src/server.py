@@ -1186,6 +1186,11 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
     def do_GET(self):
         if self.path == "/api/multiplayer":
             return self._multiplayer("next")
+        if self.path == "/api/multiplayer/live":
+            try:
+                return self._send(200, multiplayer.live_view(multiplayer.request("live")), headers={"Cache-Control": "no-store"})
+            except multiplayer.Refused as exc:
+                return self._send(exc.status, {"error": str(exc)}, headers={"Cache-Control": "no-store"})
         if self.path in ("/api/feedback", "/api/feedback?open=1"):
             return self._feedback()
         lane = re.fullmatch(r"/api/editor/([a-z0-9_]+)/ai-line/progress", self.path)

@@ -36,6 +36,29 @@ class MultiplayerTest(unittest.TestCase):
             multiplayer.restore(path)
             self.assertEqual(path.read_bytes(), b"[TEMPERATURE]\nAMBIENT=40\n")
 
+    def test_live_cars_stand_on_the_map_around_the_track_anchor(self):
+        car = dict(slot=0, place=1, name="Lea", kind="player", heading_deg=90.0, progress_m=300.0,
+                   gap_ahead_ms=None, gap_leader_ms=None, total_ms=None)
+        race = dict(state="racing", race_id="r1", track="m2l_hill", track_version=2, anchor=[47.0, 12.0],
+                    start_at_ms=1000, server_time_ms=2000,
+                    cars=[{**car, "position": [0.0, 5.0, 0.0]},
+                          {**car, "slot": 1, "place": 2, "position": [1000.0, 0.0, -1000.0], "gap_ahead_ms": 1500},
+                          {**car, "slot": 2, "place": 3, "position": None}])
+        view = multiplayer.live_view(race)
+        self.assertEqual(view["race_id"], "r1")
+        self.assertEqual(view["track"], "m2l_hill")
+        here, east_north, gone = view["cars"]
+        self.assertAlmostEqual(here["at"][0], 47.0, places=6)
+        self.assertAlmostEqual(here["at"][1], 12.0, places=6)
+        # 1 km north is about 0.009° of latitude; 1 km east at 47° about 0.0131° of longitude
+        self.assertAlmostEqual(east_north["at"][0] - 47.0, 0.00899, places=4)
+        self.assertAlmostEqual(east_north["at"][1] - 12.0, 0.01316, places=4)
+        self.assertEqual(east_north["gap_ahead_ms"], 1500)
+        self.assertNotIn("position", east_north)
+        self.assertIsNone(gone["at"])
+        self.assertEqual([c["place"] for c in view["cars"]], [1, 2, 3])
+        self.assertEqual(multiplayer.live_view({**race, "anchor": None})["cars"][0]["at"], None)
+
     def test_join_only_changes_drive_temporarily(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "race.ini"

@@ -17,6 +17,8 @@ import {useFeedback} from "./hooks/useFeedback";
 import {BugIcon, EditorIcon, GearIcon, MultiplayerIcon, MyTracksIcon, NewTrackIcon} from "./components/icons";
 import {MyTracksPane, trackMode, type TrackFilter} from "./components/MyTracksPane";
 import {Multiplayer} from "./components/Multiplayer";
+import {isOn} from "./components/liveRace";
+import {useLiveRace} from "./hooks/useLiveRace";
 import {fmtBytes} from "./format";
 import {NewTrackPane} from "./components/NewTrackPane";
 import {SettingsDialog} from "./components/SettingsDialog";
@@ -90,6 +92,7 @@ export function App() {
   const [raceTrackName, setRaceTrackName] = useState("");
   const [raceDetails, setRaceDetails] = useState<HTMLElement | null>(null);
   const raceTrack = tracks.find(t => t.name === raceTrackName);
+  const live = useLiveRace(tab === "multiplayer");
   const showRaceTrack = useCallback((name: string) => { setRaceTrackName(name); void reload(); }, [reload]);
   const own = tracks.filter(t => !t.official);      // (official ones stand under Official only, never in the Editor)
   const official = useOfficial(tab === "mine" && group === "official", () => void reload());
@@ -285,7 +288,7 @@ export function App() {
           <EditorPanel tracks={own} choice={shownEditTrack} status={editStatus} hidden={tab !== "edit"} fileRef={setFileHost} savedRef={setSavedHost} toolsRef={setToolsHost} onChoose={setEditTrack} />
 
           {tab === "multiplayer" && <Multiplayer acOk={acOk} settings={() => openInstallation("ac")}
-            details={raceDetails} onTrack={showRaceTrack} localTrack={raceTrack} />}
+            details={raceDetails} onTrack={showRaceTrack} localTrack={raceTrack} live={live} />}
           <div id="work" className="view" hidden={tab === "edit" || tab === "multiplayer"}>
             <div className={`${styles.panes}${mine ? ` ${styles.mine}` : ""}`}>
               <NewTrackPane track={track} off={tab !== "new"} busy={busy} onMove={setMove} />
@@ -339,7 +342,8 @@ export function App() {
 
       <main className={`${styles.main} ${tab !== "edit" ? styles.withDetails : ""}`} inert={settingsOpen}>
         <div className={styles.mapSpace}>
-          <TrackMap tab={tab} track={track} picked={tab === "multiplayer" ? raceTrack : picked} move={move} />
+          <TrackMap tab={tab} track={track} picked={tab === "multiplayer" ? raceTrack : picked} move={move}
+                    cars={isOn(live) ? live.cars : undefined} />
           {hint && <div data-testid="map-hint" className={styles.hint}>{hint}</div>}
         </div>
         {tab === "multiplayer" && <aside ref={setRaceDetails} className={styles.details} aria-label="Race details" />}

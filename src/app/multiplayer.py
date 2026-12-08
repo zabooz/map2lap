@@ -47,6 +47,28 @@ def request(path="next", fields=None):
         raise Refused("Race service unavailable. Check your internet connection.", 503) from exc
 
 
+LIVE_CAR = ("slot", "place", "name", "kind", "heading_deg", "progress_m", "gap_ahead_ms", "gap_leader_ms", "total_ms")
+
+
+def live_view(race):
+    """The site's live race (GET /api/races/live) for the page: each car's AC position (metres, x east, z south of
+    the track's anchor) as "at": [lat, lon] on the map, None without a position or anchor. Pure."""
+    cars = [car for car in race.get("cars") or [] if isinstance(car, dict)]
+    anchor, frame = race.get("anchor"), None
+    if isinstance(anchor, list) and len(anchor) == 2:
+        import generator            # (BeamNG.Earth's geodesy: the frame the track was built in)
+        frame = generator.geodesy.EnuFrame(*anchor)
+
+    def at(position):
+        if frame is None or not isinstance(position, list) or len(position) != 3:
+            return None
+        lat, lon, _ = frame.enu_to_geodetic(position[0], -position[2], 0.0)
+        return [round(float(lat), 7), round(float(lon), 7)]
+
+    return {**{k: race.get(k) for k in ("state", "race_id", "track", "track_version", "start_at_ms", "server_time_ms")},
+            "cars": [{**{k: car.get(k) for k in LIVE_CAR}, "at": at(car.get("position"))} for car in cars]}
+
+
 def _ini(data):
     ini = configparser.ConfigParser(interpolation=None, strict=False)
     ini.optionxform = str

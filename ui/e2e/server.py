@@ -537,6 +537,8 @@ def stand_ins():
     # Ordinary page tests start with a working patch; installation warnings supply their own local-status responses.
     server.feedback._call = feedback_service
     def multiplayer_service(path="next", fields=None):
+        if path == "live":
+            return {"state": "idle", "cars": []}
         if path == "track/delta/1":
             return catalog["entries"][0]
         if path == "roll":

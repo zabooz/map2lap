@@ -8,6 +8,7 @@ import {circuitLine, longitudeNear} from "../circuitLongitude";
 import type {MapMove, NewTrack, Point} from "../hooks/useNewTrack";
 import type {Box, LatLon, Tab, Track} from "../types";
 import {arrowsAlong} from "./lapArrows";
+import type {LiveCar} from "./liveRace";
 import styles from "./TrackMap.module.css";
 
 const VIEW_KEY = "map2lap.view";
@@ -209,9 +210,25 @@ function Picked({track: t}: {track: Track}) {
   return <Polyline positions={coords} interactive={false} pathOptions={{color: ROUTE_COLOR, weight: 4}} />;
 }
 
+/** A car of the live race: its place in a dot, the player's in the route colour, the AI's grey; its name on hover. */
+const carIcon = (place: number, kind: LiveCar["kind"]) => L.divIcon({
+  className: `${styles.car} ${kind === "player" ? styles.player : styles.ai}`, iconSize: [22, 22],
+  html: `<span>${place}</span>`,
+});
+
+/** The cars of the live race where they are now, the leader on top. */
+function LiveCars({cars}: {cars: LiveCar[]}) {
+  return <>{cars.map(car => car.at && (
+    <Marker key={car.slot} position={car.at} icon={carIcon(car.place, car.kind)} zIndexOffset={1000 - car.place}
+            keyboard={false}>
+      <Tooltip direction="top" offset={[0, -12]}>{car.name}</Tooltip>
+    </Marker>
+  ))}</>;
+}
+
 /** The map (worldCopyJump: dragged around the earth it stays on the real one, its clicks' longitudes within -180 .. 180). */
-export function TrackMap({tab, track, picked, move}: {tab: Tab; track: NewTrack; picked: Track | undefined;
-                                                      move: MapMove | null}) {
+export function TrackMap({tab, track, picked, move, cars}: {tab: Tab; track: NewTrack; picked: Track | undefined;
+                                                            move: MapMove | null; cars?: LiveCar[]}) {
   const [first] = useState(savedView);
   return (
     <MapContainer className={styles.map} center={first.center} zoom={first.zoom} worldCopyJump>
@@ -221,6 +238,7 @@ export function TrackMap({tab, track, picked, move}: {tab: Tab; track: NewTrack;
       {tab === "new" && track.mode !== "area" && <Route track={track} />}
       {tab === "new" && track.mode === "area" && <Area track={track} />}
       {(tab === "mine" || tab === "multiplayer") && picked && <Picked track={picked} />}
+      {tab === "multiplayer" && cars && <LiveCars cars={cars} />}
     </MapContainer>
   );
 }

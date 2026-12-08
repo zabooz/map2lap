@@ -3,7 +3,8 @@ import {createPortal} from "react-dom";
 import {get, post} from "../api";
 import shell from "../App.module.css";
 import type {Track as InstalledTrack} from "../types";
-import {RaceGridPanel, RaceTrackPanel, type RaceFacts, type GridPlace} from "./RacePanels";
+import {isOn, type LiveRace} from "./liveRace";
+import {LiveRacePanel, RaceGridPanel, RaceTrackPanel, type RaceFacts, type GridPlace} from "./RacePanels";
 import styles from "./Multiplayer.module.css";
 
 interface Seat {name: string; roll: number; car?: string}
@@ -26,8 +27,9 @@ function remaining(ms: number) {
 }
 
 /** Public races from the site. Only the local Python process reads the AC ticket. */
-export function Multiplayer({acOk, settings, details, onTrack, localTrack}: {
+export function Multiplayer({acOk, settings, details, onTrack, localTrack, live}: {
   acOk: boolean; settings: () => void; details: HTMLElement | null; onTrack: (name: string) => void; localTrack?: InstalledTrack;
+  live: LiveRace | null;
 }) {
   const [grid, setGrid] = useState<Grid | null>(null);
   const [car, setCar] = useState("");
@@ -85,15 +87,14 @@ export function Multiplayer({acOk, settings, details, onTrack, localTrack}: {
     (grid?.entries ?? []).map((seat, i): GridPlace => ({position: i + 1, name: seat.name, kind: "player"}));
 
   return <section className={styles.controls} aria-label="Multiplayer">
-    <header className={styles.head}><h2>Multiplayer</h2>
-      <button type="button" onClick={() => setRefresh(v => v + 1)} disabled={working}>Refresh</button></header>
+    <header className={styles.head}><h2>Multiplayer</h2></header>
     {offline && <p role="status" className={styles.notice}>Race service unavailable. Reconnecting…</p>}
     {!grid || !track ? <p>{offline ? "Check your internet connection." : "Reading the next grid…"}</p> : <>
       <RaceTrackPanel race={frozen ?? grid} local={localTrack} stage={ticket ? "Your grid is ready" : frozen ? "Your race" : "Next grid"}
         clockLabel={ticket ? "Green in" : frozen ? "Server status" : "Registration closes in"}
         clock={frozen && !ticket ? "Loading grid" : deadline ? remaining(deadline - now) : "Manual start"} />
-      {details && createPortal(<RaceGridPanel rows={rows} frozen={!!frozen} capacity={grid.grid_size}
-        record={(frozen ?? grid).record} />, details)}
+      {details && createPortal(<>{isOn(live) && <LiveRacePanel race={live} />}
+        <RaceGridPanel rows={rows} frozen={!!frozen} capacity={grid.grid_size} record={(frozen ?? grid).record} /></>, details)}
         <section className={styles.entry}><h3>Your entry</h3><p>{ticket?.name || grid.driver}</p>
           {ticket ? <p>Grid #{ticket.slot} · <strong>{grid.car_names?.[ticket.car] ?? ticket.car}</strong></p> :
             grid.preparing ? <p>Assigned car: {grid.car_names?.[grid.preparing.car] ?? grid.preparing.car}</p> :
