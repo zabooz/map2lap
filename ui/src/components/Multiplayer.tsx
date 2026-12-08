@@ -11,6 +11,10 @@ interface Seat {name: string; roll: number; car?: string}
 interface Track extends RaceFacts {track_version: number | null; installed: boolean}
 interface Frozen extends RaceFacts {race_id: string; slot: number; car: string; starting_grid?: GridPlace[]}
 interface Ticket extends Frozen {installed: boolean; start_at_ms: number; car_installed: boolean; name: string}
+/** The latest frozen race, for every viewer, until the next one freezes. */
+interface Current extends RaceFacts {
+  race_id: string; phase: "loading" | "waiting" | "racing" | "finished" | "failed"; start_at_ms: number | null;
+}
 interface Grid extends Track {
   round_id: string; server_time_ms: number; scheduled_ms: number | null; grid_size: number; driver: string;
   cars: string[]; installed_cars: string[]; entries: Seat[]; entry: Seat | null; join: Ticket | null;
@@ -18,6 +22,7 @@ interface Grid extends Track {
   /** The next grid as it stands, the AI included. */
   starting_grid?: GridPlace[];
   preparing: Frozen | null;
+  current: Current | null;
   launch_pending: boolean;
   removed: boolean;
   install_progress: {state: string; id: string | null; done: number; total: number; error: string | null};
@@ -27,6 +32,18 @@ function remaining(ms: number) {
   const seconds = Math.max(0, Math.ceil(ms / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
+
+/** The clock line of the current race's card: what it waits for, or where it stands. The green light is counted on
+ * the page's clock, so the card turns to "Racing" at green, not at the next read of the grid (3.5 s later). Pure. */
+function raceClock(race: Current, now: number): [label: string, value: string] {
+  if ((race.phase === "waiting" || race.phase === "racing") && race.start_at_ms)
+    return now < race.start_at_ms ? ["Green in", remaining(race.start_at_ms - now)] : ["Status", "Racing"];
+  return ["Status", {loading: "Loading grid", waiting: "On the grid", racing: "Racing", finished: "Finished",
+    failed: "Cancelled"}[race.phase]];
+}
+
+/** Whether a race is still to come or on the road (its track is the one on the map). Pure. */
+const running = (race: Current | null | undefined) => !!race && race.phase !== "finished" && race.phase !== "failed";
 
 /** Public races from the site. Only the local Python process reads the AC ticket. */
 export function Multiplayer({acOk, settings, details, onTrack, localTrack, live}: {
@@ -51,7 +68,7 @@ export function Multiplayer({acOk, settings, details, onTrack, localTrack, live}
       const next = await get<Grid & {error?: string}>("/api/multiplayer", controller.signal);
       if (controller.signal.aborted) return;
       if (next && !next.error && Array.isArray(next.cars)) {
-        const name = next.join?.track ?? next.preparing?.track ?? next.track;
+        const name = next.join?.track ?? next.preparing?.track ?? (running(next.current) ? next.current!.track : next.track);
         const key = `${name}:${next.join?.installed ?? next.installed}`;
         if (key !== lastTrack) { lastTrack = key; onTrack(name); }
         setOffset(next.server_time_ms - Date.now());
@@ -79,24 +96,25 @@ export function Multiplayer({acOk, settings, details, onTrack, localTrack, live}
   const ticket = grid?.join && grid.join.start_at_ms > now ? grid.join : null;
   const track = ticket ?? grid;
   const selected = grid?.entry?.car || (grid?.installed_cars.includes(car) ? car : grid?.installed_cars[0]) || "";
-  const deadline = ticket?.start_at_ms ?? grid?.scheduled_ms;
   const progress = grid?.install_progress;
   const installing = progress?.state === "downloading";
   const installError = progress?.id === track?.track.replace(/^m2l_/, "") && progress?.state === "error" ? progress.error : "";
   const blocked = working || offline || installing;
   const frozen = ticket ?? grid?.preparing;
-  const rows = (frozen ?? grid)?.starting_grid ?? [];
+  const current = grid?.current;
+  const [clockLabel, clockValue] = current ? raceClock(current, now) : ["", ""];
 
   return <section className={styles.controls} aria-label="Multiplayer">
     <header className={styles.head}><h2>Multiplayer</h2></header>
     {offline && <p role="status" className={styles.notice}>Race service unavailable. Reconnecting…</p>}
     {!grid || !track ? <p>{offline ? "Check your internet connection." : "Reading the next grid…"}</p> : <>
-      {details && createPortal(<>
-        <RaceTrackPanel race={frozen ?? grid} local={localTrack} stage={ticket ? "Your grid is ready" : frozen ? "Your race" : "Next grid"}
-          clockLabel={ticket ? "Green in" : frozen ? "Server status" : "Registration closes in"}
-          clock={frozen && !ticket ? "Loading grid" : deadline ? remaining(deadline - now) : "Manual start"} />
-        {isOn(live) && <LiveRacePanel race={live} />}
-        <RaceGridPanel rows={rows} frozen={!!frozen} players={grid.entries.length} capacity={grid.grid_size} /></>, details)}
+      {details && current && createPortal(<>
+        <RaceTrackPanel race={current} local={localTrack} stage={frozen?.race_id === current.race_id ? "Your race" : "Current race"}
+          clockLabel={clockLabel} clock={clockValue} />
+        {isOn(live) && <LiveRacePanel race={live} />}</>, details)}
+      <RaceTrackPanel race={grid} local={localTrack} stage="Next grid" clockLabel="Registration closes in"
+        clock={grid.scheduled_ms ? remaining(grid.scheduled_ms - now) : "Manual start"} />
+      <RaceGridPanel rows={grid.starting_grid ?? []} frozen={false} players={grid.entries.length} capacity={grid.grid_size} />
         <section className={styles.entry}><h3>Your entry</h3><p>{ticket?.name || grid.driver}</p>
           {ticket ? <p>Grid #{ticket.slot} · <strong>{grid.car_names?.[ticket.car] ?? ticket.car}</strong></p> :
             grid.preparing ? <p>Assigned car: {grid.car_names?.[grid.preparing.car] ?? grid.preparing.car}</p> :

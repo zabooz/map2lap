@@ -26,6 +26,9 @@ class MultiplayerTest(unittest.TestCase):
                          track_info={"title": "Other"}, join=ticket, starting_grid=grid)
             view = multiplayer.player_view(draft, Path(root), "Driver")
             self.assertEqual(view["starting_grid"], grid)
+            current = {"race_id": "r0", "phase": "racing", "track": "m2l_hill", "starting_grid": grid}
+            self.assertEqual(multiplayer.player_view({**draft, "current": current}, Path(root), "Driver")["current"],
+                             current)
             self.assertEqual(view["join"]["track_info"], info)
             self.assertEqual(view["join"]["conditions"]["season"], "autumn")
             self.assertEqual(view["conditions"]["kind"], "dry")

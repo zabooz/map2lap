@@ -59,7 +59,7 @@ export function RaceTrackPanel({race, local, stage, clockLabel, clock}: {
 export function RaceGridPanel({rows, frozen, players, capacity}: {
   rows: GridPlace[]; frozen: boolean; players: number; capacity: number;
 }) {
-  return <section className={card.card}><div className={card.content}>
+  return <section className={card.card} aria-label="Starting grid"><div className={card.content}>
     <div className={card.top}><h2 className={card.title}>Starting grid</h2>
       <span className={card.time}>{frozen ? `${rows.length} slots` : `${players} / ${capacity} players`}</span></div>
     {!frozen && <p className={styles.note}>Provisional until registration closes.</p>}
