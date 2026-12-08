@@ -10,18 +10,16 @@ test("the build panels have equal widths on desktop", async ({page}) => {
   }
 });
 
-test("the left navigation stacks three named workspaces, then bug report, appearance and Settings", async ({page}) => {
+test("the left navigation stacks four named workspaces, then bug report, appearance and Settings", async ({page}) => {
   await page.emulateMedia({reducedMotion: "no-preference"});
   await page.goto("/");
   const nav = page.getByTestId("workspace-nav");
   await expect(nav).toHaveAccessibleName("Workspaces");
   await expect(page.getByTestId("app-version")).toHaveText(/^v\d/);
   const multiplayer = nav.getByRole("button", {name: "Multiplayer"});
-  await expect(multiplayer).toBeDisabled();
-  await multiplayer.hover({force: true});
-  await expect(multiplayer).toHaveAttribute("title", "Coming soon");
+  await expect(multiplayer).toBeEnabled();
   const destinations = [
-    ["nav-new-track", "New track"], ["nav-my-tracks", "My tracks"], ["nav-editor", "Editor"],
+    ["nav-new-track", "New track"], ["nav-my-tracks", "My tracks"], ["nav-editor", "Editor"], ["nav-multiplayer", "Multiplayer"],
   ] as const;
   const boxes = [];
   for (const [id, name] of destinations) {

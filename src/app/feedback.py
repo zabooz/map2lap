@@ -27,7 +27,7 @@ class FeedbackError(Exception):
         self.answer = {"error": message, **details}
 
 
-def _key():
+def installation_key():
     """Return the same saved key to concurrent first submissions."""
     with settings.LOCK:
         key = settings.load()["feedback_key"]
@@ -147,6 +147,6 @@ def send(body, ticket=None):
             raise FeedbackError(400, "Enter a valid Map2Lap track code.", field="track_code") from exc
     fields.update(kind=body["kind"], version=version.VERSION, os="windows" if os.name == "nt" else "linux",
                   csp=csp.inspect(settings.ac_path())["version"])
-    answer = _call(_key(), fields=fields, images=images)
+    answer = _call(installation_key(), fields=fields, images=images)
     mark_seen(str(answer["id"]), 0)
     return answer

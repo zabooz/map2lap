@@ -2,7 +2,7 @@
 export type LatLon = [number, number];
 /** [south, west, north, east] */
 export type Box = [number, number, number, number];
-export type Tab = "new" | "mine" | "edit";
+export type Tab = "new" | "mine" | "edit" | "multiplayer";
 export type Mode = "route" | "area" | "circuit";
 export type TimedMode = "circuit" | "route";
 export type TrackGroup = "built" | "official";

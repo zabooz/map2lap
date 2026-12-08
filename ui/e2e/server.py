@@ -48,6 +48,7 @@ ANCHOR = (42.9, 9.36)
 BUILD_STEP_S = 0.3
 calls = []                  # what the page asked of the stand-ins
 reports = []
+mp_grid = {}
 release = {}                # the newest release version.latest answers
 catalog = {"offline": False, "entries": [], "files": {}}     # the official tracks the site lists, their downloads
 stopped = threading.Event()
@@ -445,6 +446,7 @@ def official_track(version=1):
 def fill():
     """Everything as new: the tracks, a car, the settings."""
     reports.clear()
+    mp_grid.clear()
     calls.clear()
     release.clear()
     stopped.clear()
@@ -456,6 +458,7 @@ def fill():
     for d in (AC, os.path.join(TMP, "out"), os.path.join(TMP, "library"), os.path.join(TMP, "cache"), os.path.join(TMP, "assets")):
         remove_tree(d)
     os.makedirs(os.path.join(AC, "content", "cars", "car_a", "skins", "default"))
+    Path(AC, "acs.exe").touch()
     os.makedirs(os.path.join(AC, "content", "cars", "car_a", "ui"))
     with open(os.path.join(AC, "content", "cars", "car_a", "ui", "ui_car.json"), "w", encoding="utf-8") as f:
         json.dump({"name": "Test Car"}, f)
@@ -533,6 +536,26 @@ def stand_ins():
     official._open = lambda url: __import__("io").BytesIO(catalog["files"][url])
     # Ordinary page tests start with a working patch; installation warnings supply their own local-status responses.
     server.feedback._call = feedback_service
+    def multiplayer_service(path="next", fields=None):
+        if path == "track/delta/1":
+            return catalog["entries"][0]
+        if path == "roll":
+            assert fields["round_id"] == "round-1" and fields["track_version"] == 1
+            mp_grid["entry"] = {"name": fields["name"], "car": fields["car"], "roll": 63}
+        now = int(time.time()*1000)
+        entry = mp_grid.get("entry")
+        ticket = None
+        if mp_grid.get("closed") and entry:
+            ticket = dict(race_id="round-1", slot=3, track="m2l_delta", track_version=1,
+                          car=entry["car"], name=entry["name"], host="203.0.113.42", port=9600,
+                          start_at_ms=now+90000, password="private-e2e-ticket")
+        return dict(round_id="round-2" if ticket else "round-1", track="m2l_delta",track_version=1,
+                    cars=["car_a"],grid_size=12,scheduled_ms=now+900000,server_time_ms=now,
+                    entries=[entry] if entry and not ticket else [],entry=None if ticket else entry,join=ticket)
+    server.multiplayer.request = multiplayer_service
+    server.multiplayer.driver = lambda path: "Test Driver"
+    server.multiplayer.watch = lambda path: None  # The fixture owns/reset the temporary AC session itself.
+    system.proton = lambda ac: "test-proton"
     server.csp.inspect = lambda ac: {"status": "installed", "version": "0.2.11", "build": 3465, "enabled": True}
     mapcache.usage = lambda: (5000000, 3)
     mapcache.clear = lambda: (calls.append(["map data cleared"]), 5000000)[1]
@@ -545,7 +568,12 @@ def stand_ins():
     server.play = play
     server.race_ini = lambda: str(Path(AC, "cfg/race.ini"))
     system.ensure_steam = lambda: True
-    system.start_ac = lambda *args, **kwargs: ac_open.set()
+    def start_ac(*args, **kwargs):
+        ac_open.set()
+        ini = server.multiplayer._ini(Path(server.race_ini()).read_bytes())
+        if ini.get("REMOTE","ACTIVE",fallback="0") == "1":
+            calls.append(["online",ini.get("REMOTE","SERVER_IP"),ini.get("RACE","TRACK"),ini.get("REMOTE","REQUESTED_CAR")])
+    system.start_ac = start_ac
     calculate = server.ailanejobs.compute
     def lane_worker(*args):
         result = calculate(*args)
@@ -666,6 +694,8 @@ class Handler(server.Handler):
                 feedback_entry(ticket, type="status", status=body["status"])
             else:
                 feedback_entry(ticket, type="message", author="admin", text=body["text"], images=0)
+        elif self.path == "/__test/close-grid":
+            mp_grid["closed"] = True
         elif self.path == "/__test/hold-lane":
             (lane_publish.clear if body["hold"] else lane_publish.set)()
         elif self.path == "/__test/hold-guide":

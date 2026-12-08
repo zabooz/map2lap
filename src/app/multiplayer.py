@@ -1,0 +1,229 @@
+"""Player side of scheduled races. The installation key and AC ticket stay in this process."""
+import base64
+import configparser
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+import threading
+import time
+import sys
+import urllib.error
+import urllib.request
+
+from app import drivername, feedback, mytracks, system, version
+
+_FOLDER = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}")
+_files = threading.RLock()
+
+
+class Refused(Exception):
+    def __init__(self, message, status=409):
+        super().__init__(message)
+        self.status = status
+
+
+def request(path="next", fields=None):
+    """Authenticated request to the race site; never forward credentials on redirects."""
+    base = os.environ.get("MAP2LAP_RACES_URL", feedback.BASE_URL).rstrip("/")
+    req = urllib.request.Request(f"{base}/api/races/{path}", headers={"User-Agent": version.USER_AGENT})
+    req.add_unredirected_header("Authorization", "Bearer " + feedback.installation_key())
+    if fields is not None:
+        req.add_header("Content-Type", "application/json")
+        req.data = json.dumps(fields).encode()
+    try:
+        with urllib.request.urlopen(req, timeout=12) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as exc:
+        try:
+            message = json.load(exc).get("error")
+        except (ValueError, OSError):
+            message = None
+        raise Refused(message or "Race service could not accept the request.", exc.code) from exc
+    except (ValueError, OSError) as exc:
+        raise Refused("Race service unavailable. Check your internet connection.", 503) from exc
+
+
+def _ini(data):
+    ini = configparser.ConfigParser(interpolation=None, strict=False)
+    ini.optionxform = str
+    try:
+        ini.read_string(data.decode("utf-8-sig"))
+    except (configparser.Error, UnicodeError) as exc:
+        raise Refused("Assetto Corsa's race.ini could not be read.") from exc
+    return ini
+
+
+def driver(path):
+    """The local driver's AC name. Use a stable generated name if no profile is configured."""
+    try:
+        name = _ini(path.read_bytes()).get("CAR_0", "DRIVER_NAME", fallback="")
+    except (Refused, OSError):
+        name = ""
+    name = (name.strip() or drivername.get(path.parents[1])).strip()
+    if name in ("", "Player"):
+        suffix = hashlib.sha256(feedback.installation_key().encode()).hexdigest()[:6]
+        name = f"Driver {suffix}"
+    return " ".join(name.split())[:64]
+
+
+def installed(ac, track, required):
+    """Whether the local track exists in the version named by the race (None: base content)."""
+    if not isinstance(track, str) or not _FOLDER.fullmatch(track):
+        return False
+    folder = ac / "content/tracks" / track
+    if not (folder / (track + ".kn5")).is_file():
+        return False
+    if required is None:
+        return True
+    try:
+        mark = json.loads((folder / mytracks.FILE).read_text(encoding="utf-8-sig")).get("official") or {}
+        return mark.get("version") == required and track == "m2l_" + mark.get("id", "")
+    except (ValueError, OSError, AttributeError, TypeError):
+        return False
+
+
+def has_car(ac, model):
+    return isinstance(model, str) and _FOLDER.fullmatch(model) is not None and (ac / "content/cars" / model / "skins").is_dir()
+
+
+def player_view(value, ac, name):
+    """Enrich public grid data with local content availability. Never expose a join secret."""
+    result = {k: value.get(k) for k in ("round_id", "track", "track_version", "cars", "grid_size",
+                                         "scheduled_ms", "server_time_ms", "entries", "entry", "preparing")}
+    result.update(driver=name, installed=installed(ac, value["track"], value["track_version"]),
+                  installed_cars=[c for c in value["cars"] if has_car(ac, c)], join=None)
+    if ticket := value.get("join"):
+        result["join"] = {k: ticket.get(k) for k in ("race_id", "slot", "track", "track_version", "car", "name", "start_at_ms")}
+        result["join"].update(installed=installed(ac, ticket["track"], ticket.get("track_version")),
+                              car_installed=has_car(ac, ticket["car"]))
+    return result
+
+
+def _backup(path):
+    return path.with_name(path.name + ".map2lap-join")
+
+
+def pending(path):
+    return _backup(path).is_file()
+
+
+def _write(path, data):
+    temp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    name = Path(temp.name)
+    try:
+        with temp:
+            temp.write(data)
+            temp.flush()
+            os.fsync(temp.fileno())
+        os.replace(name, path)
+    finally:
+        name.unlink(missing_ok=True)
+
+
+def prepare(path, ticket, skin):
+    """Save the offline session before atomically installing the site's AC connection details."""
+    fields = ("car", "track", "name", "host", "password")
+    if any(not isinstance(ticket.get(k), str) or not ticket[k] or any(ord(c) < 32 for c in ticket[k]) for k in fields):
+        raise Refused("The site returned an invalid race entry.")
+    if (not all(_FOLDER.fullmatch(ticket[k]) for k in ("car", "track")) or
+            not re.fullmatch(r"[A-Za-z0-9.-]+", ticket["host"]) or type(ticket.get("port")) is not int or
+            not 1 <= ticket["port"] <= 65535):
+        raise Refused("The site returned an invalid race address or car.")
+    with _files:
+        if pending(path):
+            raise Refused("A multiplayer drive is already being prepared.")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        original = path.read_bytes() if path.exists() else None
+        ini = _ini(original or b"")
+        for section in list(ini):
+            if section.startswith(("CAR_", "SESSION_")) or section in ("REMOTE", "MAP2LAP_AI"):
+                ini.remove_section(section)
+        if "RACE" not in ini:
+            ini.add_section("RACE")
+        ini["RACE"].update(TRACK=ticket["track"], CONFIG_TRACK="", MODEL=ticket["car"], MODEL_CONFIG="", SKIN=skin, CARS="1")
+        ini["CAR_0"] = dict(MODEL="-", SKIN=skin, DRIVER_NAME=ticket["name"])
+        ini["SESSION_0"] = dict(NAME="Race", TYPE="3", LAPS="1", SPAWN_SET="START")
+        ini["REMOTE"] = dict(ACTIVE="1", SERVER_IP=ticket["host"], SERVER_PORT=str(ticket["port"]),
+                             NAME=ticket["name"], TEAM="", GUID="", REQUESTED_CAR=ticket["car"], PASSWORD=ticket["password"])
+        for section in ("REPLAY", "BENCHMARK", "RESTART", "__PREVIEW_GENERATION"):
+            if ini.has_section(section):
+                ini[section]["ACTIVE"] = "0"
+        stream = io.StringIO()
+        ini.write(stream, space_around_delimiters=False)
+        data = stream.getvalue().encode()
+        saved = dict(original=base64.b64encode(original).decode() if original is not None else None, started=time.time(),
+                     digest=hashlib.sha256(data).hexdigest(), secret=hashlib.sha256(ticket["password"].encode()).hexdigest())
+        _write(_backup(path), json.dumps(saved).encode())
+        try:
+            _write(path, data)
+        except OSError:
+            restore(path)
+            raise
+
+
+def restore(path):
+    """Return AC to the exact previous session; preserve later edits made by another launcher."""
+    with _files:
+        backup = _backup(path)
+        if not backup.is_file():
+            return
+        saved = json.loads(backup.read_bytes())
+        data = path.read_bytes() if path.exists() else b""
+        if hashlib.sha256(data).hexdigest() == saved["digest"]:
+            if saved["original"] is None:
+                path.unlink(missing_ok=True)
+            else:
+                _write(path, base64.b64decode(saved["original"]))
+        else:
+            ini = _ini(data)
+            password = ini.get("REMOTE", "PASSWORD", fallback="")
+            if hashlib.sha256(password.encode()).hexdigest() == saved["secret"]:
+                ini["REMOTE"].update(ACTIVE="0", PASSWORD="")
+                stream = io.StringIO()
+                ini.write(stream, space_around_delimiters=False)
+                _write(path, stream.getvalue().encode())
+        backup.unlink()
+
+
+def watch(path):
+    """Keep cleanup alive when the user closes Map2Lap during a race."""
+    with _files:
+        backup = _backup(path)
+        if not backup.exists():
+            return
+        saved = json.loads(backup.read_bytes())
+        if saved.get("watcher") and system.is_python(saved["watcher"]):
+            return
+        if time.time() >= saved["started"] + 90 and not system.running("acs.exe"):
+            restore(path)
+            return
+        script = Path(__file__).resolve().parents[1] / "multiplayer_cleanup.py"
+        helper = system._detached([sys.executable, str(script), str(path), saved["digest"]])
+        saved["watcher"] = helper.pid
+        _write(backup, json.dumps(saved).encode())
+
+
+def cleanup(path, digest):
+    """Restore this launch's session once AC exits, or if it never starts."""
+    backup = _backup(path)
+    for _ in range(50):
+        if not backup.exists():
+            return
+        saved = json.loads(backup.read_bytes())
+        if saved["digest"] != digest:
+            return
+        if saved.get("watcher") == os.getpid():
+            break
+        time.sleep(.1)
+    else:
+        return
+    while not system.running("acs.exe") and time.time() < saved["started"] + 90:
+        time.sleep(1)
+    while system.running("acs.exe"):
+        time.sleep(1)
+    if backup.exists() and json.loads(backup.read_bytes()).get("watcher") == os.getpid():
+        restore(path)

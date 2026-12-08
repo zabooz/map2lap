@@ -16,6 +16,7 @@ import {FeedbackDialog} from "./components/FeedbackDialog";
 import {useFeedback} from "./hooks/useFeedback";
 import {BugIcon, EditorIcon, GearIcon, MultiplayerIcon, MyTracksIcon, NewTrackIcon} from "./components/icons";
 import {MyTracksPane, trackMode, type TrackFilter} from "./components/MyTracksPane";
+import {Multiplayer} from "./components/Multiplayer";
 import {fmtBytes} from "./format";
 import {NewTrackPane} from "./components/NewTrackPane";
 import {SettingsDialog} from "./components/SettingsDialog";
@@ -36,7 +37,7 @@ import type {BuildOptions, EditorLoadStatus, Mode, Tab, TimedMode, Track, TrackG
 
 const EditorScene = lazy(() => import("./editor/EditorScene"));
 
-const TABS: readonly Tab[] = ["new", "mine", "edit"];
+const TABS: readonly Tab[] = ["new", "mine", "edit", "multiplayer"];
 const GROUPS: readonly TrackGroup[] = ["built", "official"];
 
 const NO_AC = "Assetto Corsa not found: choose its folder under Settings";
@@ -48,6 +49,7 @@ const HINTS: Record<Mode | Exclude<Tab, "new">, string> = {
   circuit: "Click to set pins in driving order · drag to move · right-click to remove",
   mine: "Pick one of your tracks to see it on the map",
   edit: "",
+  multiplayer: "",
 };
 
 export function App() {
@@ -246,7 +248,7 @@ export function App() {
             {tracks.length > 0 && <span aria-hidden="true" className={`${styles.count}${outdated ? ` ${styles.warn}` : ""}`}>{tracks.length}</span>}
           </>, `${tracks.length} ${tracks.length === 1 ? "track" : "tracks"}${outdated ? " · Some tracks were built with an older version" : ""}`)}
           {workspaceButton("edit", "Editor", "nav-editor", <EditorIcon />)}
-          <button type="button" className={styles.destination} aria-label="Multiplayer" title="Coming soon" disabled><MultiplayerIcon /></button>
+          {workspaceButton("multiplayer", "Multiplayer", "nav-multiplayer", <MultiplayerIcon />)}
           <span className={styles.indicator} data-testid="nav-indicator" aria-hidden="true" />
         </div>
         <button type="button" data-testid="report-bug" className={`${styles.destination} ${styles.reportBug}`}
@@ -263,7 +265,7 @@ export function App() {
           {attention && <span className={styles.attention} aria-hidden="true">!</span>}
         </button>
       </nav>
-      <aside className={styles.sidebar} inert={settingsOpen}>
+      <aside className={styles.sidebar} hidden={tab === "multiplayer"} inert={settingsOpen}>
         <div className={styles.head}>
           <div className={styles.brand}>
             <b>Map2Lap</b>
@@ -329,12 +331,13 @@ export function App() {
         </div>
       </aside>
 
-      <main className={`${styles.main}${tab !== "edit" ? ` ${styles.withDetails}` : ""}`} inert={settingsOpen}>
-        <div className={styles.mapSpace}>
+      <main className={`${styles.main} ${tab === "multiplayer" ? styles.multiplayer : tab !== "edit" ? styles.withDetails : ""}`} inert={settingsOpen}>
+        {tab === "multiplayer" && <Multiplayer acOk={acOk} settings={() => openInstallation("ac")} />}
+        <div className={styles.mapSpace} hidden={tab === "multiplayer"}>
           <TrackMap tab={tab} track={track} picked={picked} move={move} />
           {hint && <div data-testid="map-hint" className={styles.hint}>{hint}</div>}
         </div>
-        {tab !== "edit" && <aside data-testid="track-details" className={styles.details} aria-label="Track details">
+        {tab !== "edit" && tab !== "multiplayer" && <aside data-testid="track-details" className={styles.details} aria-label="Track details">
           <StatusCard status={status} showResult={showResult} tab={tab} mode={track.mode} group={group} picked={picked} repair={pickedEditor?.repair}
                       installed={installed} title={track.title.trim()} selection={track.selection} width={width}
                       options={options} hasTracks={groupTracks.length > 0} version={version}

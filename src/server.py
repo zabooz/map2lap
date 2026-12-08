@@ -41,7 +41,7 @@ import plancache  # noqa: E402  (the engine's: generator put it on the path)
 from app import (acplugin, ailanejobs, builtroad, csp, debugapp, feedback, mapcache, materiallibrary, objectlibrary, modeldata, mytracks, railbridges, roadbend, roadnet, roadregion, roadseparation, settings, sidewalkcuts, system, trackband, trackcode, trackcopy, trackedits, trackheights, trackkerbs, tracknative, trackstitch, tracksource, tracksurfaces,  # noqa: E402
                  trackdetail, trackinspect, trackpaint, trackview, updater, version, weather)
 from app.paths import ROOT, SRC  # noqa: E402
-from app import official  # noqa: E402
+from app import multiplayer, official  # noqa: E402
 from server_editor import EditorHandlers, IMAGE_TYPES  # noqa: E402
 from server_library import LibraryHandlers, MATERIAL_UPLOADS  # noqa: E402
 from server_roadtools import RoadToolHandlers  # noqa: E402
@@ -385,6 +385,11 @@ def official_install(track_id):
     entry = next((e for e in official_catalog()[0] if e["id"] == track_id), None)
     if entry is None:
         return 404, {"error": "That track is not in the official list"}
+    return install_official_entry(entry)
+
+
+def install_official_entry(entry):
+    """Queue one checked catalog entry in the shared official-track installer."""
     if route_race.ac_running():
         return 409, {"error": "Close Assetto Corsa first: it may be using the track's files"}
     with lock:
@@ -392,7 +397,7 @@ def official_install(track_id):
             return 409, {"error": "Not while a build is running"}
         if official_state["state"] == "downloading":
             return 409, {"error": "A track is already being installed"}
-        official_state.update(state="downloading", id=track_id, done=0, total=entry.get("download_bytes") or 0, error=None)
+        official_state.update(state="downloading", id=entry["id"], done=0, total=entry.get("download_bytes") or 0, error=None)
     threading.Thread(target=_official_install, args=(settings.ac_path(), entry), daemon=True).start()
     return 200, {"ok": True}
 
@@ -615,7 +620,51 @@ def _play_blocker():
         return "CSP is being installed: wait for it, then play"
     if system.running("acs.exe"):
         return "Assetto Corsa is already running"
+    if settings.ac_path() and multiplayer.pending(Path(race_ini())):
+        return "A multiplayer drive is already being prepared"
     return None
+
+
+def join_multiplayer(race_id):
+    """Start only the signed-in installation's current race; no address or password from browser input."""
+    if not play_lock.acquire(blocking=False):
+        raise multiplayer.Refused("A drive is already being prepared.")
+    try:
+        ac = Path(settings.ac_path() or "")
+        if not (ac / "acs.exe").is_file():
+            raise multiplayer.Refused("Choose your Assetto Corsa installation in Settings.")
+        with lock:
+            if error := _play_blocker():
+                raise multiplayer.Refused(error)
+        if not system.ensure_steam():
+            raise multiplayer.Refused("Start Steam and sign in, then try again.")
+        if not system.WIN and not system.proton(str(ac)):
+            raise multiplayer.Refused("Drive once in Assetto Corsa via Steam so Map2Lap can find Proton.")
+        next_race = multiplayer.request()
+        ticket = next_race.get("join")
+        if not ticket or ticket["race_id"] != race_id or ticket["start_at_ms"] <= next_race["server_time_ms"]:
+            raise multiplayer.Refused("The join window for this race has closed.")
+        if not multiplayer.installed(ac, ticket["track"], ticket.get("track_version")):
+            raise multiplayer.Refused("Install the race's track version first.")
+        if not multiplayer.has_car(ac, ticket["car"]):
+            raise multiplayer.Refused("The assigned car is not installed.")
+        skins = _car_skins(str(ac), ticket["car"])
+        path = Path(race_ini())
+        with lock:
+            if error := _play_blocker():
+                raise multiplayer.Refused(error)
+            if official_state["state"] == "downloading":
+                raise multiplayer.Refused("Wait until the track installation finishes.")
+            multiplayer.prepare(path, ticket, skins[0] if skins else "")
+            try:
+                multiplayer.watch(path)
+                system.start_ac(str(ac), weather_effects=False)
+            except Exception:
+                multiplayer.restore(path)
+                raise
+        return {"ok": True}
+    finally:
+        play_lock.release()
 
 
 def _launch_play(ac, track_file, race_file, ini, selected_weather, effects, *, timed, record=False):
@@ -1067,7 +1116,63 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
         except OSError:
             return self._send(500, {"error": "Could not read or save feedback settings."})
 
+    def _multiplayer(self, action):
+        """Local-only race controls; the page sees availability, never the server password."""
+        headers = {"Cache-Control": "no-store"}
+        if (self.headers.get("Host") or "").rsplit(":", 1)[0] not in LOCAL_HOSTS:
+            return self._send(403, {"error": "Open the Multiplayer tab in Map2Lap."})
+        try:
+            body = {}
+            if self.command == "POST":
+                if not self._own_page():
+                    return self._send(403, {"error": "Only Map2Lap can enter a race."})
+                if not 0 <= int(self.headers.get("Content-Length", 0)) <= 4096:
+                    return self._send(413, {"error": "Invalid race request."})
+                body = self._body()
+                if not isinstance(body, dict):
+                    raise ValueError()
+            ac = Path(settings.ac_path() or "")
+            if action == "join":
+                return self._send(200, join_multiplayer(body.get("race_id")), headers=headers)
+            name = multiplayer.driver(Path(race_ini())) if settings.ac_path() else "Player"
+            if action == "roll":
+                car = body.get("car")
+                if not multiplayer.has_car(ac, car) or not multiplayer.installed(ac, body.get("track"), body.get("track_version")):
+                    raise multiplayer.Refused("Install the required track and car before entering.")
+                fields = {k: body.get(k) for k in ("round_id", "track", "track_version", "car")}
+                value = multiplayer.request("roll", {**fields, "name": name})
+            elif action == "install":
+                value = multiplayer.request()
+                target = value.get("join") if body.get("race_id") else value
+                if (not target or (body.get("race_id") and target.get("race_id") != body["race_id"])
+                        or target["track"] != body.get("track") or target["track_version"] != body.get("track_version")):
+                    raise multiplayer.Refused("The race track changed. Refresh the grid.")
+                if not (ac / "acs.exe").is_file():
+                    raise multiplayer.Refused("Choose your Assetto Corsa installation in Settings.")
+                track_id = target["track"].removeprefix("m2l_")
+                if not official.ID.fullmatch(track_id):
+                    raise multiplayer.Refused("No official download for this track.")
+                if target["track_version"] is None:
+                    return self._send(*official_install(track_id), headers=headers)
+                candidate = multiplayer.request(f"track/{track_id}/{target['track_version']}")
+                entries = official.parse_catalog({"schema": 1, "tracks": [candidate]})
+                if not entries or entries[0]["folder"] != target["track"] or entries[0]["version"] != target["track_version"]:
+                    raise multiplayer.Refused("The exact race track version is not downloadable.")
+                return self._send(*install_official_entry(entries[0]), headers=headers)
+            else:
+                value = multiplayer.request()
+            view = multiplayer.player_view(value, ac, name)
+            view["install_progress"] = dict(official_state)
+            view["launch_pending"] = multiplayer.pending(Path(race_ini()))
+            return self._send(200, view, headers=headers)
+        except multiplayer.Refused as exc:
+            return self._send(exc.status, {"error": str(exc)}, headers=headers)
+        except (ValueError, KeyError, TypeError, OSError):
+            return self._send(400, {"error": "Could not prepare the race. Check the track and AC settings."}, headers=headers)
+
     def do_GET(self):
+        if self.path == "/api/multiplayer":
+            return self._multiplayer("next")
         if self.path in ("/api/feedback", "/api/feedback?open=1"):
             return self._feedback()
         lane = re.fullmatch(r"/api/editor/([a-z0-9_]+)/ai-line/progress", self.path)
@@ -1187,6 +1292,8 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                 self._send(200, f.read(), WEB_TYPES.get(os.path.splitext(file)[1], "application/octet-stream"))
 
     def do_POST(self):
+        if route := re.fullmatch(r"/api/multiplayer/(roll|join|install)", self.path):
+            return self._multiplayer(route[1])
         if route := re.fullmatch(r"/api/feedback(?:/([1-9][0-9]*)/(messages|seen))?", self.path):
             return self._feedback(route)
         record = re.fullmatch(r"/api/editor/([a-z0-9_]+)/ai-line/record(?:/([0-9a-f]{32}))?", self.path)
@@ -1510,6 +1617,8 @@ if __name__ == "__main__":
     tidy_interrupted()
     _retire_route_layouts(settings.ac_path())
     _resume_best()
+    if settings.ac_path() and multiplayer.pending(Path(race_ini())):
+        multiplayer.watch(Path(race_ini()))
     try:
         trackcopy.tidy(settings.ac_path() or "")
     except OSError:
