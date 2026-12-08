@@ -9,19 +9,17 @@ test("the left race panel uses the booked track's stats and weather, even before
     join:{track:"m2l_hill",track_version:2,installed:false,car:"car_a",race_id:"current",slot:2,name:"Driver",start_at_ms:Date.now()+120000,
       track_info:{title:"Hill climb", kind:"route", length_m:7300}, conditions:{...conditions,kind:"rain",intensity:"heavy",season:"autumn",airTemperature:9,roadTemperature:12},
       record:{name:"Hill record holder",total_ms:302230},
-      starting_grid:[{position:1,kind:"ai",name:"AI 1"},{position:2,kind:"player",name:"Driver"}]}}}));
+      starting_grid:[{position:1,kind:"ai",name:"AI 1",roll:88},{position:2,kind:"player",name:"Driver",roll:41}]}}}));
   await page.goto("/");
   await page.getByTestId("nav-multiplayer").click();
-  const panel = page.getByTestId("workspace-panel");
+  const panel = page.getByRole("complementary",{name:"Race details"});
   await expect(panel.getByRole("heading",{name:"Hill climb"})).toBeVisible();
   for (const fact of ["7.30 km", "Heavy rain", "Autumn", "9 °C", "12 °C"]) {
     await expect(panel.getByText(fact,{exact:true})).toBeVisible();
   }
   await expect(panel.getByText("Green in")).toBeVisible();
-  const right = page.getByRole("complementary",{name:"Race details"});
-  await expect(right.getByRole("heading")).toHaveText(["Starting grid","Track record"]);
-  await expect(right.getByText("AI 1", {exact:true})).toBeVisible();
-  await expect(right.getByText("5:02.230")).toBeVisible();
-  await expect(right.getByText("Hill record holder")).toBeVisible();
-  await expect(right.getByText("Next driver")).toHaveCount(0);
+  await expect(panel.getByRole("heading")).toHaveText(["Hill climb","Starting grid"]);
+  await expect(panel.getByRole("listitem")).toHaveText([/1\s*AI 1\s*AI\s*88/, /2\s*Driver\s*41/]);
+  await expect(panel.getByText("5:02.230 · Hill record holder")).toBeVisible();
+  await expect(panel.getByText("Next driver")).toHaveCount(0);
 });

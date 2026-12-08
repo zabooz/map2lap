@@ -15,6 +15,8 @@ interface Grid extends Track {
   round_id: string; server_time_ms: number; scheduled_ms: number | null; grid_size: number; driver: string;
   cars: string[]; installed_cars: string[]; entries: Seat[]; entry: Seat | null; join: Ticket | null;
   car_names?: Record<string,string>;
+  /** The next grid as it stands, the AI included. */
+  starting_grid?: GridPlace[];
   preparing: Frozen | null;
   launch_pending: boolean;
   removed: boolean;
@@ -83,8 +85,7 @@ export function Multiplayer({acOk, settings, details, onTrack, localTrack, live}
   const installError = progress?.id === track?.track.replace(/^m2l_/, "") && progress?.state === "error" ? progress.error : "";
   const blocked = working || offline || installing;
   const frozen = ticket ?? grid?.preparing;
-  const rows = frozen ? frozen.starting_grid ?? [] :
-    (grid?.entries ?? []).map((seat, i): GridPlace => ({position: i + 1, name: seat.name, kind: "player"}));
+  const rows = (frozen ?? grid)?.starting_grid ?? [];
 
   return <section className={styles.controls} aria-label="Multiplayer">
     <header className={styles.head}><h2>Multiplayer</h2></header>
@@ -95,7 +96,7 @@ export function Multiplayer({acOk, settings, details, onTrack, localTrack, live}
           clockLabel={ticket ? "Green in" : frozen ? "Server status" : "Registration closes in"}
           clock={frozen && !ticket ? "Loading grid" : deadline ? remaining(deadline - now) : "Manual start"} />
         {isOn(live) && <LiveRacePanel race={live} />}
-        <RaceGridPanel rows={rows} frozen={!!frozen} capacity={grid.grid_size} record={(frozen ?? grid).record} /></>, details)}
+        <RaceGridPanel rows={rows} frozen={!!frozen} players={grid.entries.length} capacity={grid.grid_size} /></>, details)}
         <section className={styles.entry}><h3>Your entry</h3><p>{ticket?.name || grid.driver}</p>
           {ticket ? <p>Grid #{ticket.slot} · <strong>{grid.car_names?.[ticket.car] ?? ticket.car}</strong></p> :
             grid.preparing ? <p>Assigned car: {grid.car_names?.[grid.preparing.car] ?? grid.preparing.car}</p> :

@@ -5,7 +5,7 @@ import {DEFAULT_WEATHER, type WeatherOptions} from "../editor/scene/weather";
 import card from "./StatusCard.module.css";
 import styles from "./RacePanels.module.css";
 
-export interface GridPlace {position: number; name: string; kind: "player" | "ai"}
+export interface GridPlace {position: number; name: string; kind: "player" | "ai"; roll: number}
 export interface RaceFacts {
   track: string;
   track_version?: number | null;
@@ -40,6 +40,7 @@ export function RaceTrackPanel({race, local, stage, clockLabel, clock}: {
         {installed?.tiles != null && <div><dt>Tiles</dt><dd>{installed.tiles}</dd></div>}
         {installed?.kn5_bytes != null && <div><dt>Track file</dt><dd>{fmtBytes(installed.kn5_bytes)}</dd></div>}
         <div><dt>{clockLabel}</dt><dd>{clock}</dd></div>
+        <div><dt>Track record</dt><dd>{race.record ? `${fmtLap(race.record.total_ms)} · ${race.record.name}` : "No player time yet"}</dd></div>
       </dl>
       <dl className={card.stats} aria-label="Race conditions">
         <div><dt>Weather</dt><dd>{weather}{c.fog ? " · fog" : ""}</dd></div>
@@ -52,25 +53,21 @@ export function RaceTrackPanel({race, local, stage, clockLabel, clock}: {
   </section>;
 }
 
-export function RaceGridPanel({rows, frozen, capacity, record}: {
-  rows: GridPlace[]; frozen: boolean; capacity: number; record: RaceFacts["record"];
+/** The starting grid with each driver's roll: the frozen one, or the next one as it stands (the AI with their rolls in
+ * the places players leave; a player who rolls takes the place of the AI with the lowest). `players` of `capacity`
+ * have entered the next one. */
+export function RaceGridPanel({rows, frozen, players, capacity}: {
+  rows: GridPlace[]; frozen: boolean; players: number; capacity: number;
 }) {
-  return <>
-    <section className={card.card}><div className={card.content}>
-      <div className={card.top}><h2 className={card.title}>Starting grid</h2>
-        <span className={card.time}>{frozen ? `${rows.length} slots` : `${rows.length} / ${capacity}`}</span></div>
-      {!frozen && <p className={styles.note}>Provisional until registration closes.</p>}
-      {rows.length ? <ol className={styles.list}>{rows.map(row => <li key={row.position} value={row.position}>
-        <span className={styles.place}>{row.position}</span><span>{row.name}</span>
-        {row.kind === "ai" && <small>AI</small>}
-      </li>)}</ol> : <p className={styles.note}>No players entered yet.</p>}
-    </div></section>
-    <section className={card.card}><div className={card.content}>
-      <h2 className={card.title}>Track record</h2>
-      {record ? <><strong className={card.big}>{fmtLap(record.total_ms)}</strong><span>{record.name}</span></> :
-        <p className={styles.note}>No player time recorded yet.</p>}
-    </div></section>
-  </>;
+  return <section className={card.card}><div className={card.content}>
+    <div className={card.top}><h2 className={card.title}>Starting grid</h2>
+      <span className={card.time}>{frozen ? `${rows.length} slots` : `${players} / ${capacity} players`}</span></div>
+    {!frozen && <p className={styles.note}>Provisional until registration closes.</p>}
+    {rows.length ? <ol className={styles.list}>{rows.map(row => <li key={row.position} value={row.position}>
+      <span className={styles.place}>{row.position}</span><span>{row.name}{row.kind === "ai" && <small> AI</small>}</span>
+      <span className={styles.gap} title="Roll">{row.roll}</span>
+    </li>)}</ol> : <p className={styles.note}>No players entered yet.</p>}
+  </div></section>;
 }
 
 /** The race that runs now: each car's place, name and gap to the car ahead (the leader once finished: its race time;
