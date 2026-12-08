@@ -220,7 +220,7 @@ export function TrackMap({tab, track, picked, move}: {tab: Tab; track: NewTrack;
       <View move={move} />
       {tab === "new" && track.mode !== "area" && <Route track={track} />}
       {tab === "new" && track.mode === "area" && <Area track={track} />}
-      {tab === "mine" && picked && <Picked track={picked} />}
+      {(tab === "mine" || tab === "multiplayer") && picked && <Picked track={picked} />}
     </MapContainer>
   );
 }

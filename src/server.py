@@ -1141,6 +1141,8 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                     raise multiplayer.Refused("Install the required track and car before entering.")
                 fields = {k: body.get(k) for k in ("round_id", "track", "track_version", "car")}
                 value = multiplayer.request("roll", {**fields, "name": name})
+            elif action == "leave":
+                value = multiplayer.request("leave", {"round_id": body.get("round_id")})
             elif action == "install":
                 value = multiplayer.request()
                 target = value.get("join") if body.get("race_id") else value
@@ -1292,7 +1294,7 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                 self._send(200, f.read(), WEB_TYPES.get(os.path.splitext(file)[1], "application/octet-stream"))
 
     def do_POST(self):
-        if route := re.fullmatch(r"/api/multiplayer/(roll|join|install)", self.path):
+        if route := re.fullmatch(r"/api/multiplayer/(roll|leave|join|install)", self.path):
             return self._multiplayer(route[1])
         if route := re.fullmatch(r"/api/feedback(?:/([1-9][0-9]*)/(messages|seen))?", self.path):
             return self._feedback(route)

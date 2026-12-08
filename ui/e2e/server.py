@@ -542,6 +542,10 @@ def stand_ins():
         if path == "roll":
             assert fields["round_id"] == "round-1" and fields["track_version"] == 1
             mp_grid["entry"] = {"name": fields["name"], "car": fields["car"], "roll": 63}
+        if path == "leave":
+            assert fields == {"round_id": "round-1"}
+            mp_grid.pop("entry", None)
+            mp_grid["removed"] = True
         now = int(time.time()*1000)
         entry = mp_grid.get("entry")
         ticket = None
@@ -551,7 +555,8 @@ def stand_ins():
                           start_at_ms=now+90000, password="private-e2e-ticket")
         return dict(round_id="round-2" if ticket else "round-1", track="m2l_delta",track_version=1,
                     cars=["car_a"],grid_size=12,scheduled_ms=now+900000,server_time_ms=now,
-                    entries=[entry] if entry and not ticket else [],entry=None if ticket else entry,join=ticket)
+                    entries=[entry] if entry and not ticket else [],entry=None if ticket else entry,
+                    removed=mp_grid.get("removed", False),join=ticket)
     server.multiplayer.request = multiplayer_service
     server.multiplayer.driver = lambda path: "Test Driver"
     server.multiplayer.watch = lambda path: None  # The fixture owns/reset the temporary AC session itself.

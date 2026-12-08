@@ -87,6 +87,10 @@ export function App() {
   const [rebuildOptions, setRebuildOptions] = useState<Record<string, Partial<BuildOptions & {width: number}>>>({});
 
   const {tracks, car, reload} = useTracks();
+  const [raceTrackName, setRaceTrackName] = useState("");
+  const [raceDetails, setRaceDetails] = useState<HTMLElement | null>(null);
+  const raceTrack = tracks.find(t => t.name === raceTrackName);
+  const showRaceTrack = useCallback((name: string) => { setRaceTrackName(name); void reload(); }, [reload]);
   const own = tracks.filter(t => !t.official);      // (official ones stand under Official only, never in the Editor)
   const official = useOfficial(tab === "mine" && group === "official", () => void reload());
   const settings = useSettings();
@@ -265,7 +269,7 @@ export function App() {
           {attention && <span className={styles.attention} aria-hidden="true">!</span>}
         </button>
       </nav>
-      <aside className={styles.sidebar} hidden={tab === "multiplayer"} inert={settingsOpen}>
+      <aside className={styles.sidebar} inert={settingsOpen}>
         <div className={styles.head}>
           <div className={styles.brand}>
             <b>Map2Lap</b>
@@ -280,7 +284,9 @@ export function App() {
         <div ref={panelBody} className={styles.panelBody} data-testid="workspace-panel">
           <EditorPanel tracks={own} choice={shownEditTrack} status={editStatus} hidden={tab !== "edit"} fileRef={setFileHost} savedRef={setSavedHost} toolsRef={setToolsHost} onChoose={setEditTrack} />
 
-          <div id="work" className="view" hidden={tab === "edit"}>
+          {tab === "multiplayer" && <Multiplayer acOk={acOk} settings={() => openInstallation("ac")}
+            details={raceDetails} onTrack={showRaceTrack} trackTitle={raceTrack?.title} />}
+          <div id="work" className="view" hidden={tab === "edit" || tab === "multiplayer"}>
             <div className={`${styles.panes}${mine ? ` ${styles.mine}` : ""}`}>
               <NewTrackPane track={track} off={tab !== "new"} busy={busy} onMove={setMove} />
               {mine && <MyTracksPane tracks={shownTracks} group={group} pick={pick} search={trackSearch} filter={trackFilter} note={official.note}
@@ -331,12 +337,12 @@ export function App() {
         </div>
       </aside>
 
-      <main className={`${styles.main} ${tab === "multiplayer" ? styles.multiplayer : tab !== "edit" ? styles.withDetails : ""}`} inert={settingsOpen}>
-        {tab === "multiplayer" && <Multiplayer acOk={acOk} settings={() => openInstallation("ac")} />}
-        <div className={styles.mapSpace} hidden={tab === "multiplayer"}>
-          <TrackMap tab={tab} track={track} picked={picked} move={move} />
+      <main className={`${styles.main} ${tab !== "edit" ? styles.withDetails : ""}`} inert={settingsOpen}>
+        <div className={styles.mapSpace}>
+          <TrackMap tab={tab} track={track} picked={tab === "multiplayer" ? raceTrack : picked} move={move} />
           {hint && <div data-testid="map-hint" className={styles.hint}>{hint}</div>}
         </div>
+        {tab === "multiplayer" && <aside ref={setRaceDetails} className={styles.details} aria-label="Race details" />}
         {tab !== "edit" && tab !== "multiplayer" && <aside data-testid="track-details" className={styles.details} aria-label="Track details">
           <StatusCard status={status} showResult={showResult} tab={tab} mode={track.mode} group={group} picked={picked} repair={pickedEditor?.repair}
                       installed={installed} title={track.title.trim()} selection={track.selection} width={width}
