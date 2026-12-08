@@ -42,6 +42,12 @@ class MultiplayerTest(unittest.TestCase):
             multiplayer.restore(path)
             self.assertEqual(path.read_bytes(), b"[TEMPERATURE]\nAMBIENT=40\n")
 
+    def test_the_registration_state_reaches_the_page(self):
+        with tempfile.TemporaryDirectory() as root:
+            draft = dict(track="m2l_other", track_version=1, cars=["bmw"], registration="open", scheduled_ms=None)
+            view = multiplayer.player_view(draft, Path(root), "Driver")
+            self.assertEqual(view["registration"], "open")
+
     def test_live_cars_stand_on_the_map_around_the_track_anchor(self):
         car = dict(slot=0, place=1, name="Lea", kind="player", heading_deg=90.0, progress_m=300.0,
                    gap_ahead_ms=None, gap_leader_ms=None, total_ms=None)

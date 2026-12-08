@@ -159,7 +159,7 @@ def has_car(ac, model):
 def player_view(value, ac, name):
     """Enrich public grid data with local content availability. Never expose a join secret."""
     result = {k: value.get(k) for k in ("round_id", "track", "track_version", "cars", "grid_size",
-                                         "scheduled_ms", "server_time_ms", "entries", "entry", "preparing", "removed",
+                                         "registration", "scheduled_ms", "server_time_ms", "entries", "entry", "preparing", "removed",
                                          "track_info", "record", "conditions", "car_names",
                                          "starting_grid", "current")}
     result.update(driver=name, installed=installed(ac, value["track"], value["track_version"]),

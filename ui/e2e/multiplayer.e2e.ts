@@ -67,3 +67,29 @@ test("spectators see the running race live: cars on the map and places with thei
   await expect(page.locator(".leaflet-marker-pane").getByText("2", {exact:true})).toBeVisible();
   await expect(page.locator(".leaflet-marker-pane").getByText("3", {exact:true})).toHaveCount(0);
 });
+
+test("the next grid's registration: open while a race runs, then closing with its time, closed or paused", async ({page}) => {
+  let registration = "open";
+  await page.route("**/api/multiplayer", async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const closes = registration === "closing" ? json.scheduled_ms
+      : registration === "closed" ? json.server_time_ms - 1000 : null;
+    await route.fulfill({response, json: {...json, registration, scheduled_ms: closes}});
+  });
+  await page.goto("/");
+  await page.getByTestId("nav-multiplayer").click();
+  const controls = page.getByTestId("workspace-panel");
+  await controls.getByRole("button", {name: "Install race track"}).click();
+  const track = controls.getByRole("region", {name: "Race track"});
+  await expect(track).toContainText(/Registration\s*Open/);
+  await expect(controls.getByRole("button", {name: "Qualifying"})).toBeEnabled();
+  registration = "closing";
+  await expect(track).toContainText(/Registration closes in\s*1[45]:\d\d/, {timeout: 10_000});
+  registration = "closed";
+  await expect(track).toContainText(/Registration\s*Closed/, {timeout: 10_000});
+  await expect(controls.getByRole("button", {name: "Registration closed"})).toBeDisabled();
+  registration = "paused";
+  await expect(track).toContainText(/Registration\s*Paused/, {timeout: 10_000});
+  await expect(controls.getByRole("button", {name: "Registration paused"})).toBeDisabled();
+});

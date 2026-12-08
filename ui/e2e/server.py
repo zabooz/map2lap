@@ -557,7 +557,7 @@ def stand_ins():
                           conditions={**server.weather.DEFAULT, "kind":"rain", "intensity":"heavy", "season":"autumn"},
                           start_at_ms=now+90000, password="private-e2e-ticket")
         return dict(round_id="round-2" if ticket else "round-1", track="m2l_delta",track_version=1,
-                    cars=["car_a"],grid_size=12,scheduled_ms=now+900000,server_time_ms=now,
+                    cars=["car_a"],grid_size=12,registration="closing",scheduled_ms=now+900000,server_time_ms=now,
                     entries=[entry] if entry and not ticket else [],entry=None if ticket else entry,
                     starting_grid=[dict(position=1, name=entry["name"], kind="player", roll=entry["roll"])]
                     if entry and not ticket else [],

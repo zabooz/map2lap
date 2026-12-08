@@ -22,7 +22,10 @@ interface Current extends RaceFacts {
   results?: RaceResult[] | null;
 }
 interface Grid extends Track {
-  round_id: string; server_time_ms: number; scheduled_ms: number | null; grid_size: number; driver: string;
+  round_id: string; server_time_ms: number; grid_size: number; driver: string;
+  /** The next grid's registration: open while a race runs (it closes a registration time after that race ended),
+   * closing at `scheduled_ms`, closed from then until the grid freezes, paused without a schedule. */
+  registration: "open" | "closing" | "closed" | "paused"; scheduled_ms: number | null;
   cars: string[]; installed_cars: string[]; entries: Seat[]; entry: Seat | null; join: Ticket | null;
   car_names?: Record<string,string>;
   /** The next grid as it stands, the AI included. */
@@ -46,6 +49,16 @@ function raceClock(race: Current, now: number): [label: string, value: string] {
     return now < race.start_at_ms ? ["Green in", remaining(race.start_at_ms - now)] : ["Status", "Racing"];
   return ["Status", {loading: "Loading grid", waiting: "On the grid", racing: "Racing", finished: "Finished",
     failed: "Cancelled"}[race.phase]];
+}
+
+/** The next grid's registration line and whether players may roll or leave now: open, closing with the time left
+ * (closed once the page's clock passes it, before the site's next answer), closed, paused. Pure. */
+function registrationClock(grid: Grid, now: number): {label: string; value: string; signUp: boolean} {
+  const closes = grid.scheduled_ms;
+  if (grid.registration === "closing" && closes && closes > now)
+    return {label: "Registration closes in", value: remaining(closes - now), signUp: true};
+  const state = grid.registration === "closing" ? "closed" : grid.registration;
+  return {label: "Registration", value: {open: "Open", closed: "Closed", paused: "Paused"}[state], signUp: state === "open"};
 }
 
 /** Whether a race is still to come or on the road (its track is the one on the map). Pure. */
@@ -119,6 +132,7 @@ export function Multiplayer({acOk, settings, details, onTrack, localTrack, live}
   const blocked = working || offline || installing;
   const current = grid?.current;
   const [clockLabel, clockValue] = current ? raceClock(current, now) : ["", ""];
+  const signUp = grid ? registrationClock(grid, now) : null;
 
   return <section className={styles.controls} aria-label="Multiplayer">
     <header className={styles.head}><h2>Multiplayer</h2></header>
@@ -129,8 +143,7 @@ export function Multiplayer({acOk, settings, details, onTrack, localTrack, live}
           clockLabel={clockLabel} clock={clockValue} />
         {current.results?.length ? <RaceResultsPanel results={current.results} />
           : isOn(live) && <LiveRacePanel race={live} />}</>, details)}
-      <RaceTrackPanel race={grid} local={localTrack} stage="Next grid" clockLabel="Registration closes in"
-        clock={grid.scheduled_ms ? remaining(grid.scheduled_ms - now) : "Manual start"} />
+      <RaceTrackPanel race={grid} local={localTrack} stage="Next grid" clockLabel={signUp!.label} clock={signUp!.value} />
       <RaceGridPanel rows={grid.starting_grid ?? []} frozen={false} players={grid.entries.length} capacity={grid.grid_size} />
         <section className={styles.entry}><h3>Your entry</h3><p>{ticket?.name || grid.driver}</p>
           {ticket ? <p>Grid #{ticket.slot} · <strong>{grid.car_names?.[ticket.car] ?? ticket.car}</strong></p> :
@@ -151,10 +164,11 @@ export function Multiplayer({acOk, settings, details, onTrack, localTrack, live}
               {grid.launch_pending || launched === ticket.race_id ? "Assetto Corsa launched" : working ? "Starting…" : ticket.car_installed ? "Join in Assetto Corsa" : "Install the assigned car"}</button>
             : grid.entry ? <p className={styles.entered}>Entered · rolled {grid.entry.roll}. Join here when the grid closes.</p>
             : grid.removed ? <p role="status">Out of this round. You can enter the next race.</p>
-            : <button className={shell.primary} disabled={blocked || !selected || !grid.scheduled_ms || grid.scheduled_ms <= now || grid.entries.length >= grid.grid_size}
+            : <button className={shell.primary} disabled={blocked || !selected || !signUp!.signUp || grid.entries.length >= grid.grid_size}
               onClick={() => setQualifying(true)}>
-                {!grid.scheduled_ms ? "Registration paused" : grid.entries.length >= grid.grid_size ? "Grid full" : "Qualifying"}</button>}
-          {grid.entry && <button type="button" disabled={working || offline || !grid.scheduled_ms || grid.scheduled_ms <= now}
+                {!signUp!.signUp ? `Registration ${grid.registration === "paused" ? "paused" : "closed"}`
+                  : grid.entries.length >= grid.grid_size ? "Grid full" : "Qualifying"}</button>}
+          {grid.entry && <button type="button" disabled={working || offline || !signUp!.signUp}
             title="Give up your place and roll for this round" onClick={() => void action("leave", {round_id: grid.round_id})}>Leave queue</button>}
           </div>
           {(issue || installError) && <p className={styles.notice} role="alert">{issue || installError}</p>}
