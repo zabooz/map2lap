@@ -240,6 +240,12 @@ class Hosting(unittest.TestCase):
         self.assertTrue(Tunnel.instances[0].closed)
         self.assertIn(("DELETE", "mine", None), self.site.calls)
 
+    def test_ticks_come_every_2_s_until_the_site_lists_the_lobby_then_every_10_s(self):
+        self.open()
+        self.assertEqual(self.hosting.wait_s(), 2)
+        self.hosting.tick()
+        self.assertEqual(self.hosting.wait_s(), 10)
+
     def test_tick_polls_the_lobby_and_tells_reachability(self):
         self.open()
         self.site.listed = False

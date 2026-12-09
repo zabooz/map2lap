@@ -14,7 +14,11 @@ test("hosting a fresh track opens the lobby, and Start drives the host on its ow
   await host.getByLabel("Places").selectOption("4");
   await host.getByRole("button", {name: "Open lobby"}).click();
   await expect(host.getByText("Lobby open")).toBeVisible();
-  await expect(host.getByText("Reachable", {exact: false})).toBeVisible();
+  const toast = page.getByTestId("toast-lobby-start");
+  await expect(toast).toContainText("Starting lobby…");
+  await backend.post("/__test/lobby-tick", {});
+  await expect(toast).toContainText("Lobby started", {timeout: 5_000});
+  await expect(toast).toHaveCount(0, {timeout: 10_000});
   await expect(page.getByRole("table", {name: "Lobbies"}).getByText("Beta Test")).toBeVisible();
   await host.getByRole("button", {name: "Start"}).click();
   await expect.poll(backend.calls, {timeout: 15_000}).toContainEqual(["online", "127.0.0.1", "beta", "car_a"]);

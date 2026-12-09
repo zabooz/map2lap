@@ -3,6 +3,7 @@ import {createPortal} from "react-dom";
 import {get, post} from "../api";
 import type {WeatherOptions} from "../editor/scene/weather";
 import {HostPanel} from "./HostPanel";
+import {listDelay} from "./lobbyStart";
 import {LobbyDetails} from "./LobbyDetails";
 import {LobbyList} from "./LobbyList";
 import styles from "./SelfHosted.module.css";
@@ -32,7 +33,6 @@ export interface Hosting {
 export interface HostTrack {name: string; title: string | null; kind: LobbyKind; built: number | null; places: number; reason: string | null}
 interface Overview {tracks: HostTrack[]; lobbies: LobbyItem[]; error: string | null; hosting: Hosting}
 
-const LIST_MS = 10_000;     // the lobby list and the user's tracks
 const VIEW_MS = 3_500;      // the picked lobby, as official races' grid
 
 /** Multiplayer → Self-hosted: host a lobby (left), the open lobbies (middle), the picked lobby (right). */
@@ -56,7 +56,7 @@ export function SelfHosted({acOk, settings, details, middle}: {
       const next = await get<Overview & {error?: string}>("/api/lobby", controller.signal);
       if (controller.signal.aborted) return;
       if (next && Array.isArray(next.tracks)) { setOverview(next); setOffline(false); } else setOffline(true);
-      timer = setTimeout(() => void read(), LIST_MS);
+      timer = setTimeout(() => void read(), listDelay(next?.hosting));
     }
     void read();
     return () => { controller.abort(); clearTimeout(timer); };

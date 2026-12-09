@@ -22,6 +22,7 @@ from app.paths import ROOT
 log = logging.getLogger(__name__)
 
 TICK_S = 10             # the site drops a lobby whose host sends nothing for 60 s
+START_TICK_S = 2        # until the site lists a new lobby: the page shows "Starting lobby…" that long
 # The site's limits on a lobby's conditions (map2lap-site src/race-conditions.ts)
 SITE_LIMITS = {"airTemperature": (-30, 50), "roadTemperature": (-30, 80), "windSpeed": (0, 40)}
 
@@ -212,9 +213,13 @@ class Hosting:
                     return self.close("The site closed the lobby")
                 log.info("lobby: the site did not answer (%s)", e)
 
+    def wait_s(self):
+        """Seconds to the next tick: START_TICK_S while the site does not list the lobby yet, else TICK_S."""
+        return TICK_S if self.reachable else START_TICK_S
+
     def _run(self):
         stop = self._stop
-        while not stop.wait(TICK_S):
+        while not stop.wait(self.wait_s()):
             try:
                 self.tick()
             except Exception:                   # a tick must never end the thread silently while hosting

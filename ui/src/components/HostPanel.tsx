@@ -1,9 +1,11 @@
-import {useEffect, useState} from "react";
+import {useEffect, useRef, useState} from "react";
 import {get} from "../api";
 import shell from "../App.module.css";
 import {DEFAULT_WEATHER, type WeatherOptions} from "../editor/scene/weather";
 import type {Hosting, HostTrack} from "./SelfHosted";
 import styles from "./HostPanel.module.css";
+import {LOBBY_TOAST, lobbyToast} from "./lobbyStart";
+import {toasts} from "./toastStore";
 
 type Cars = {cars: {id: string; name: string}[]; last: string | null};
 const LAPS = [1, 2, 3, 5, 10, 15, 20, 30];
@@ -37,6 +39,17 @@ export function HostPanel({tracks, hosting, acOk, settings, act}: {
     return () => { alive = false; };
   }, []);
 
+  // the start in a toast: "Starting lobby…" until the site lists the lobby, then "Lobby started", which goes by itself
+  const wasStarting = useRef(false);
+  const starting = hosting.phase !== "closed" && !hosting.reachable;
+  useEffect(() => {
+    const toast = lobbyToast(hosting, wasStarting.current);
+    if (toast) toasts.post(toast);
+    else toasts.remove(LOBBY_TOAST);
+    wasStarting.current = starting;
+  }, [hosting, starting]);
+  useEffect(() => () => toasts.remove(LOBBY_TOAST), []);
+
   const track = tracks.find(t => t.name === name) ?? tracks.find(t => !t.reason) ?? tracks[0];
   const places = Math.max(2, track?.places ?? 2);     // (the server's: the start places, at most 8 players)
   const update = <K extends keyof WeatherOptions>(key: K, value: WeatherOptions[K]) => setWeather(old => ({...old, [key]: value}));
@@ -57,8 +70,6 @@ export function HostPanel({tracks, hosting, acOk, settings, act}: {
     return <section className={styles.host} aria-label="Host a lobby">
       <p className={styles.open}>Lobby open</p>
       <p className={styles.trackName}>{mine?.title ?? hosting.track}</p>
-      <p className={hosting.reachable ? styles.good : styles.notice}>
-        {hosting.reachable ? "Reachable from the internet" : "Not reachable from the internet yet"}</p>
       <p className={styles.muted}>{hosting.phase === "race" ? "Race running. The lobby returns here after it."
         : hosting.phase === "free" ? "Free driving is open." : `${hosting.members.length || 1} in the lobby`}</p>
       <div className={shell.actions}>

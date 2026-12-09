@@ -590,7 +590,7 @@ def stand_ins():
                 version=fields["version"], overture=fields["overture"], osm=fields["osm"],
                 conditions=fields["conditions"])}
             lobby_site["starts"] = 0
-            return {"id": lobby_site["mine"]["id"], "reachable": True,
+            return {"id": lobby_site["mine"]["id"], "reachable": False,
                     "relay": {"host": "relay.test", "port": 9690, "token": "e2e-token"}}
         if path == "mine":
             lobby_site["mine"] = None
@@ -810,6 +810,8 @@ class Handler(server.Handler):
                 feedback_entry(ticket, type="status", status=body["status"])
             else:
                 feedback_entry(ticket, type="message", author="admin", text=body["text"], images=0)
+        elif self.path == "/__test/lobby-tick":      # (the own lobby's tick: the site lists it now)
+            server.hosting.tick()
         elif self.path == "/__test/lobby-start":     # (the stranger's lobby: its host presses Start)
             lobby_site["remote_starts"] += 1
         elif self.path == "/__test/close-grid":
