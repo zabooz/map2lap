@@ -164,6 +164,32 @@ class Ready(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 5)
 
 
+@unittest.skipIf(os.name == "nt", "the parent-death signal is Linux's")
+class Process(unittest.TestCase):
+    """acServer runs until stopped or Map2Lap ends, whichever thread started it."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        ac = Path(self.tmp.name)
+        exe = ac / "server" / "acServer"
+        exe.parent.mkdir()
+        exe.write_text("#!/bin/sh\nexec sleep 30\n")
+        exe.chmod(0o755)
+        self.server = acserver.Server(ac, ac / "work")
+
+    def tearDown(self):
+        self.server.stop()
+        self.tmp.cleanup()
+
+    def test_acserver_outlives_the_thread_that_started_it(self):
+        # (a page request's thread starts it and ends right after; the old parent-death signal then ended acServer)
+        starter = threading.Thread(target=self.server.start, args=("waiting", SETUP, "s3cret-pass", PORTS))
+        starter.start()
+        starter.join()
+        time.sleep(0.5)
+        self.assertTrue(self.server.running(), f"acServer ended with {self.server.proc.poll()}")
+
+
 @unittest.skipUnless(os.environ.get("MAP2LAP_ACSERVER_AC"), "set MAP2LAP_ACSERVER_AC to an AC folder with server/")
 class RealServer(unittest.TestCase):
     """Kunos' acServer from an AC folder, copied first: the AC folder itself is never changed."""

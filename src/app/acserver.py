@@ -10,10 +10,12 @@ start places (the app caps it).
 import logging
 import os
 from pathlib import Path
+import queue
 import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 
@@ -81,10 +83,44 @@ def install_track_data(ac, track_dir):
 
 
 def _die_with_parent():
-    """Linux: the child gets SIGTERM when Map2Lap's process ends, even by a crash (prctl PR_SET_PDEATHSIG)."""
+    """Linux: the child gets SIGTERM when the thread that started it ends (prctl PR_SET_PDEATHSIG): start it from
+    _spawn's thread, which ends only with Map2Lap's process, also by a crash."""
     import ctypes
     import signal
     ctypes.CDLL(None).prctl(1, signal.SIGTERM)
+
+
+_spawn_queue = None
+_spawn_lock = threading.Lock()
+
+
+def _spawn(args, **kw):
+    """subprocess.Popen(args, **kw), on Linux from one thread that lives as long as Map2Lap. The parent-death signal
+    follows the starting thread, not the process: acServer started from a page request's thread got SIGTERM as soon
+    as that request was answered."""
+    if os.name == "nt":
+        return subprocess.Popen(args, **kw)
+    global _spawn_queue
+    with _spawn_lock:
+        if _spawn_queue is None:
+            _spawn_queue = queue.Queue()
+            threading.Thread(target=_spawner, args=(_spawn_queue,), name="acserver-spawner", daemon=True).start()
+    box, done = [], threading.Event()
+    _spawn_queue.put((args, kw, box, done))
+    done.wait()
+    if isinstance(box[0], BaseException):
+        raise box[0]
+    return box[0]
+
+
+def _spawner(jobs):
+    while True:
+        args, kw, box, done = jobs.get()
+        try:
+            box.append(subprocess.Popen(args, **kw))
+        except BaseException as e:          # (handed to the caller's thread)
+            box.append(e)
+        done.set()
 
 
 def busy_ports(ports):
@@ -127,9 +163,9 @@ class Server:
         entries.write_text(entry_list(setup["car"], setup["slots"]), encoding="utf-8")
         with open(self.work / "acserver.log", "wb") as out:
             kw = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"preexec_fn": _die_with_parent}
-            self.proc = subprocess.Popen([str(self.executable()), "-c", str(cfg), "-e", str(entries)],
-                                         cwd=self.ac / "server", stdout=out, stderr=subprocess.STDOUT,
-                                         stdin=subprocess.DEVNULL, **kw)
+            self.proc = _spawn([str(self.executable()), "-c", str(cfg), "-e", str(entries)],
+                               cwd=self.ac / "server", stdout=out, stderr=subprocess.STDOUT,
+                               stdin=subprocess.DEVNULL, **kw)
         if os.name == "nt":
             self._job = _kill_on_close(self.proc)
 
