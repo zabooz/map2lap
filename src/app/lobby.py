@@ -114,8 +114,8 @@ class Hosting:
 
     def __init__(self, *, site=request, server=acserver.Server, open_ports=upnp.open_ports,
                  current_data=lobbyfresh.current_data, checksum=lobbydigest.driving_checksum, listing=mytracks.listing,
-                 now=time.time, work=None, ticker=True):
-        self.site, self.server_class, self.open_ports = site, server, open_ports
+                 now=time.time, work=None, ticker=True, busy_ports=acserver.busy_ports):
+        self.site, self.server_class, self.open_ports, self.busy_ports = site, server, open_ports, busy_ports
         self.current_data, self.checksum, self.listing, self.now = current_data, checksum, listing, now
         self.work = Path(work) if work else Path(ROOT) / "out" / "lobby"
         self.ticker = ticker
@@ -168,6 +168,8 @@ class Hosting:
                     "port": acserver.PORTS["tcp"], "cport": acserver.PORTS["http"], "name": options["name"]}
             if options.get("lobby_password"):
                 body["lobby_password"] = options["lobby_password"]
+            if busy := self.busy_ports(acserver.PORTS):
+                raise Refused(f"Another program uses {', '.join(busy)}, which acServer needs: close it to host a lobby", 409)
             body["checksum"] = self.sum = self.checksum(track_dir)
             self.stamp = _stamp(track_dir)
             acserver.install_track_data(ac, track_dir)
@@ -187,9 +189,14 @@ class Hosting:
             return self.state()
 
     def _start(self, phase):
-        """(Re)start acServer in phase with a new password nobody has yet."""
+        """(Re)start acServer in phase with a new password nobody has yet. When it does not come up (acServer.ready),
+        hosting ends (a listed lobby leaves the site) and Refused says so: nobody is sent to a dead server."""
         self.password = secrets.token_urlsafe(12)
         self.server.start(phase, self.setup, self.password, acserver.PORTS, admin_password=secrets.token_urlsafe(12))
+        if not self.server.ready(acserver.PORTS):
+            message = f"acServer did not start: see {Path(self.work) / 'acserver.log'}"
+            self.close(message)
+            raise Refused(message, 500)
         self.started, self.phase = self.now(), phase
 
     def play(self):

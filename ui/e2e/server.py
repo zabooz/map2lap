@@ -642,6 +642,8 @@ def stand_ins():
             self.on = False
         def running(self):
             return self.on
+        def ready(self, ports):
+            return self.on
         def race_over(self, since):
             return False
     server.lobby.request = lobby_service
@@ -652,7 +654,7 @@ def stand_ins():
     lobbydigest.driving_checksum = lambda folder: "e" * 64
     server.hosting = lobby.Hosting(site=lobby_service, server=AcServer, open_ports=lambda *a, **k: None,
                                    current_data=lobbyfresh.current_data, checksum=lobbydigest.driving_checksum,
-                                   work=Path(TMP, "out", "lobby"), ticker=False)
+                                   work=Path(TMP, "out", "lobby"), ticker=False, busy_ports=lambda ports: [])
     server.multiplayer.driver = lambda path: "Test Driver"
     server.multiplayer.watch = lambda path: None  # The fixture owns/reset the temporary AC session itself.
     system.proton = lambda ac: "test-proton"

@@ -11,8 +11,11 @@ import logging
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
+import time
+import urllib.request
 
 log = logging.getLogger(__name__)
 
@@ -22,6 +25,10 @@ DAY_MIN = 1440          # a practice that outlasts any lobby (TIME=0 crashes acS
 RACE_WAIT_S = 120       # from the race session's start to green: every player's AC must have loaded the track
 # After the winner's finish the others have this long; a route's last cars may be minutes behind.
 RACE_OVER_S = 300
+# acServer answered /INFO within milliseconds on Linux (2026-12-09); a slow Windows PC or a virus scan of the first
+# start gets far more before the lobby is refused.
+READY_S = 15
+_LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))     # (no proxy for this PC's own acServer)
 
 
 def _section(name, fields):
@@ -80,6 +87,26 @@ def _die_with_parent():
     ctypes.CDLL(None).prctl(1, signal.SIGTERM)
 
 
+def busy_ports(ports):
+    """The ports of ports (PORTS' keys) another program holds, as "TCP 9600" / "UDP 9600": each is bound once on all
+    addresses and once on 127.0.0.1, which also finds a program (a container, another server) that listens on this PC
+    only. TCP checks allow TIME_WAIT on Linux (SO_REUSEADDR there still fails against a listener; on Windows it would
+    let a bind steal the port, so it is not set there)."""
+    busy = []
+    for proto, port in (("TCP", ports["tcp"]), ("UDP", ports["udp"]), ("TCP", ports["http"])):
+        kind = socket.SOCK_STREAM if proto == "TCP" else socket.SOCK_DGRAM
+        for host in ("0.0.0.0", "127.0.0.1"):
+            with socket.socket(socket.AF_INET, kind) as s:
+                if proto == "TCP" and os.name != "nt":
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                try:
+                    s.bind((host, port))
+                except OSError:
+                    busy.append(f"{proto} {port}")
+                    break
+    return busy
+
+
 class Server:
     """acServer of the AC folder ac, its config and log in the folder work."""
 
@@ -119,6 +146,20 @@ class Server:
 
     def running(self):
         return self.proc is not None and self.proc.poll() is None
+
+    def ready(self, ports=PORTS, timeout=READY_S):
+        """Whether acServer came up: it still runs and its HTTP port on this PC answers /INFO within timeout seconds.
+        False at once when it has ended (a port taken after all, a broken config: its acserver.log tells)."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if not self.running():
+                return False
+            try:
+                with _LOCAL.open(f"http://127.0.0.1:{ports['http']}/INFO", timeout=1):
+                    return self.running()
+            except OSError:
+                time.sleep(0.2)
+        return False
 
     def race_over(self, since):
         """Whether acServer wrote a results file (server/results/*.json) after the Unix time since: the race ended."""

@@ -3,8 +3,12 @@ import configparser
 import json
 import os
 from pathlib import Path
+import http.server
 import shutil
+import socket
+import subprocess
 import sys
+import threading
 import tempfile
 import time
 import unittest
@@ -101,6 +105,65 @@ class Files(unittest.TestCase):
         self.assertFalse(server.race_over(4000))
 
 
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Ports(unittest.TestCase):
+    def test_free_ports_are_not_busy(self):
+        port = free_port()
+        self.assertEqual(acserver.busy_ports({"tcp": port, "udp": port, "http": free_port()}), [])
+
+    def test_ports_another_program_listens_on_are_named(self):
+        tcp, udp = socket.socket(), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        with tcp, udp:
+            tcp.bind(("127.0.0.1", 0))      # (as a container publishing on 127.0.0.1 does)
+            tcp.listen()
+            udp.bind(("127.0.0.1", 0))
+            http_port = tcp.getsockname()[1]
+            udp_port = udp.getsockname()[1]
+            busy = acserver.busy_ports({"tcp": free_port(), "udp": udp_port, "http": http_port})
+        self.assertEqual(busy, [f"UDP {udp_port}", f"TCP {http_port}"])
+
+
+class Ready(unittest.TestCase):
+    """Server.ready: the process runs and its HTTP port answers /INFO."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.server = acserver.Server(Path(self.tmp.name), Path(self.tmp.name) / "work")
+
+    def tearDown(self):
+        self.server.stop()
+        self.tmp.cleanup()
+
+    def test_a_running_server_that_answers_info_is_ready(self):
+        class Info(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200 if self.path == "/INFO" else 404)
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *args):
+                pass
+        httpd = http.server.HTTPServer(("127.0.0.1", 0), Info)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.server.proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            self.assertTrue(self.server.ready({"http": httpd.server_address[1]}, timeout=5))
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_a_server_that_ended_is_not_ready_without_waiting_out_the_timeout(self):
+        self.server.proc = subprocess.Popen([sys.executable, "-c", "pass"])
+        started = time.monotonic()
+        self.assertFalse(self.server.ready({"http": free_port()}, timeout=20))
+        self.assertLess(time.monotonic() - started, 5)
+
+
 @unittest.skipUnless(os.environ.get("MAP2LAP_ACSERVER_AC"), "set MAP2LAP_ACSERVER_AC to an AC folder with server/")
 class RealServer(unittest.TestCase):
     """Kunos' acServer from an AC folder, copied first: the AC folder itself is never changed."""
@@ -118,6 +181,7 @@ class RealServer(unittest.TestCase):
             ports = {"tcp": 9651, "udp": 9651, "http": 8092}
             server.start("waiting", {**SETUP, "track": "m2l_lobbytest", "car": "bmw_m3_e30"}, "s3cret-pass", ports)
             try:
+                self.assertTrue(server.ready(ports), (Path(tmp) / "work" / "acserver.log").read_text(errors="replace")[-2000:])
                 info = None
                 for _ in range(50):
                     try:

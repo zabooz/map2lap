@@ -44,9 +44,14 @@ class Server:
     """acServer: records its starts."""
     instances = []
 
+    comes_up = True
+
     def __init__(self, ac, work):
         self.starts, self.stopped, self.over = [], 0, False
         Server.instances.append(self)
+
+    def ready(self, ports):
+        return Server.comes_up
 
     def start(self, phase, setup, password, ports=None, admin_password=""):
         self.starts.append((phase, setup, password))
@@ -84,8 +89,8 @@ class Hosting(unittest.TestCase):
                       "version": "0.9.0", "kn5_bytes": 6, "edited": False, "built": NOW - 60, "length_m": 4200,
                       "data": {"overture": "2026-11-18.0", "osm": "etag-2"}}
         self.site, self.mapping, self.sums = Site(), Mapping(), ["a" * 64]
-        Server.instances = []
-        self.refreshed = []
+        Server.instances, Server.comes_up = [], True
+        self.refreshed, self.busy = [], []
 
         def current(refresh):
             self.refreshed.append(refresh)
@@ -93,7 +98,7 @@ class Hosting(unittest.TestCase):
         self.hosting = lobby.Hosting(site=self.site, server=Server, open_ports=lambda *a, **k: self.mapping,
                                      current_data=current, checksum=lambda d: self.sums[0],
                                      listing=lambda ac: [self.entry], now=lambda: NOW, work=Path(self.tmp.name) / "work",
-                                     ticker=False)
+                                     ticker=False, busy_ports=lambda ports: self.busy)
 
     def tearDown(self):
         self.hosting.close()
@@ -125,6 +130,23 @@ class Hosting(unittest.TestCase):
         self.assertTrue((self.ac / "server" / "content" / "tracks" / "m2l_circuit" / "data" / "surfaces.ini").exists())
         self.assertEqual((state["phase"], state["lobby"], state["ports"], state["reachable"]),
                          ("waiting", "L1", "upnp", True))
+
+    def test_ports_another_program_holds_are_refused_before_anything_starts(self):
+        self.busy = ["TCP 9600", "TCP 8081"]
+        with self.assertRaises(Refused) as caught:
+            self.open()
+        self.assertIn("TCP 9600, TCP 8081", str(caught.exception))
+        self.assertEqual((Server.instances, self.site.calls), ([], []))
+        self.assertEqual(self.hosting.state()["phase"], "closed")
+
+    def test_an_acserver_that_does_not_come_up_is_stopped_and_never_listed(self):
+        Server.comes_up = False
+        with self.assertRaises(Refused) as caught:
+            self.open()
+        self.assertIn("acServer did not start", str(caught.exception))
+        self.assertEqual(self.site.posted(""), [])
+        self.assertGreaterEqual(Server.instances[0].stopped, 1)
+        self.assertEqual(self.hosting.state()["phase"], "closed")
 
     def test_an_old_build_is_refused_and_nothing_starts(self):
         self.entry["built"] = NOW - 2 * 86_400
