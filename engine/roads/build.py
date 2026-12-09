@@ -538,8 +538,11 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                         last and not at_j1 and not _on_box(run[-1], wexact))
                 rl = [r for key in rn.get("ramp_keys", [(fid, side)]) for r in jramps.get(key, [])]
                 ramps = junctions.ramp_ranges(run, rl)
+                # (fids: every feature the run follows: one street split into two features where its tags change,
+                # or two streets' walks joined at a corner, make one run labelled with the first)
+                fids = sorted({f for f, _ in rn.get("ramp_keys", [(fid, side)])} | {fid})
                 walks.append({"pts": run, "side": side, "caps": caps, "ramps": ramps, "w": w, "fid": fid,
-                              "median": rn.get("median", False)})
+                              "fids": fids, "median": rn.get("median", False)})
                 if not rn.get("median"):                # (a median: a bare curb, no storm drains)
                     drain_runs.append((walks[-1], side, (caps[0] or at_j0, caps[1] or at_j1), w))
         if walks_raw is not None:               # (the skin's: put on its anchor's ground there)
@@ -553,12 +556,16 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 continue
             pts = wk["pts"]
             reach = wk["w"] + 2.0   # sidewalk slab plus its falling back; the road's half width is added below
-            wk["blockers"] = [(p2[:, :2], s2.width / 2) for f2, s2, p2, _ in roads
-                              if f2 != wk["fid"] and
-                              p2[:, 0].max() + s2.width / 2 + reach >= pts[:, 0].min() and
+            # Its own features too, marked: a curb never touches its own carriageway, but the slab can (a hairpin's
+            # other leg), and where a split street's next piece or a joined corner's other street lies the Rust
+            # clip tells per cross-section (sidewalks.rs behind_curb).
+            own = wk.get("fids", (wk["fid"],))
+            wk["blockers"] = [(p2[:, :2], s2.width / 2, f2 in own) for f2, s2, p2, _ in roads
+                              if p2[:, 0].max() + s2.width / 2 + reach >= pts[:, 0].min() and
                               p2[:, 0].min() - s2.width / 2 - reach <= pts[:, 0].max() and
                               p2[:, 1].max() + s2.width / 2 + reach >= pts[:, 1].min() and
-                              p2[:, 1].min() - s2.width / 2 - reach <= pts[:, 1].max()] + deck_walks.get(wk["fid"], [])
+                              p2[:, 1].min() - s2.width / 2 - reach <= pts[:, 1].max()] + [
+                              cut for f in own for cut in deck_walks.get(f, [])]
         for wk, side, ends, w in drain_runs:
             chunks.extend(dict(ch, surface_id=wk["fid"]) for ch in drains(wk["pts"], side, ends, w))
     if lines is not None:                           # the centrelines near the tile (buildings' front doors)
@@ -717,7 +724,7 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, chunks, walks=None, road_mesh=None
             [c for c in chunks if not c.get("tube_only")]}
     # The merged meshes lose the road/marking runs and sidewalk sections. Keep their generating descriptions for
     # the Editor even when the game needs only meshes; no change to what is built or drawn.
-    data["editor"] = _editor_value({"chunks": chunks, "walks": [{k: v for k, v in wk.items() if k != "blockers"}
+    data["editor"] = _editor_value({"chunks": chunks, "walks": [{k: v for k, v in wk.items() if k not in ("blockers", "fids")}
                                                          for wk in (walks or [])]})
     if junctions:
         data["junctions"] = _editor_value(junctions)

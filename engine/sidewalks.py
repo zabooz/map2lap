@@ -163,8 +163,9 @@ class Builder:
         """One sidewalk run: curb (k, 3) the curb line (z = the road there), toward_out (k, 2) unit
         vectors from the curb outwards (scaled by the miter), w its width; caps: end caps at the
         (start, end) (not where the run goes on in the next tile or meets a corner piece); ramps:
-        curb ramps [(s0, s1)] in arc length along the curb; blockers are other ground carriageways
-        [(centreline xy, half width)] whose overlap is cut from the full profile in Rust."""
+        curb ramps [(s0, s1)] in arc length along the curb; blockers are ground carriageways
+        [(centreline xy, half width[, own])] whose overlap is cut from the full profile in Rust; own: a feature the
+        walk follows, which cuts only where it is not the carriageway behind the curb (default False)."""
         curb = np.asarray(curb, np.float64)
         if len(curb) < 2:
             return
@@ -184,7 +185,9 @@ class Builder:
         self._built = None
 
     def empty(self):
-        return not self.pieces
+        """No triangles to write: no pieces, or every cross-section clipped away by other carriageways (a short run
+        lying across one). cdae refuses a mesh without triangles; the other mesh writers return None then."""
+        return not self.pieces or not len(self.arrays()[1])
 
     def _build(self):
         if self._built is None:
@@ -201,18 +204,19 @@ class Builder:
             rs = [np.asarray(p[4], np.float64).reshape(-1, 2) for p in ps]
             ramps = np.ascontiguousarray(np.concatenate(rs) if ps else np.zeros((0, 2)))
             roff = np.r_[0, np.cumsum([len(r) for r in rs])].astype(np.int64)
-            bs = [fast.segments(p[9]) for p in ps]
+            bs = [_blocker_arrays(p[9]) for p in ps]
             segs = np.ascontiguousarray(np.concatenate([b[0] for b in bs]) if bs else np.zeros((0, 4)))
             half = np.ascontiguousarray(np.concatenate([b[1] for b in bs]) if bs else np.zeros(0))
+            own = np.ascontiguousarray(np.concatenate([b[2] for b in bs]) if bs else np.zeros(0, bool))
             boff = np.r_[0, np.cumsum([len(b[0]) for b in bs])].astype(np.int64)
             if len(segs):
-                fast.require(121, "sidewalk_mesh_clipped")
+                fast.require(137, "sidewalk_mesh_clipped")
             mesh = fast._ef.sidewalk_mesh_clipped if len(segs) else fast._ef.sidewalk_mesh
             args = (
                 kind, pts, dirs, off, outer, ooff, ramps, roff, np.array([p[5] for p in ps], np.float64),
                 np.array([p[6] for p in ps], np.float64), np.array([p[7] for p in ps], bool).reshape(-1, 2),
                 np.array([p[8] for p in ps], np.int64), tuple(float(v) for v in self.origin), self.col is not None)
-            self._built = mesh(*args, segs, half, boff) if len(segs) else mesh(*args)
+            self._built = mesh(*args, segs, half, own, boff) if len(segs) else mesh(*args)
         return self._built
 
     def arrays(self):
@@ -252,6 +256,14 @@ def run_geometry(walk_line, side, w):
     curb = np.array(walk_line, np.float64)
     curb[:, :2] = xy - out * (w / 2)
     return curb, out
+
+
+def _blocker_arrays(blockers):
+    """(segs (m, 4), half widths (m,), own (m,) bool) of blockers [(centreline, half width[, own])]. Pure."""
+    import fast
+    segs, half = fast.segments([(b[0], b[1]) for b in blockers])
+    own = [np.full(len(b[0]) - 1, len(b) > 2 and bool(b[2])) for b in blockers if len(b[0]) >= 2]
+    return segs, half, (np.concatenate(own) if own else np.zeros(0, bool))
 
 
 def make_builder(walks, origin):

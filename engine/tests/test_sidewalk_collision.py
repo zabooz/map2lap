@@ -117,5 +117,16 @@ class LeanMeshTest(unittest.TestCase):
             self.assertGreater(mesh[0][:, 1].max(), 0.7)
 
 
+    def test_a_run_clipped_away_entirely_is_empty(self):
+        """A run lying wholly in another carriageway (a short piece across it) leaves no triangles: nothing to
+        write, as the other mesh writers return None (cdae refuses a mesh without triangles)."""
+        b = sidewalks.Builder((0.0, 0.0, 0.0), collision=True)
+        curb = np.array([[0.0, 0.0, 0.0], [20.0, 0.0, 0.0]])
+        out = np.array([[0.0, 1.0], [0.0, 1.0]])
+        b.add_run(curb, out, 2.5, blockers=[(np.array([[0.0, 1.0], [20.0, 1.0]]), 5.0)])
+        self.assertEqual(len(b.arrays()[1]), 0)
+        self.assertTrue(b.empty())
+
+
 if __name__ == "__main__":
     unittest.main()

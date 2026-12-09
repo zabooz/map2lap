@@ -537,10 +537,30 @@ class BuildTileTest(unittest.TestCase):
         roads.build_tile(FRAME, 0, 0, [f], flat, lambda la, lo: np.ones(np.shape(la), bool), walks=walks)
         own = [w for w in walks if w["fid"] == "id000"]
         self.assertTrue(own)
-        self.assertTrue(any(any(abs(line[:, 0].mean() - 120) < 1 for line, _ in w.get("blockers", ())) for w in own),
-                        "the other road reaches the Rust mesh builder")
-        self.assertTrue(all(np.ptp(line[:, 0]) < 1 for w in own
-                            for line, _ in w.get("blockers", ())), "its own road is never a blocker")
+        self.assertTrue(any(any(abs(b[0][:, 0].mean() - 120) < 1 and not b[2] for b in w.get("blockers", ()))
+                            for w in own), "the other road reaches the Rust mesh builder")
+        self.assertTrue(all(b[2] for w in own for b in w.get("blockers", ()) if np.ptp(b[0][:, 0]) >= 1),
+                        "its own road reaches it marked as its own")
+
+    def test_a_joined_sidewalk_is_not_blocked_by_its_own_roads_next_piece(self):
+        """One street in two features (Paris' Seine quay: split where its bus-lane tags change) gets one joined
+        sidewalk run, labelled with the first feature. The second is its own road too: marked so, it does not cut the
+        cross-sections whose curb lies on its edge. As a foreign blocker the Rust clip dropped every one, and the
+        tile's walk mesh had no triangles (cdae.CdaeError "no triangles"; elsewhere ~100 m of sidewalk silently
+        missing)."""
+        import sidewalks
+        f = features([[(-300, 100), (0, 100)], [(0, 100), (300, 100)]], ["secondary", "secondary"])
+        walks = []
+        roads.build_tile(FRAME, 0, 0, [f], flat, lambda la, lo: np.ones(np.shape(la), bool), walks=walks)
+        self.assertTrue(walks)
+        for w in walks:
+            along = [b for b in w.get("blockers", ()) if np.ptp(b[0][:, 1]) < 1 and abs(b[0][:, 1].mean() - 100) < 1]
+            self.assertTrue(all(b[2] for b in along), f"{w['fid']} side {w['side']}: its own street as a foreign one")
+        b = sidewalks.Builder((0.0, 0.0, 0.0))
+        for w in walks:
+            curb, out = sidewalks.run_geometry(w["pts"], w["side"], w["w"])
+            b.add_run(curb, out, w["w"], blockers=w.get("blockers", ()))
+        self.assertGreater(len(b.arrays()[1]), 0)
 
     def test_sidewalk_mesh_runs_and_drains(self):
         import tempfile

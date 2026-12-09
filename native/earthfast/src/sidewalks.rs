@@ -27,6 +27,11 @@ const PAD_W: f64 = 0.6;
 const NARROW_EDGE_M: f64 = 0.05;
 const LEAN: [usize; 5] = [0, 2, 5, 6, 7];
 const LEAN_TOL_M: f64 = 0.03;
+/// A curb sits on its carriageway's edge (offset by the half width the blockers also carry). 0.25 m: the sag of a
+/// resampled curb chord on a bend's outer side (5 m between points at a 12 m radius) and rounding. It fails where a
+/// split street's next piece is over 0.5 m wider than the piece whose edge the curb follows: there the curb lies on
+/// that piece's asphalt and is cut as before.
+const OWN_EDGE_M: f64 = 0.25;
 const FULL_TOL_M: f64 = 0.02; // below a visible curb shift; straight sampled spans need only their ends
 
 fn v_band_top() -> f64 { 1.0 - 1.0 / 512.0 }
@@ -66,16 +71,31 @@ fn inside_road(p: [f64; 2], roads: &[([f64; 4], f64)]) -> bool {
     })
 }
 
+/// A blocker: a carriageway segment (ax ay bx by), its half width, and whether it belongs to a feature the walk
+/// follows (its own street: one map feature, or several where the street is split or two walks were joined).
+type Block = ([f64; 4], f64, bool);
+
+/// Whether segment s (half width h) of the walk's own street is the carriageway this curb point lies on: its nearest
+/// centreline point is behind the curb (against `out`, the walk's side) and the curb on its edge. A curb always
+/// touches its own carriageway; that is no overlap. The same street ahead of the curb (a hairpin's other leg under
+/// the slab) still cuts. Pure.
+fn behind_curb(curb: [f64; 3], out: [f64; 2], s: [f64; 4], h: f64) -> bool {
+    let (dx, dy) = (s[2] - s[0], s[3] - s[1]);
+    let t = (((curb[0] - s[0]) * dx + (curb[1] - s[1]) * dy) / (dx * dx + dy * dy).max(1e-12)).clamp(0.0, 1.0);
+    let (vx, vy) = (s[0] + t * dx - curb[0], s[1] + t * dy - curb[1]);
+    vx * out[0] + vy * out[1] < 0.0 && vx.hypot(vy) >= h - OWN_EDGE_M
+}
+
 /// Keep the widest part of a cross-section outside other ground carriageways. A sidewalk's line alone can clear
 /// an intersecting road while its slab and the falling back still cover the asphalt (Weblinger, Friedensbrücke).
 fn clip_section(curb: [f64; 3], out: [f64; 2], w: f64, h: f64,
-                roads: &[([f64; 4], f64)]) -> Option<([f64; 3], f64, f64)> {
+                roads: &[Block]) -> Option<([f64; 3], f64, f64)> {
     if roads.is_empty() { return Some((curb, w, BACK_RUN)); }
-    let near: Vec<_> = roads.iter().copied().filter(|&(s, h)| {
+    let near: Vec<([f64; 4], f64)> = roads.iter().copied().filter(|&(s, h, own)| {
         let (x0, x1) = (s[0].min(s[2]) - h - w - 1.0, s[0].max(s[2]) + h + w + 1.0);
         let (y0, y1) = (s[1].min(s[3]) - h - w - 1.0, s[1].max(s[3]) + h + w + 1.0);
-        curb[0] >= x0 && curb[0] <= x1 && curb[1] >= y0 && curb[1] <= y1
-    }).collect();
+        curb[0] >= x0 && curb[0] <= x1 && curb[1] >= y0 && curb[1] <= y1 && !(own && behind_curb(curb, out, s, h))
+    }).map(|(s, h, _)| (s, h)).collect();
     if near.is_empty() { return Some((curb, w, BACK_RUN)); }
     let n = (w / 0.05).ceil().max(1.0) as usize; // resolve a narrow strip without shifting its edge by >5 cm
     let free: Vec<bool> = (0..=n).map(|i| {
@@ -307,7 +327,7 @@ impl Mesh {
     /// Builder.add_run.
     #[allow(clippy::too_many_arguments)]
     fn run(&mut self, curb0: &[[f64; 3]], out0: &[[f64; 2]], w: f64, h: f64, caps: (bool, bool),
-           ramps: &[(f64, f64)], slab: i64, lean: bool, origin: [f64; 3], roads: &[([f64; 4], f64)]) {
+           ramps: &[(f64, f64)], slab: i64, lean: bool, origin: [f64; 3], roads: &[Block]) {
         if curb0.len() < 2 {
             return;
         }
@@ -547,7 +567,8 @@ fn sidewalk_mesh_impl<'py>(py: Python<'py>, kind: PyReadonlyArray1<'py, i64>, pt
                           caps: PyReadonlyArray2<'py, bool>, slab: PyReadonlyArray1<'py, i64>,
                           origin: (f64, f64, f64), collision: bool,
                           blocks: Option<(PyReadonlyArray2<'py, f64>, PyReadonlyArray1<'py, f64>,
-                                          PyReadonlyArray1<'py, i64>)>) -> PyResult<(MeshOut<'py>, MeshOut<'py>)> {
+                                          PyReadonlyArray1<'py, bool>, PyReadonlyArray1<'py, i64>)>)
+                          -> PyResult<(MeshOut<'py>, MeshOut<'py>)> {
     let (kind, pts, dirs, off) = (kind.as_array(), pts.as_array(), dirs.as_array(), off.as_array());
     let (outer, ooff, ramps, roff) = (outer.as_array(), ooff.as_array(), ramps.as_array(), roff.as_array());
     let (w, h, caps, slab) = (w.as_array(), h.as_array(), caps.as_array(), slab.as_array());
@@ -556,9 +577,10 @@ fn sidewalk_mesh_impl<'py>(py: Python<'py>, kind: PyReadonlyArray1<'py, i64>, pt
         || caps.nrows() != n || slab.len() != n || dirs.nrows() != pts.nrows() {
         return Err(PyValueError::new_err("sidewalk_mesh: inconsistent piece arrays"));
     }
-    let block_views = blocks.as_ref().map(|(seg, hw, off)| (seg.as_array(), hw.as_array(), off.as_array()));
-    if let Some((seg, hw, boff)) = &block_views {
-        if seg.ncols() != 4 || seg.nrows() != hw.len() || boff.len() != n + 1 {
+    let block_views = blocks.as_ref().map(|(seg, hw, own, off)| (seg.as_array(), hw.as_array(), own.as_array(),
+                                                                  off.as_array()));
+    if let Some((seg, hw, own, boff)) = &block_views {
+        if seg.ncols() != 4 || seg.nrows() != hw.len() || own.len() != hw.len() || boff.len() != n + 1 {
             return Err(PyValueError::new_err("sidewalk_mesh: inconsistent blockers"));
         }
     }
@@ -571,9 +593,9 @@ fn sidewalk_mesh_impl<'py>(py: Python<'py>, kind: PyReadonlyArray1<'py, i64>, pt
         let rr: Vec<(f64, f64)> = (roff[i] as usize..roff[i + 1] as usize).map(|j| (ramps[[j, 0]], ramps[[j, 1]])).collect();
         if kind[i] == 0 {
             let c = (caps[[i, 0]], caps[[i, 1]]);
-            let roads: Vec<([f64; 4], f64)> = if let Some((seg, hw, boff)) = &block_views {
+            let roads: Vec<Block> = if let Some((seg, hw, own, boff)) = &block_views {
                 (boff[i] as usize..boff[i + 1] as usize).map(|j| {
-                    ([seg[[j, 0]], seg[[j, 1]], seg[[j, 2]], seg[[j, 3]]], hw[j])
+                    ([seg[[j, 0]], seg[[j, 1]], seg[[j, 2]], seg[[j, 3]]], hw[j], own[j])
                 }).collect()
             } else { Vec::new() };
             if collision {
@@ -613,9 +635,10 @@ pub fn sidewalk_mesh_clipped<'py>(py: Python<'py>, kind: PyReadonlyArray1<'py, i
                                   caps: PyReadonlyArray2<'py, bool>, slab: PyReadonlyArray1<'py, i64>,
                                   origin: (f64, f64, f64), collision: bool,
                                   block_segs: PyReadonlyArray2<'py, f64>, block_hw: PyReadonlyArray1<'py, f64>,
-                                  block_off: PyReadonlyArray1<'py, i64>) -> PyResult<(MeshOut<'py>, MeshOut<'py>)> {
+                                  block_own: PyReadonlyArray1<'py, bool>, block_off: PyReadonlyArray1<'py, i64>)
+                                  -> PyResult<(MeshOut<'py>, MeshOut<'py>)> {
     sidewalk_mesh_impl(py, kind, pts, dirs, off, outer, ooff, ramps, roff, w, h, caps, slab, origin, collision,
-                       Some((block_segs, block_hw, block_off)))
+                       Some((block_segs, block_hw, block_own, block_off)))
 }
 
 #[cfg(test)]
@@ -630,6 +653,19 @@ mod tests {
         assert_eq!(interp(2.0, &xp, &fp), 20.0);
         assert_eq!(interp(3.0, &xp, &fp), 30.0);
         assert_eq!(interp(1.0, &xp, &fp), 10.0);
+    }
+
+    #[test]
+    fn own_street_behind_the_curb_never_cuts_it() {
+        // a street along x, half width 3 m; the curb on its north edge, the walk 2.5 m wide toward +y
+        let (curb, out, road) = ([5.0, 3.0, 0.0], [0.0, 1.0], [0.0, 0.0, 10.0, 0.0]);
+        assert!(clip_section(curb, out, 2.5, CURB_H, &[(road, 3.0, true)]).is_some());
+        // another street there: the curb lies on its asphalt
+        assert!(clip_section(curb, out, 2.5, CURB_H, &[(road, 3.0, false)]).is_none());
+        // the own street's other leg (a hairpin) 1.5 m ahead of the curb, under the slab: cut there
+        let leg = [0.0, 7.5, 10.0, 7.5];
+        let (_, w, _) = clip_section(curb, out, 2.5, CURB_H, &[(road, 3.0, true), (leg, 3.0, true)]).unwrap();
+        assert!(w < 2.5 && w > 1.3, "{w}");
     }
 
     #[test]
