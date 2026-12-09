@@ -720,12 +720,14 @@ def _build(points, width, name, title, log, clean, area, progress, cache_gb, upt
     log("Terrain, water, trees, buildings ...")
     n_obj, n_verts, tris, parts = make_obj.main(tiles_dir, obj_dir, log=log, progress=progress)
     if kind == "route" and line is None and raceway_course is None and timing and "finish_m" in timing:
-        # OSRM and the retained road layer can have different surveys of the same bend.
+        # OSRM follows OpenStreetMap as it is now, the build a frozen Overture release: a road redrawn since lies apart.
         # Markers, the saved route and the AI all use the carriageway built from the tile facts.
         facts = map(editorinfo.side_file, parts)
         roads = ((geometry, width) for geometry, width, feature in obj_to_kn5.mapped_road_features(facts, log)
                  if feature["spec"].get("kind") in ("paved", "cobble", "gravel", "dirt"))
-        aligned = routealignment.stage(xy, len(pts), frame, timing, roads)
+        aligned, notes = routealignment.stage(xy, len(pts), frame, timing, roads, car_half_width=fastlane.CAR_HALF_WIDTH)
+        for note in notes:
+            log(note)
         if aligned is not None:
             xy, pts, timing = aligned
             anc.update(route=xy.round(2).tolist(), line=pts, timing=timing,
