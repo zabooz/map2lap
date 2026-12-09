@@ -251,13 +251,13 @@ class StartPositionsTest(unittest.TestCase):
         for k in range(6):
             self.assertAlmostEqual(p[f"AC_START_{k}"][0], 46 - 8 * k)
 
-    def test_hotlap_uses_long_bent_approach_behind_pin_one(self):
+    def test_hotlap_uses_the_whole_bent_approach_behind_pin_one(self):
         anchor = {"route": [[150, 90], [150, 390]],
                   "timing": {"start_m": 0, "finish_m": 260, "approach": [[0, 30], [150, 30]]}}
         nodes, _ = obj_to_kn5.start_empties(road(), anchor)
         hotlap = next(n for n in nodes if n.name == "AC_HOTLAP_START_0")
-        # The last car is 156 m back around the bend: 60 m south, then 96 m west.
-        np.testing.assert_allclose(hotlap.matrix[12:15], [54, 12.7 + obj_to_kn5.START_LIFT, -30])
+        # The approach starts 210 m back around the bend: 60 m south, then 150 m west.
+        np.testing.assert_allclose(hotlap.matrix[12:15], [0, 10 + obj_to_kn5.START_LIFT, -30])
         np.testing.assert_allclose(hotlap.matrix[8:11], [1, 0, 0])
 
     def test_hotlap_stops_before_a_junction_behind_the_last_row(self):
@@ -341,7 +341,8 @@ class CircuitStartTest(unittest.TestCase):
             expected = [x, 10 + 0.05 * x + obj_to_kn5.START_LIFT, -50 - (-1)**k * 26.6 / 6]
             np.testing.assert_allclose(p[f"AC_START_{k}"], expected)
             np.testing.assert_allclose(p[f"AC_PIT_{k}"], expected)
-        np.testing.assert_allclose(p["AC_HOTLAP_START_0"], [18, 10.9 + obj_to_kn5.START_LIFT, -50])
+        # 200 m of run-up: 150 m west to the corner, then 50 m back up the southbound side.
+        np.testing.assert_allclose(p["AC_HOTLAP_START_0"], [0, 10 + obj_to_kn5.START_LIFT, -100])
         np.testing.assert_allclose(base, p["AC_START_0"])
         self.assertFalse(any(name.startswith("AC_AB_") for name in p))
 

@@ -520,7 +520,7 @@ def circuit_empties(objs, anchor, log=print, junctions=None, barriers=None, part
         base = slots[0][0] + [0.0, START_LIFT, 0.0]
         left, right = line
         hotlap = startgrid.hotlap_node(grid, grid_road, loop_xy, loop_s, gate, lower, junctions,
-                                      twice=timing["twice"], lap=length)
+                                      twice=timing["twice"], lap=length, run_up=startgrid.CIRCUIT_HOTLAP_RUN_UP_M)
         nodes.extend((hotlap, empty("AC_TIME_0_L", left, fwd),
                       empty("AC_TIME_0_R", right, fwd)))
         return nodes, base, float(metre if given is None else given)

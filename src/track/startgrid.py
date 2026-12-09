@@ -10,9 +10,11 @@ from track import aicorridor, editorinfo, fastlane, obj_to_kn5 as kn
 # Longer or wider vehicles can exceed this envelope.
 HALF_LENGTH = 2.5
 HALF_WIDTH = 1.2
-# At 3 m/s² a road car reaches about 95 km/h in 120 m. Short approaches and
-# tight bends can offer less run-up or a lower entry speed.
-HOTLAP_RUN_UP_M = 120.0
+# A Route's Hotlap starts as far back on its approach as a car fits: the most run-up
+# gives the fastest flying start. A Circuit stops at 200 m (a road car reaches about
+# 125 km/h at 3 m/s²), so the run-up stays on the closing stretch instead of becoming a
+# whole out-lap. Junctions, narrow spots and short approaches can stop it earlier.
+CIRCUIT_HOTLAP_RUN_UP_M = 200.0
 
 
 def _overlap(p, fwd, other, direction):
@@ -187,10 +189,11 @@ def layout(road, xy, distances, gate, lower, *, end_reason="end of approach", ju
     return slots, sorted(stations, key=lambda item: -item[0]), limit
 
 
-def hotlap_node(grid, road, xy, distances, gate, lower, junctions=None, *, twice=(), lap=0):
-    """Place the solo start along the checked approach behind the rear grid station. Pure."""
+def hotlap_node(grid, road, xy, distances, gate, lower, junctions=None, *, twice=(), lap=0, run_up=math.inf):
+    """Place the solo start along the checked approach behind the rear grid station, at most run_up metres before
+    the gate and never before lower. Pure."""
     rear = grid[1][-1][0]
-    target = min(rear, max(lower, gate - HOTLAP_RUN_UP_M))
+    target = min(rear, max(lower, gate - run_up))
     areas = junctions[0] if junctions is not None else ()
     # The rear slot itself fits even if an obstacle blocks the route centre.
     pos, fwd = grid[0][-1]
