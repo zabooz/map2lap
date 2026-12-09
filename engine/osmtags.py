@@ -127,6 +127,56 @@ def way_id(record):
     return int(m.group(1)) if m else None
 
 
+def _write_pin(pin, etag, size):
+    """Pin the tags file's version etag (size bytes) at the path pin, stamped now."""
+    os.makedirs(os.path.dirname(pin), exist_ok=True)
+    # Readers in different workers have separate locks. Each needs its own file so one
+    # worker's rename cannot consume another's pending pin; close before replacing on Windows.
+    tmp = tempfile.NamedTemporaryFile(mode="w", dir=os.path.dirname(pin), prefix="pinned.", suffix=".tmp", delete=False)
+    try:
+        with tmp as f:
+            f.write(f"{etag}\n{size}\n{time.time()}\n")
+        for attempt in range(5):
+            try:
+                os.replace(tmp.name, pin)
+                break
+            except PermissionError:
+                # Windows can briefly deny simultaneous replacements of the same pin.
+                # Keep this worker's closed file for retry; persistent permission errors still fail.
+                if attempt == 4:
+                    raise
+                time.sleep(.01 * (attempt + 1))
+    finally:
+        try:
+            os.remove(tmp.name)
+        except FileNotFoundError:
+            pass
+
+
+def refresh_pin(raw_dir, fetcher, url=URL, sub="osmtags"):
+    """Asks the server (through fetcher) for the tags file's current version and pins it when it differs from the
+    pinned one, so the next build reads it. A pin otherwise stays for a week (VERSION_TTL_S), so two players' builds
+    of one track code a few days apart would read different tags: a lobby's host and its joiners refresh first.
+    Returns the pinned ETag afterwards; unchanged (None if none) when the server does not answer."""
+    pin = os.path.join(raw_dir, sub, "pinned")
+    try:
+        with open(pin) as f:
+            pinned = f.readline().strip() or None
+    except OSError:
+        pinned = None
+    try:
+        r = fetcher.get(url, kind="demand", headers={"Range": "bytes=0-15"})
+    except Exception as e:      # offline, an HTTP error, a policy: the build keeps its pin
+        log.info("osmtags: could not check %s for a new version (%s)", url, e)
+        return pinned
+    etag = r.headers.get("etag", "").strip()
+    m = rangeread.CONTENT_RANGE.match(r.headers.get("content-range", ""))
+    if not etag or not m or m.group(3) == "*" or etag == pinned:
+        return pinned
+    _write_pin(pin, etag, int(m.group(3)))
+    return etag
+
+
 class OsmTags:
     """Tags by OSM way id per map cell, from the pinned Layercake version."""
 
@@ -169,28 +219,7 @@ class OsmTags:
                         open(down, "w").close()
                     raise
                 size = int(m.group(3))
-                os.makedirs(os.path.dirname(pin), exist_ok=True)
-                # Readers in different workers have separate locks. Each needs its own file so one
-                # worker's rename cannot consume another's pending pin; close before replacing on Windows.
-                tmp = tempfile.NamedTemporaryFile(mode="w", dir=os.path.dirname(pin), prefix="pinned.", suffix=".tmp", delete=False)
-                try:
-                    with tmp as f:
-                        f.write(f"{etag}\n{size}\n{time.time()}\n")
-                    for attempt in range(5):
-                        try:
-                            os.replace(tmp.name, pin)
-                            break
-                        except PermissionError:
-                            # Windows can briefly deny simultaneous replacements of the same pin.
-                            # Keep this worker's closed file for retry; persistent permission errors still fail.
-                            if attempt == 4:
-                                raise
-                            time.sleep(.01 * (attempt + 1))
-                finally:
-                    try:
-                        os.remove(tmp.name)
-                    except FileNotFoundError:
-                        pass
+                _write_pin(pin, etag, size)
             d = os.path.join(self.raw_dir, self.sub, re.sub(r"[^A-Za-z0-9]+", "_", etag).strip("_"))
             self._remote = (etag, rangeread.RemoteFile([self.url], size, d, self.fetcher, if_match=etag))
             self._checked = time.time()
