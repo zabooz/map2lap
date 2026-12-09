@@ -590,7 +590,8 @@ def stand_ins():
                 version=fields["version"], overture=fields["overture"], osm=fields["osm"],
                 conditions=fields["conditions"])}
             lobby_site["starts"] = 0
-            return {"id": lobby_site["mine"]["id"], "reachable": True}
+            return {"id": lobby_site["mine"]["id"], "reachable": True,
+                    "relay": {"host": "relay.test", "port": 9690, "token": "e2e-token"}}
         if path == "mine":
             lobby_site["mine"] = None
             return {"closed": True}
@@ -646,13 +647,24 @@ def stand_ins():
             return self.on
         def race_over(self, since):
             return False
+
+    class Tunnel:
+        """The lobby relay tunnel: up at once on lobby port 9700."""
+        def __init__(self, host, port, token):
+            self.up = True
+        def start(self):
+            return 9700
+        def alive(self):
+            return self.up
+        def close(self):
+            self.up = False
     server.lobby.request = lobby_service
     lobby.acserver.install_track_data = lambda ac, folder: calls.append(["acserver track", Path(folder).name])
     # (the test tracks store TRACK_VERSION as the app version that built them: a fresh one is "this version")
     lobbyfresh.current_data = lambda refresh: {"version": version.TRACK_VERSION, "overture": None, "osm": None}
     lobbyfresh.start_places = lambda ui: 8
     lobbydigest.driving_checksum = lambda folder: "e" * 64
-    server.hosting = lobby.Hosting(site=lobby_service, server=AcServer, open_ports=lambda *a, **k: None,
+    server.hosting = lobby.Hosting(site=lobby_service, server=AcServer, tunnel=Tunnel,
                                    current_data=lobbyfresh.current_data, checksum=lobbydigest.driving_checksum,
                                    work=Path(TMP, "out", "lobby"), ticker=False, busy_ports=lambda ports: [])
     server.multiplayer.driver = lambda path: "Test Driver"

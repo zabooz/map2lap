@@ -9,7 +9,6 @@ type Cars = {cars: {id: string; name: string}[]; last: string | null};
 const LAPS = [1, 2, 3, 5, 10, 15, 20, 30];
 // a reason a rebuild cures (an edited track would lose its Editor changes: that rebuild stays in My tracks)
 const REBUILDABLE = new Set(["Not built", "Built with another Map2Lap version", "Map data changed since this build", "Built over a day ago"]);
-const PORTS_GUIDE = "Your router did not open the ports: forward TCP and UDP 9600 and TCP 8081 to this PC.";
 
 /** Host a lobby on one of the user's own fresh tracks; once open: its state, Start and Close. */
 export function HostPanel({tracks, hosting, acOk, settings, act}: {
@@ -60,7 +59,6 @@ export function HostPanel({tracks, hosting, acOk, settings, act}: {
       <p className={styles.trackName}>{mine?.title ?? hosting.track}</p>
       <p className={hosting.reachable ? styles.good : styles.notice}>
         {hosting.reachable ? "Reachable from the internet" : "Not reachable from the internet yet"}</p>
-      {hosting.ports === "manual" && <p className={styles.muted}>{PORTS_GUIDE}</p>}
       <p className={styles.muted}>{hosting.phase === "race" ? "Race running. The lobby returns here after it."
         : hosting.phase === "free" ? "Free driving is open." : `${hosting.members.length || 1} in the lobby`}</p>
       <div className={shell.actions}>

@@ -1,9 +1,9 @@
-"""Self-hosted lobbies, the app's side: the site's lobby API and the host's lobby (acServer, router ports, the site).
+"""Self-hosted lobbies, the app's side: the site's lobby API and the host's lobby (acServer, relay tunnel, the site).
 
-The site (map2lap-site docs/api.md, "Self-hosted lobbies") only lists lobbies, keeps their members and passes the
-host's start on; races run between the players' PCs. The host's address is the one the site sees the request from,
-so requests go over IPv4 (AC's client over IPv6 is untested). The installation key and acServer's passwords stay
-in this process: the page sees neither.
+The site (map2lap-site docs/api.md, "Self-hosted lobbies") lists lobbies, keeps their members, signs the host's relay
+token and passes the host's start on. Players reach the host's acServer through the lobby relay on the VPS
+(relaytunnel): the host only connects out, so DS-Lite and CGNAT hosts work. The installation key and acServer's
+passwords stay in this process: the page sees neither.
 """
 import json
 import logging
@@ -11,62 +11,23 @@ import os
 from pathlib import Path
 import random
 import secrets
-import socket
 import threading
 import time
 import urllib.request
 
-from app import acserver, feedback, lobbydigest, lobbyfresh, mytracks, upnp, version
+from app import acserver, feedback, lobbydigest, lobbyfresh, mytracks, relaytunnel, version
 from app.multiplayer import Refused, _open
 from app.paths import ROOT
 
 log = logging.getLogger(__name__)
 
 TICK_S = 10             # the site drops a lobby whose host sends nothing for 60 s
-PORT_MAPS = [(acserver.PORTS["tcp"], "TCP"), (acserver.PORTS["udp"], "UDP"), (acserver.PORTS["http"], "TCP")]
 # The site's limits on a lobby's conditions (map2lap-site src/race-conditions.ts)
 SITE_LIMITS = {"airTemperature": (-30, 50), "roadTemperature": (-30, 80), "windSpeed": (0, 40)}
 
 
-def _ipv4_connection(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None, **kw):
-    """socket.create_connection, to the host's IPv4 addresses only."""
-    host, port = address
-    error = OSError(f"{host} has no IPv4 address")
-    for *_, sa in socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM):
-        try:
-            return socket.create_connection(sa, timeout, source_address)
-        except OSError as e:
-            error = e
-    raise error
-
-
-class _V4HTTPS(urllib.request.HTTPSHandler):
-    def https_open(self, req):
-        import http.client
-
-        class Connection(http.client.HTTPSConnection):
-            def __init__(self, *a, **k):
-                super().__init__(*a, **k)
-                self._create_connection = _ipv4_connection
-        return self.do_open(Connection, req, context=self._context)
-
-
-class _V4HTTP(urllib.request.HTTPHandler):
-    def http_open(self, req):
-        import http.client
-
-        class Connection(http.client.HTTPConnection):
-            def __init__(self, *a, **k):
-                super().__init__(*a, **k)
-                self._create_connection = _ipv4_connection
-        return self.do_open(Connection, req)
-
-
-_opener = urllib.request.build_opener(_V4HTTPS(), _V4HTTP())
-
-
 def request(path, fields=None, method=None):
-    """The site's `/api/lobbies/<path>` ("" for /api/lobbies) with the installation key, over IPv4; its JSON answer.
+    """The site's `/api/lobbies/<path>` ("" for /api/lobbies) with the installation key; its JSON answer.
     fields: the JSON body (POST by default); method overrides. Refused with the site's message and status."""
     base = os.environ.get("MAP2LAP_RACES_URL", feedback.BASE_URL).rstrip("/")
     url = f"{base}/api/lobbies" + (f"/{path}" if path else "")
@@ -75,7 +36,7 @@ def request(path, fields=None, method=None):
     if fields is not None:
         req.add_header("Content-Type", "application/json")
         req.data = json.dumps(fields).encode()
-    with _open(req, 12, opener=_opener) as response:
+    with _open(req, 12) as response:
         try:
             return json.load(response)
         except (ValueError, OSError) as exc:
@@ -112,10 +73,10 @@ def _stamp(track_dir):
 class Hosting:
     """The lobby this installation hosts: at most one. Collaborators are the real ones unless given (tests)."""
 
-    def __init__(self, *, site=request, server=acserver.Server, open_ports=upnp.open_ports,
+    def __init__(self, *, site=request, server=acserver.Server, tunnel=relaytunnel.Tunnel,
                  current_data=lobbyfresh.current_data, checksum=lobbydigest.driving_checksum, listing=mytracks.listing,
                  now=time.time, work=None, ticker=True, busy_ports=acserver.busy_ports):
-        self.site, self.server_class, self.open_ports, self.busy_ports = site, server, open_ports, busy_ports
+        self.site, self.server_class, self.tunnel_class, self.busy_ports = site, server, tunnel, busy_ports
         self.current_data, self.checksum, self.listing, self.now = current_data, checksum, listing, now
         self.work = Path(work) if work else Path(ROOT) / "out" / "lobby"
         self.ticker = ticker
@@ -125,22 +86,23 @@ class Hosting:
 
     def _reset(self, error):
         self.phase, self.error, self.lobby_id, self.reachable, self.members, self.starts = "closed", error, None, False, [], 0
-        self.server = self.mapping = self.track_dir = self.setup = self.sum = self.stamp = None
+        self.server = self.tunnel = self.ports = self.track_dir = self.setup = self.sum = self.stamp = None
         self.kind, self.started, self.password = None, 0.0, None
 
     def state(self):
-        """What the page shows: phase (closed, waiting, race, free), lobby id, reachable, ports (upnp, manual),
-        members, starts, track, error. No address or password."""
+        """What the page shows: phase (closed, waiting, race, free), lobby id, reachable (the site lists it),
+        members, starts, track, error. No address, token or password."""
         with self._lock:
             return {"phase": self.phase, "lobby": self.lobby_id, "reachable": self.reachable,
-                    "ports": None if self.phase == "closed" else ("upnp" if self.mapping else "manual"),
                     "members": self.members, "starts": self.starts, "kind": self.kind, "error": self.error,
                     "track": self.track_dir.name if self.track_dir else None}
 
     def open(self, ac, track_dir, options):
         """Host a lobby on the fresh build in track_dir of the AC folder ac. options: car, laps (circuits), sun_angle,
         weather (weather.parse's), slots (capped at lobbyfresh.lobby_places), lobby_password, name (the host's
-        driver name). Refused with the reason when the track cannot be hosted or the site refuses."""
+        driver name). The site opens the lobby and signs a relay token; the tunnel gives the lobby's public port, and
+        acServer runs on this PC on that port. Refused with the reason when the track cannot be hosted, or the site,
+        the relay or acServer refuses (then nothing stays open)."""
         track_dir = Path(track_dir)
         with self._lock:
             self.close()
@@ -165,24 +127,29 @@ class Hosting:
                     "version": current["version"], "overture": current["overture"], "osm": current["osm"],
                     "title": entry.get("title") or track_dir.name, "kind": kind, "length_m": entry.get("length_m"),
                     "region": _region(ui), "laps": setup["laps"], "conditions": conditions, "slots": slots,
-                    "port": acserver.PORTS["tcp"], "cport": acserver.PORTS["http"], "name": options["name"]}
+                    "name": options["name"]}
             if options.get("lobby_password"):
                 body["lobby_password"] = options["lobby_password"]
-            if busy := self.busy_ports(acserver.PORTS):
-                raise Refused(f"Another program uses {', '.join(busy)}, which acServer needs: close it to host a lobby", 409)
             body["checksum"] = self.sum = self.checksum(track_dir)
             self.stamp = _stamp(track_dir)
             acserver.install_track_data(ac, track_dir)
             self.server = self.server_class(ac, self.work)
             self.track_dir, self.setup, self.kind = track_dir, setup, kind
-            self._start("waiting")
-            self.mapping = self.open_ports(PORT_MAPS, "Map2Lap lobby")
+            answer = self.site("", body)
+            self.lobby_id = answer["id"]
             try:
-                answer = self.site("", body)
-            except Refused:
-                self.close()
+                relay = answer["relay"]
+                self.tunnel = self.tunnel_class(relay["host"], relay["port"], relay["token"])
+                port = self.tunnel.start()
+                # acServer listens on the relay's lobby port: it tells clients its UDP port in the handshake
+                self.ports = {"tcp": port, "udp": port, "http": acserver.PORTS["http"]}
+                if busy := self.busy_ports(self.ports):
+                    raise Refused(f"Another program uses {', '.join(busy)}, which acServer needs: close it to host a lobby", 409)
+                self._start("waiting")
+            except Refused as e:
+                self.close(str(e))
                 raise
-            self.lobby_id, self.reachable, self.phase, self.error = answer["id"], bool(answer.get("reachable")), "waiting", None
+            self.reachable, self.phase, self.error = bool(answer.get("reachable")), "waiting", None
             if self.ticker:
                 self._stop = threading.Event()
                 threading.Thread(target=self._run, name="lobby-host", daemon=True).start()
@@ -192,8 +159,8 @@ class Hosting:
         """(Re)start acServer in phase with a new password nobody has yet. When it does not come up (acServer.ready),
         hosting ends (a listed lobby leaves the site) and Refused says so: nobody is sent to a dead server."""
         self.password = secrets.token_urlsafe(12)
-        self.server.start(phase, self.setup, self.password, acserver.PORTS, admin_password=secrets.token_urlsafe(12))
-        if not self.server.ready(acserver.PORTS):
+        self.server.start(phase, self.setup, self.password, self.ports, admin_password=secrets.token_urlsafe(12))
+        if not self.server.ready(self.ports):
             message = f"acServer did not start: see {Path(self.work) / 'acserver.log'}"
             self.close(message)
             raise Refused(message, 500)
@@ -212,16 +179,16 @@ class Hosting:
             return self.state()
 
     def ticket(self):
-        """The host's own way into its acServer: this PC (a router seldom loops its public address back)."""
+        """The host's own way into its acServer: this PC, not through the relay."""
         with self._lock:
             if self.phase == "closed":
                 return None
-            return {"host": "127.0.0.1", "port": acserver.PORTS["tcp"], "password": self.password,
+            return {"host": "127.0.0.1", "port": self.ports["tcp"], "password": self.password,
                     "car": self.setup["car"], "track": self.setup["track"], "laps": self.setup["laps"], "kind": self.kind}
 
     def tick(self):
-        """Every TICK_S: the track unchanged, back to waiting after a race, acServer alive, and the site's view of the
-        lobby (members, reachable; it keeps the lobby only while the host asks)."""
+        """Every TICK_S: the track unchanged, back to waiting after a race, acServer and the relay tunnel alive, and the
+        site's view of the lobby (members, reachable; it keeps the lobby only while the host asks)."""
         with self._lock:
             if self.phase == "closed":
                 return
@@ -232,6 +199,8 @@ class Hosting:
                 self.stamp = stamp
             if not self.server.running():
                 return self.close("acServer stopped")
+            if not self.tunnel.alive():
+                return self.close("The connection to the lobby relay ended")
             if self.phase == "race" and self.server.race_over(self.started):
                 self._start("waiting")
             try:
@@ -252,13 +221,13 @@ class Hosting:
                 log.exception("lobby: tick failed")
 
     def close(self, message=None):
-        """End hosting: acServer stops, the router's ports close, the site forgets the lobby. message: why, shown."""
+        """End hosting: acServer stops, the relay tunnel closes, the site forgets the lobby. message: why, shown."""
         with self._lock:
             self._stop.set()
             if self.server is not None:
                 self.server.stop()
-            if self.mapping is not None:
-                self.mapping.close()
+            if self.tunnel is not None:
+                self.tunnel.close()
             if self.lobby_id is not None:
                 try:
                     self.site("mine", None, "DELETE")

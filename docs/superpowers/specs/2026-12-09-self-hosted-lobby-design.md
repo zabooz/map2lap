@@ -207,14 +207,14 @@ Controls (decided 2026-12-09, from the sketch shown to the user):
 4. On the host's start: `multiplayer.prepare()` with the lobby's host, port, acServer password, car and conditions,
    start AC like Play, restore afterwards (the existing watch/cleanup), back in the lobby.
 
-### Relay through the VPS (decided 2026-12-09, replaces UPnP; design awaiting the user's OK)
+### Relay through the VPS (decided 2026-12-09, replaces UPnP; built 2026-12-09)
 
 Why: the user's own connection (Magenta AT, DS-Lite) has no public IPv4, and UPnP/port forwarding cannot help there;
 DS-Lite/CGNAT is common on cable. The user decided that race traffic may go through the VPS. This replaces the
 "no race data through our servers" goal, the "relay refused" approach and UPnP.
 
 ```
-player's AC --IPv4--> VPS relay :port of the lobby <==tunnel, opened by the host== Map2Lap (host) --> acServer 127.0.0.1:9600
+player's AC --IPv4--> VPS relay :P (the lobby's port) <==tunnel, opened by the host== Map2Lap (host) --> acServer 127.0.0.1:P
 ```
 
 - **Fact (map2lap-server `gold/race_server.log`, Kunos acServer 1.15 Linux):** two clients both from 127.0.0.1
@@ -239,6 +239,13 @@ player's AC --IPv4--> VPS relay :port of the lobby <==tunnel, opened by the host
   reachability probe becomes "tunnel up" (the relay reports it), `/INFO` through the tunnel if the site still wants
   it. UPnP and the port-forwarding guide are removed (multiplayer is not released: no compatibility). The host still
   drives to 127.0.0.1 directly.
+- **Built:** map2lap-server `relay/` (`m2l-relay`, wire in its `lib.rs`), map2lap-site `src/lobbies.ts` (token,
+  `GET /lobbies` of the relay each tick), app `src/app/relaytunnel.py` and `lobby.Hosting`. acServer runs on the
+  host's PC on **the relay's lobby port P** (TCP and UDP, HTTP stays 8081): acServer tells clients its UDP port in
+  the TCP handshake (from AssettoServer's `HandshakeResponse.UdpPort`, training data, not tested with Kunos' client),
+  so a local 9600 would send players' UDP to the VPS's 9600, the official race server. Tested locally: the real
+  relay binary and the Python tunnel pass TCP (400 kB in 16 KiB frames), UDP per player, the player's leaving and
+  the tunnel's close (relay frees the port at once). Not tested: real AC clients through the relay.
 - **Costs:** all race traffic of every lobby passes the VPS twice (in and out); estimated under 1 Mbit/s per lobby of
   8 (not measured: measure on the dev server). Players get the detour player -> VPS -> host in their ping.
 - **Open (tests):** the HTTP port 8081 (does AC's join use it, or only 9600?); the VPS's traffic quota; whether the
@@ -246,7 +253,8 @@ player's AC --IPv4--> VPS relay :port of the lobby <==tunnel, opened by the host
 
 ### Site part
 
-In `map2lap-site` (its own spec): lobby records, the reachability probe and the list API. The app calls it from its
+In `map2lap-site` (its own spec): lobby records, the relay token, the relay's tunnel list as reachability, and the
+list API. The app calls it from its
 Python server with the installation key, like the race calls.
 
 ## Open questions for tests (first steps of the plan)

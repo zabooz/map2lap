@@ -25,7 +25,7 @@ export interface LobbyView extends Omit<LobbyItem, "members"> {
   members: Member[]; starts: number; you: "host" | "member" | null; can_drive: boolean; member: Membership | null;
 }
 export interface Hosting {
-  phase: "closed" | "waiting" | "race" | "free"; lobby: string | null; reachable: boolean; ports: "upnp" | "manual" | null;
+  phase: "closed" | "waiting" | "race" | "free"; lobby: string | null; reachable: boolean;
   members: Member[]; starts: number; kind: LobbyKind | null; error: string | null; track: string | null;
 }
 /** One of the user's tracks: reason says why it cannot host a lobby (null: it can). */

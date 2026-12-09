@@ -1,11 +1,9 @@
-"""Hosting a self-hosted lobby: acServer, the router's ports and the site, with stand-ins for all three."""
+"""Hosting a self-hosted lobby: acServer, the relay tunnel and the site, with stand-ins for all three."""
 import json
 from pathlib import Path
-import socket
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from app import lobby  # noqa: E402
@@ -28,7 +26,7 @@ class Site:
         if self.gone and path == "L1":
             raise Refused("no such lobby", 404)
         if path == "" and fields is not None:
-            return {"id": "L1", "reachable": True}
+            return {"id": "L1", "reachable": False, "relay": {"host": "relay.test", "port": 9690, "token": "L1.9.sig"}}
         if path == "":
             return [{"id": "L1"}] if self.listed else []
         if path == "L1":
@@ -55,6 +53,7 @@ class Server:
 
     def start(self, phase, setup, password, ports=None, admin_password=""):
         self.starts.append((phase, setup, password))
+        self.ports = ports
 
     def stop(self):
         self.stopped += 1
@@ -66,9 +65,22 @@ class Server:
         return self.over
 
 
-class Mapping:
-    def __init__(self):
-        self.closed = False
+class Tunnel:
+    """The relay tunnel: gives the lobby port 9701 unless refused; records where it went."""
+    instances = []
+    refuse = None
+
+    def __init__(self, host, port, token):
+        self.to, self.closed, self.up = (host, port, token), False, True
+        Tunnel.instances.append(self)
+
+    def start(self):
+        if Tunnel.refuse:
+            raise Refused(Tunnel.refuse, 502)
+        return 9701
+
+    def alive(self):
+        return self.up and not self.closed
 
     def close(self):
         self.closed = True
@@ -88,14 +100,15 @@ class Hosting(unittest.TestCase):
         self.entry = {"name": "m2l_circuit", "kind": "circuit", "title": "Lake ring", "code": "M2L1-xyz",
                       "version": "0.9.0", "kn5_bytes": 6, "edited": False, "built": NOW - 60, "length_m": 4200,
                       "data": {"overture": "2026-11-18.0", "osm": "etag-2"}}
-        self.site, self.mapping, self.sums = Site(), Mapping(), ["a" * 64]
+        self.site, self.sums = Site(), ["a" * 64]
         Server.instances, Server.comes_up = [], True
+        Tunnel.instances, Tunnel.refuse = [], None
         self.refreshed, self.busy = [], []
 
         def current(refresh):
             self.refreshed.append(refresh)
             return dict(CURRENT)
-        self.hosting = lobby.Hosting(site=self.site, server=Server, open_ports=lambda *a, **k: self.mapping,
+        self.hosting = lobby.Hosting(site=self.site, server=Server, tunnel=Tunnel,
                                      current_data=current, checksum=lambda d: self.sums[0],
                                      listing=lambda ac: [self.entry], now=lambda: NOW, work=Path(self.tmp.name) / "work",
                                      ticker=False, busy_ports=lambda ports: self.busy)
@@ -114,12 +127,13 @@ class Hosting(unittest.TestCase):
         self.assertEqual(self.refreshed, [True])
         (body,) = self.site.posted("")
         self.assertEqual({k: body[k] for k in ("track", "car", "code", "checksum", "version", "overture", "osm",
-                                                 "kind", "laps", "slots", "port", "cport", "name", "region", "title")},
+                                                 "kind", "laps", "slots", "name", "region", "title")},
                          {"track": "m2l_circuit", "car": "bmw_m3_e30", "code": "M2L1-xyz", "checksum": "a" * 64,
                           "version": "0.9.0", "overture": "2026-11-18.0", "osm": "etag-2", "kind": "circuit",
-                          "laps": 3, "slots": 8, "port": 9600, "cport": 8081, "name": "Alice",
+                          "laps": 3, "slots": 8, "name": "Alice",
                           "region": "Heiligenblut, Österreich", "title": "Lake ring"})
         self.assertNotIn("lobby_password", body)
+        self.assertNotIn("port", body)
         self.assertEqual(body["conditions"]["windSpeed"], 12)
         self.assertTrue(0 <= body["conditions"]["windDirection"] <= 359)
         self.assertNotIn("windscreenSnow", body["conditions"])
@@ -128,15 +142,33 @@ class Hosting(unittest.TestCase):
         self.assertEqual((phase, setup["slots"], setup["track"], setup["graphics"]), ("waiting", 8, "m2l_circuit", "3_clear"))
         self.assertGreaterEqual(len(password), 16)
         self.assertTrue((self.ac / "server" / "content" / "tracks" / "m2l_circuit" / "data" / "surfaces.ini").exists())
-        self.assertEqual((state["phase"], state["lobby"], state["ports"], state["reachable"]),
-                         ("waiting", "L1", "upnp", True))
+        self.assertEqual((state["phase"], state["lobby"], state["reachable"]), ("waiting", "L1", False))
+        self.assertNotIn("ports", state)
 
-    def test_ports_another_program_holds_are_refused_before_anything_starts(self):
-        self.busy = ["TCP 9600", "TCP 8081"]
+    def test_acserver_runs_on_the_relays_lobby_port_and_the_host_drives_there(self):
+        self.open()
+        (tunnel,) = Tunnel.instances
+        self.assertEqual(tunnel.to, ("relay.test", 9690, "L1.9.sig"))
+        self.assertEqual(Server.instances[0].ports, {"tcp": 9701, "udp": 9701, "http": 8081})
+        self.assertEqual((self.hosting.ticket()["host"], self.hosting.ticket()["port"]), ("127.0.0.1", 9701))
+
+    def test_a_relay_that_refuses_closes_the_lobby_and_starts_nothing(self):
+        Tunnel.refuse = "The lobby relay does not answer"
         with self.assertRaises(Refused) as caught:
             self.open()
-        self.assertIn("TCP 9600, TCP 8081", str(caught.exception))
-        self.assertEqual((Server.instances, self.site.calls), ([], []))
+        self.assertIn("does not answer", str(caught.exception))
+        self.assertEqual(Server.instances[0].starts, [])
+        self.assertIn(("DELETE", "mine", None), self.site.calls)
+        self.assertEqual(self.hosting.state()["phase"], "closed")
+
+    def test_ports_another_program_holds_are_refused_before_acserver_starts(self):
+        self.busy = ["TCP 9701", "TCP 8081"]
+        with self.assertRaises(Refused) as caught:
+            self.open()
+        self.assertIn("TCP 9701, TCP 8081", str(caught.exception))
+        self.assertEqual(Server.instances[0].starts, [])
+        self.assertTrue(Tunnel.instances[0].closed)
+        self.assertIn(("DELETE", "mine", None), self.site.calls)
         self.assertEqual(self.hosting.state()["phase"], "closed")
 
     def test_an_acserver_that_does_not_come_up_is_stopped_and_never_listed(self):
@@ -144,7 +176,8 @@ class Hosting(unittest.TestCase):
         with self.assertRaises(Refused) as caught:
             self.open()
         self.assertIn("acServer did not start", str(caught.exception))
-        self.assertEqual(self.site.posted(""), [])
+        self.assertIn(("DELETE", "mine", None), self.site.calls)
+        self.assertTrue(Tunnel.instances[0].closed)
         self.assertGreaterEqual(Server.instances[0].stopped, 1)
         self.assertEqual(self.hosting.state()["phase"], "closed")
 
@@ -160,9 +193,13 @@ class Hosting(unittest.TestCase):
         with self.assertRaises(Refused):
             self.open(weather={**WEATHER, "windSpeed": 60})
 
-    def test_without_upnp_the_ports_are_manual(self):
-        self.mapping = None
-        self.assertEqual(self.open()["ports"], "manual")
+    def test_a_dropped_tunnel_closes_the_lobby(self):
+        self.open()
+        Tunnel.instances[0].up = False
+        self.hosting.tick()
+        state = self.hosting.state()
+        self.assertEqual((state["phase"], state["error"]), ("closed", "The connection to the lobby relay ended"))
+        self.assertIn(("DELETE", "mine", None), self.site.calls)
 
     def test_play_restarts_with_a_new_password_and_posts_it(self):
         self.open()
@@ -200,7 +237,7 @@ class Hosting(unittest.TestCase):
         self.hosting.tick()
         state = self.hosting.state()
         self.assertEqual((state["phase"], state["error"]), ("closed", "The hosted track changed"))
-        self.assertTrue(self.mapping.closed)
+        self.assertTrue(Tunnel.instances[0].closed)
         self.assertIn(("DELETE", "mine", None), self.site.calls)
 
     def test_tick_polls_the_lobby_and_tells_reachability(self):
@@ -217,31 +254,16 @@ class Hosting(unittest.TestCase):
         self.site.gone = True
         self.hosting.tick()
         self.assertEqual(self.hosting.state()["phase"], "closed")
-        self.assertTrue(self.mapping.closed)
+        self.assertTrue(Tunnel.instances[0].closed)
 
-    def test_close_stops_the_server_unmaps_and_deletes(self):
+    def test_close_stops_the_server_and_the_tunnel_and_deletes(self):
         self.open()
         self.hosting.close()
         (server,) = Server.instances
         self.assertGreaterEqual(server.stopped, 1)
-        self.assertTrue(self.mapping.closed)
+        self.assertTrue(Tunnel.instances[0].closed)
         self.assertIn(("DELETE", "mine", None), self.site.calls)
         self.assertEqual(self.hosting.state()["phase"], "closed")
-
-
-class Request(unittest.TestCase):
-    def test_request_connects_over_ipv4_only(self):
-        families = []
-
-        def resolve(host, port, family=0, type=0, *args):
-            families.append(family)
-            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("203.0.113.9", port))]
-        with mock.patch("socket.getaddrinfo", resolve), \
-                mock.patch("socket.create_connection", side_effect=OSError("stop")) as connect:
-            with self.assertRaises(Refused):
-                lobby.request("", None)
-        self.assertEqual(families, [socket.AF_INET])
-        self.assertEqual(connect.call_args[0][0], ("203.0.113.9", 443))
 
 
 if __name__ == "__main__":
