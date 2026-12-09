@@ -42,6 +42,7 @@ from app import (acplugin, ailanejobs, builtroad, csp, debugapp, feedback, mapca
                  trackdetail, trackinspect, trackpaint, trackview, updater, version, weather)
 from app.paths import ROOT, SRC  # noqa: E402
 from app import multiplayer, official  # noqa: E402
+from app import lobby, lobbydigest, lobbyfresh  # noqa: E402
 from server_editor import EditorHandlers, IMAGE_TYPES  # noqa: E402
 from server_library import LibraryHandlers, MATERIAL_UPLOADS  # noqa: E402
 from server_roadtools import RoadToolHandlers  # noqa: E402
@@ -631,15 +632,7 @@ def join_multiplayer(race_id):
         raise multiplayer.Refused("A drive is already being prepared.")
     try:
         ac = Path(settings.ac_path() or "")
-        if not (ac / "acs.exe").is_file():
-            raise multiplayer.Refused("Choose your Assetto Corsa installation in Settings.")
-        with lock:
-            if error := _play_blocker():
-                raise multiplayer.Refused(error)
-        if not system.ensure_steam():
-            raise multiplayer.Refused("Start Steam and sign in, then try again.")
-        if not system.WIN and not system.proton(str(ac)):
-            raise multiplayer.Refused("Drive once in Assetto Corsa via Steam so Map2Lap can find Proton.")
+        _remote_ready(ac)
         asked = time.monotonic()
         next_race = multiplayer.request()
         ticket = next_race.get("join")
@@ -649,37 +642,233 @@ def join_multiplayer(race_id):
             raise multiplayer.Refused("Install the race's track version first.")
         if not multiplayer.has_car(ac, ticket["car"]):
             raise multiplayer.Refused("The assigned car is not installed.")
-        skins = _car_skins(str(ac), ticket["car"])
-        path = Path(race_ini())
-        effects = settings.load()["weather_effects"]
-        conditions = weather.parse(ticket.get("conditions") or {})
-        with lock:
-            if error := _play_blocker():
-                raise multiplayer.Refused(error)
-            if official_state["state"] == "downloading":
-                raise multiplayer.Refused("Wait until the track installation finishes.")
-            try:
-                with trackcopy.alone():
-                    weather.install_track(ac / "content/tracks" / ticket["track"], conditions, effects=effects)
-                    weather.install_controller(ac)
-            except trackcopy.Busy:
-                raise multiplayer.Refused("Wait for the Editor save before starting this race.") from None
+        def still_open():
             if (time.monotonic() - asked) * 1000 >= ticket["start_at_ms"] - next_race["server_time_ms"]:
                 raise multiplayer.Refused("The race has started. Enter the next grid.")
-            try:
-                acplugin.install(ac)  # its green clock times the server's Map2Lap route as offline
-            except (OSError, UnicodeError) as error:
-                print(f"AC timing plugin could not be installed: {error}", flush=True)
-            multiplayer.prepare(path, ticket, skins[0] if skins else "", effects=effects)
-            try:
-                multiplayer.watch(path)
-                system.start_ac(str(ac), weather_effects=effects)
-            except Exception:
-                multiplayer.restore(path)
-                raise
+        _launch_remote(ac, ticket, still_open)
         return {"ok": True}
     finally:
         play_lock.release()
+
+
+def _remote_ready(ac):
+    """Refused when AC at ac cannot join a server now: no AC, AC or a build running, Steam or Proton missing."""
+    if not (ac / "acs.exe").is_file():
+        raise multiplayer.Refused("Choose your Assetto Corsa installation in Settings.")
+    with lock:
+        if error := _play_blocker():
+            raise multiplayer.Refused(error)
+    if not system.ensure_steam():
+        raise multiplayer.Refused("Start Steam and sign in, then try again.")
+    if not system.WIN and not system.proton(str(ac)):
+        raise multiplayer.Refused("Drive once in Assetto Corsa via Steam so Map2Lap can find Proton.")
+
+
+def _launch_remote(ac, ticket, still_open=lambda: None):
+    """Start AC at ac on the server of ticket (multiplayer.prepare's fields), its conditions as the track's weather;
+    race.ini comes back when AC ends (multiplayer.watch). still_open: raises Refused when the join came too late."""
+    skins = _car_skins(str(ac), ticket["car"])
+    path = Path(race_ini())
+    effects = settings.load()["weather_effects"]
+    conditions = weather.parse(ticket.get("conditions") or {})
+    with lock:
+        if error := _play_blocker():
+            raise multiplayer.Refused(error)
+        if official_state["state"] == "downloading":
+            raise multiplayer.Refused("Wait until the track installation finishes.")
+        try:
+            with trackcopy.alone():
+                weather.install_track(ac / "content/tracks" / ticket["track"], conditions, effects=effects)
+                weather.install_controller(ac)
+        except trackcopy.Busy:
+            raise multiplayer.Refused("Wait for the Editor save before starting this race.") from None
+        still_open()
+        try:
+            acplugin.install(ac)  # its green clock times the server's Map2Lap route as offline
+        except (OSError, UnicodeError) as error:
+            print(f"AC timing plugin could not be installed: {error}", flush=True)
+        multiplayer.prepare(path, ticket, skins[0] if skins else "", effects=effects)
+        try:
+            multiplayer.watch(path)
+            system.start_ac(str(ac), weather_effects=effects)
+        except Exception:
+            multiplayer.restore(path)
+            raise
+
+
+# Self-hosted lobbies (app/lobby.py): this installation hosts at most one and is a member of at most one.
+hosting = lobby.Hosting()
+lobby_member = {"id": None, "state": None, "checksum": None, "track": None}   # state: building, ready, failed
+LOBBY_ID = re.compile(r"[0-9a-f-]{36}")
+JOIN_REASONS = {"version": "The host uses another Map2Lap version: both need the same to build the same track",
+                "data": "The host built on other map data (a newer Overture release or OSM tags): the host should "
+                        "rebuild and open the lobby again"}
+
+
+def _track_ui(folder):
+    """A track folder's ui/ui_track.json, {} when unreadable."""
+    try:
+        return json.loads((Path(folder) / "ui" / "ui_track.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+
+
+def lobby_overview():
+    """GET /api/lobby: this installation's tracks with why each cannot be hosted (None: it can), the site's open
+    lobbies (error: why they could not be read), the hosting state and this installation's membership."""
+    ac = settings.ac_path()
+    tracks = []
+    if ac:
+        current = lobbyfresh.current_data(False)
+        for t in mytracks.listing(ac):
+            if t.get("official"):
+                continue
+            ui = _track_ui(Path(ac, "content", "tracks", t["name"]))
+            tracks.append({"name": t["name"], "title": t.get("title"), "kind": t["kind"], "built": t.get("built"),
+                           "places": lobbyfresh.start_places(ui),
+                           "reason": lobbyfresh.hostable(t, ui, time.time(), current)})
+    try:
+        lobbies, error = lobby.request(""), None
+    except multiplayer.Refused as e:
+        lobbies, error = [], str(e)
+    return {"tracks": tracks, "lobbies": lobbies, "error": error, "hosting": hosting.state(),
+            "member": dict(lobby_member), "fresh_s": lobbyfresh.FRESH_S}
+
+
+def _member_state(lobby_id, state, **extra):
+    """Tell the site this member's build state; remembered here for the page."""
+    lobby.request(f"{lobby_id}/state", {"state": state, **extra})
+    lobby_member.update(id=lobby_id, state=state)
+
+
+def lobby_view(lobby_id):
+    """GET /api/lobby/<id>: the site's view for the page, without the ticket (can_drive tells whether there is one).
+    While this member builds, the build's progress goes to the site with it (which also keeps the member in)."""
+    if lobby_member["id"] == lobby_id and lobby_member["state"] == "building":
+        with lock:
+            progress, state = job.get("progress"), job["state"]
+        if state == "running" and isinstance(progress, dict) and progress.get("steps"):
+            done = progress["step"] - 1 + (progress["done"] / progress["total"] if progress.get("total") else 0)
+            lobby.request(f"{lobby_id}/state", {"state": "building", "progress": round(min(1, done / progress["steps"]), 3)})
+    view = lobby.request(lobby_id)
+    ticket = view.pop("ticket", None)
+    return {**view, "can_drive": ticket is not None,
+            "member": dict(lobby_member) if lobby_member["id"] == lobby_id else None}
+
+
+def lobby_build(lobby_id):
+    """Build the lobby's track from its code under the host's folder name, unless it is there already (the same
+    checksum: ready at once). Never replaces another track of that name. Refused (and reported to the site as failed
+    with its reason) when this installation cannot build it the same."""
+    ac = settings.ac_path()
+    if not ac:
+        raise multiplayer.Refused("Choose your Assetto Corsa installation in Settings.")
+    view = lobby.request(lobby_id)
+    if view.get("you") is None:
+        raise multiplayer.Refused("Join the lobby first.")
+    if reason := lobbyfresh.join_check(view, lobbyfresh.current_data(True)):
+        _member_state(lobby_id, "failed", reason=reason)
+        raise multiplayer.Refused(JOIN_REASONS[reason])
+    track, expected = view["track"], view["info"]["checksum"]
+    if not multiplayer._FOLDER.fullmatch(track or ""):
+        raise multiplayer.Refused("The lobby names no valid track folder.")
+    folder = Path(ac, "content", "tracks", track)
+    lobby_member.update(id=lobby_id, checksum=expected, track=track)
+    if folder.exists():
+        if list(folder.glob("*.kn5")) and lobbydigest.driving_checksum(folder) == expected:
+            _member_state(lobby_id, "ready")
+            return dict(lobby_member)
+        raise multiplayer.Refused(f"You have another track named {track}. Rename or delete it to join this lobby.")
+    try:
+        code = trackcode.decode(view["info"]["code"])
+    except trackcode.BadCode as e:
+        raise multiplayer.Refused(f"The lobby's track code is not valid: {e}") from None
+    status, answer = start_build(track, code["title"] or view.get("title") or track, code.get("points") or [],
+                                 code.get("width"), code.get("area"), code["terrain_cell_m"], code["parked_cars"],
+                                 code["tree_spacing_m"], code["ground_quality"], kind=code.get("kind", "route"),
+                                 auto_stitch=code["auto_stitch"])
+    if status != 200:
+        raise multiplayer.Refused(answer.get("error") or "The build could not start.", status)
+    _member_state(lobby_id, "building", progress=0)
+    return dict(lobby_member)
+
+
+def lobby_check(lobby_id):
+    """After the build: ready when the built track's checksum is the host's, else failed ("build")."""
+    if lobby_member["id"] != lobby_id or lobby_member["state"] not in ("building", "failed"):
+        return dict(lobby_member)
+    with lock:
+        state = job["state"]
+    if state in ("running", "stopping"):
+        raise multiplayer.Refused("The track is still being built.")
+    folder = Path(settings.ac_path() or "", "content", "tracks", lobby_member["track"])
+    same = state == "done" and list(folder.glob("*.kn5")) and lobbydigest.driving_checksum(folder) == lobby_member["checksum"]
+    if same:
+        _member_state(lobby_id, "ready")
+    else:
+        _member_state(lobby_id, "failed", reason="build")
+    return dict(lobby_member)
+
+
+def lobby_drive(lobby_id):
+    """Start AC on the lobby's acServer with the ticket the site gives a ready member (or the host) after a start;
+    the host drives on its own PC's server. Not while AC, a build or a CSP install runs."""
+    if not play_lock.acquire(blocking=False):
+        raise multiplayer.Refused("A drive is already being prepared.")
+    try:
+        ac = Path(settings.ac_path() or "")
+        _remote_ready(ac)
+        ticket = lobby.request(lobby_id).get("ticket")
+        if not ticket:
+            raise multiplayer.Refused("The host has not started yet, or your track is not ready.")
+        if hosting.state()["lobby"] == lobby_id:
+            ticket = {**ticket, "host": "127.0.0.1"}
+        if not multiplayer.installed(ac, ticket["track"], None):
+            raise multiplayer.Refused("Build the lobby's track first.")
+        if not multiplayer.has_car(ac, ticket["car"]):
+            raise multiplayer.Refused("The lobby's car is not installed.")
+        _launch_remote(ac, ticket)
+        return {"ok": True}
+    finally:
+        play_lock.release()
+
+
+def lobby_host(body):
+    """POST /api/lobby/host: open a lobby on one of this installation's fresh tracks with the page's options."""
+    ac = settings.ac_path()
+    if not ac:
+        raise multiplayer.Refused("Choose your Assetto Corsa installation in Settings.")
+    name = generator.slug(str(body.get("track") or ""))
+    clock = body.get("clock", 13)
+    if not valid_clock(clock):
+        raise multiplayer.Refused("Choose a time of day.", 400)
+    car = body.get("car")
+    if not multiplayer.has_car(Path(ac), car):
+        raise multiplayer.Refused("That car is not installed.", 400)
+    laps = body.get("laps")
+    if laps is not None and (not isinstance(laps, int) or isinstance(laps, bool) or not 1 <= laps <= 99):
+        raise multiplayer.Refused("Laps must be 1 to 99.", 400)
+    try:
+        conditions = weather.parse(body.get("weather") or {})
+    except ValueError as e:
+        raise multiplayer.Refused(str(e), 400) from None
+    password = body.get("lobby_password") or None
+    if password is not None and (not isinstance(password, str) or len(password) > 64):
+        raise multiplayer.Refused("The lobby password is at most 64 characters.", 400)
+    slots = body.get("slots", lobbyfresh.MAX_PLACES)
+    if not isinstance(slots, int) or isinstance(slots, bool) or not 2 <= slots <= lobbyfresh.MAX_PLACES:
+        raise multiplayer.Refused("Places must be 2 to 20.", 400)
+    with lock:
+        if error := _play_blocker():
+            raise multiplayer.Refused(error)
+    options = {"car": car, "laps": laps or 3, "sun_angle": sun_angle(clock), "weather": conditions, "slots": slots,
+               "lobby_password": password, "name": multiplayer.driver(Path(race_ini()))}
+    return hosting.open(ac, Path(ac, "content", "tracks", name), options)
+
+
+def shutdown():
+    """Map2Lap ends: a hosted lobby closes (acServer stops, the router's ports close, the site forgets it)."""
+    hosting.close()
 
 
 def _launch_play(ac, track_file, race_file, ini, selected_weather, effects, *, timed, record=False):
@@ -953,6 +1142,7 @@ def _install(rel):
         return
     updater.state["state"] = "restarting"
     time.sleep(2)                   # (the page's next poll sees "restarting")
+    shutdown()
     os._exit(updater.RESTART)
 
 
@@ -1131,6 +1321,39 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
         except OSError:
             return self._send(500, {"error": "Could not read or save feedback settings."})
 
+    def _lobby(self, action, lobby_id=None):
+        """Local-only lobby controls (app/lobby.py); the page never sees addresses or acServer passwords."""
+        headers = {"Cache-Control": "no-store"}
+        if (self.headers.get("Host") or "").rsplit(":", 1)[0] not in LOCAL_HOSTS:
+            return self._send(403, {"error": "Open the Multiplayer tab in Map2Lap."})
+        try:
+            body = {}
+            if self.command == "POST":
+                if not self._own_page():
+                    return self._send(403, {"error": "Only Map2Lap can change a lobby."})
+                if not 0 <= int(self.headers.get("Content-Length", 0)) <= 4096:
+                    return self._send(413, {"error": "Invalid lobby request."})
+                body = self._body()
+                if not isinstance(body, dict):
+                    raise ValueError()
+            if lobby_id is not None and not LOBBY_ID.fullmatch(lobby_id):
+                return self._send(404, {"error": "No such lobby."}, headers=headers)
+            value = {
+                "overview": lobby_overview, "view": lambda: lobby_view(lobby_id), "host": lambda: lobby_host(body),
+                "play": hosting.play, "close": lambda: hosting.close() or hosting.state(),
+                "join": lambda: lobby.request(f"{lobby_id}/join", {"name": multiplayer.driver(Path(race_ini())),
+                                                                   "password": body.get("password")}),
+                "leave": lambda: (lobby.request(f"{lobby_id}/leave", {}),
+                                  lobby_member.update(id=None, state=None, checksum=None, track=None))[0],
+                "build": lambda: lobby_build(lobby_id), "check": lambda: lobby_check(lobby_id),
+                "drive": lambda: lobby_drive(lobby_id),
+            }[action]()
+            return self._send(200, value, headers=headers)
+        except multiplayer.Refused as exc:
+            return self._send(exc.status, {"error": str(exc)}, headers=headers)
+        except (ValueError, KeyError, TypeError, OSError):
+            return self._send(400, {"error": "Could not change the lobby. Check the track and AC settings."}, headers=headers)
+
     def _multiplayer(self, action):
         """Local-only race controls; the page sees availability, never the server password."""
         headers = {"Cache-Control": "no-store"}
@@ -1213,6 +1436,10 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             pass                            # the page closed the stream (left the Multiplayer workspace)
 
     def do_GET(self):
+        if self.path == "/api/lobby":
+            return self._lobby("overview")
+        if route := re.fullmatch(r"/api/lobby/([^/]+)", self.path):
+            return self._lobby("view", route[1])
         if self.path == "/api/multiplayer":
             return self._multiplayer("next")
         if self.path == "/api/multiplayer/live":
@@ -1336,6 +1563,10 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                 self._send(200, f.read(), WEB_TYPES.get(os.path.splitext(file)[1], "application/octet-stream"))
 
     def do_POST(self):
+        if route := re.fullmatch(r"/api/lobby/(host|play|close)", self.path):
+            return self._lobby(route[1])
+        if route := re.fullmatch(r"/api/lobby/([^/]+)/(join|leave|build|check|drive)", self.path):
+            return self._lobby(route[2], route[1])
         if route := re.fullmatch(r"/api/multiplayer/(roll|leave|join|install)", self.path):
             return self._multiplayer(route[1])
         if route := re.fullmatch(r"/api/feedback(?:/([1-9][0-9]*)/(messages|seen))?", self.path):
@@ -1675,4 +1906,7 @@ if __name__ == "__main__":
     print(f"Map2Lap: http://localhost:{PORT}  (stop with Ctrl+C)", flush=True)
     if "--no-browser" not in os.sys.argv:
         webbrowser.open(f"http://localhost:{PORT}")
-    srv.serve_forever()
+    try:
+        srv.serve_forever()
+    finally:
+        shutdown()

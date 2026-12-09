@@ -1,0 +1,147 @@
+"""The generator page's lobby routes: joining builds the host's track from its code, checks it and drives."""
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+import server  # noqa: E402
+from app import lobby, lobbydigest, lobbyfresh, multiplayer, trackcode  # noqa: E402
+
+ID = "0f1e2d3c-4b5a-4697-8877-665544332211"
+CURRENT = {"version": "0.9.0", "overture": "2026-11-18.0", "osm": "etag-2"}
+CODE = trackcode.encode({"points": [[47.0, 12.8], [47.01, 12.81]], "width": 100, "title": "Pass",
+                         "track_version": "0.9.0"})
+TICKET = {"host": "203.0.113.5", "port": 9600, "password": "acs-secret-1", "car": "bmw_m3_e30",
+          "track": "m2l_pass", "conditions": {"kind": "dry", "intensity": "light", "season": "summer",
+                                              "airTemperature": 20, "roadTemperature": 26, "windSpeed": 0,
+                                              "windDirection": 0, "fog": False},
+          "laps": None, "kind": "route", "name": "Bob"}
+
+
+def view(**over):
+    """The site's view of a lobby Bob has joined."""
+    return {"id": ID, "track": "m2l_pass", "title": "Pass", "kind": "route", "version": "0.9.0",
+            "overture": "2026-11-18.0", "osm": "etag-2", "members": [], "starts": 0, "you": "member",
+            "info": {"code": CODE, "checksum": "a" * 64}, "ticket": None, **over}
+
+
+class LobbyRoutes(unittest.TestCase):
+    def setUp(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.ac = Path(tmp, "ac")
+        (self.ac / "content" / "tracks").mkdir(parents=True)
+        (self.ac / "acs.exe").write_bytes(b"")
+        self.answers = {ID: view()}
+        self.posted = []
+
+        def site(path, fields=None, method=None):
+            if fields is not None:
+                self.posted.append((path, fields))
+                return {}
+            return self.answers[path]
+        for obj, name, value in ((server, "job", {"state": "idle", "progress": None}),
+                                 (server, "lobby_member", {"id": None, "state": None, "checksum": None, "track": None}),
+                                 (server.settings, "ac_path", lambda: str(self.ac)),
+                                 (lobby, "request", site),
+                                 (lobbyfresh, "current_data", lambda refresh: dict(CURRENT)),
+                                 (multiplayer, "driver", lambda path: "Bob")):
+            self.enterContext(mock.patch.object(obj, name, value))
+        self.build = self.enterContext(mock.patch.object(server, "start_build", return_value=(200, {"ok": True})))
+
+    def track(self, checksum):
+        folder = self.ac / "content" / "tracks" / "m2l_pass"
+        (folder / "data").mkdir(parents=True, exist_ok=True)
+        (folder / "m2l_pass.kn5").write_bytes(b"sc6969")
+        return mock.patch.object(lobbydigest, "driving_checksum", return_value=checksum)
+
+    def request(self, path, body=None, host="localhost", content_type="application/json"):
+        handler = object.__new__(server.Handler)
+        data = json.dumps(body).encode() if body is not None else b""
+        handler.path, handler.command = path, "GET" if body is None else "POST"
+        handler.headers = {"Host": host, "Content-Type": content_type, "Content-Length": str(len(data))}
+        handler.rfile, handler.wfile = io.BytesIO(data), io.BytesIO()
+        handler.send_response, handler.send_header, handler.end_headers = mock.Mock(), mock.Mock(), mock.Mock()
+        getattr(handler, "do_" + handler.command)()
+        return handler.send_response.call_args.args[0], json.loads(handler.wfile.getvalue())
+
+    def test_another_track_under_the_hosts_name_is_not_replaced(self):
+        with self.track("b" * 64):
+            code, body = self.request(f"/api/lobby/{ID}/build", {})
+        self.assertEqual(code, 409)
+        self.assertIn("another track named m2l_pass", body["error"])
+        self.build.assert_not_called()
+        self.assertTrue((self.ac / "content" / "tracks" / "m2l_pass" / "m2l_pass.kn5").exists())
+
+    def test_a_same_checksum_folder_is_ready_without_a_build(self):
+        with self.track("a" * 64):
+            code, body = self.request(f"/api/lobby/{ID}/build", {})
+        self.assertEqual((code, body["state"]), (200, "ready"))
+        self.build.assert_not_called()
+        self.assertEqual(self.posted, [(f"{ID}/state", {"state": "ready"})])
+
+    def test_a_missing_track_is_built_from_the_code_under_the_hosts_name(self):
+        code, body = self.request(f"/api/lobby/{ID}/build", {})
+        self.assertEqual((code, body["state"]), (200, "building"))
+        args = self.build.call_args
+        self.assertEqual((args.args[0], args.args[1], args.args[2]), ("m2l_pass", "Pass", [[47.0, 12.8], [47.01, 12.81]]))
+        self.assertEqual(args.kwargs["kind"], "route")
+        self.assertEqual(self.posted, [(f"{ID}/state", {"state": "building", "progress": 0})])
+
+    def test_another_version_fails_with_version(self):
+        self.answers[ID] = view(version="0.8.0")
+        code, body = self.request(f"/api/lobby/{ID}/build", {})
+        self.assertEqual(code, 409)
+        self.assertIn("Map2Lap version", body["error"])
+        self.assertEqual(self.posted, [(f"{ID}/state", {"state": "failed", "reason": "version"})])
+        self.build.assert_not_called()
+
+    def test_check_after_a_differing_build_fails_with_build(self):
+        self.request(f"/api/lobby/{ID}/build", {})
+        server.job.update(state="done")
+        self.posted.clear()
+        with self.track("c" * 64):
+            code, body = self.request(f"/api/lobby/{ID}/check", {})
+        self.assertEqual((code, body["state"]), (200, "failed"))
+        self.assertEqual(self.posted, [(f"{ID}/state", {"state": "failed", "reason": "build"})])
+        with self.track("a" * 64):
+            server.lobby_member.update(state="building")
+            self.posted.clear()
+            self.assertEqual(self.request(f"/api/lobby/{ID}/check", {})[1]["state"], "ready")
+        self.assertEqual(self.posted, [(f"{ID}/state", {"state": "ready"})])
+
+    def test_the_page_never_sees_the_ticket(self):
+        self.answers[ID] = view(ticket=TICKET, starts=1)
+        code, body = self.request(f"/api/lobby/{ID}")
+        self.assertEqual(code, 200)
+        self.assertNotIn("ticket", body)
+        self.assertTrue(body["can_drive"])
+        self.assertNotIn("acs-secret-1", json.dumps(body))
+        self.assertNotIn("203.0.113.5", json.dumps(body))
+
+    def test_drive_while_ac_runs_is_refused_with_the_blocker(self):
+        self.answers[ID] = view(ticket=TICKET, starts=1)
+        with self.track("a" * 64), mock.patch.object(server.system, "running", return_value=True), \
+                mock.patch.object(server.system, "start_ac") as start:
+            code, body = self.request(f"/api/lobby/{ID}/drive", {})
+        self.assertEqual((code, body["error"]), (409, "Assetto Corsa is already running"))
+        start.assert_not_called()
+
+    def test_routes_refuse_foreign_hosts_and_pages(self):
+        self.assertEqual(self.request("/api/lobby", host="evil.example")[0], 403)
+        self.assertEqual(self.request(f"/api/lobby/{ID}/build", {}, content_type="text/plain")[0], 403)
+        self.assertEqual(self.request(f"/api/lobby/{ID}/build", {}, host="evil.example")[0], 403)
+        self.build.assert_not_called()
+
+    def test_shutdown_closes_hosting(self):
+        with mock.patch.object(server.hosting, "close") as close:
+            server.shutdown()
+        close.assert_called_once_with()
+
+
+if __name__ == "__main__":
+    unittest.main()
