@@ -1,0 +1,139 @@
+"""Kunos' acServer for a lobby: its config per phase, the track data it needs, and the process."""
+import configparser
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+import urllib.request
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+from app import acserver  # noqa: E402
+
+SETUP = {"track": "m2l_circuit", "car": "bmw_m3_e30", "slots": 6, "laps": 3, "sun_angle": -20, "ambient": 18,
+         "road": 25, "graphics": "3_clear"}
+PORTS = {"tcp": 9600, "udp": 9600, "http": 8081}
+
+
+def ini(text):
+    parser = configparser.ConfigParser(strict=True)
+    parser.optionxform = str
+    parser.read_string(text)
+    return parser
+
+
+class Config(unittest.TestCase):
+    def test_every_phase_names_the_server_settings(self):
+        for phase in ("waiting", "race", "free"):
+            with self.subTest(phase):
+                text = acserver.server_cfg(phase, SETUP, "s3cret-pass", PORTS, admin_password="adm1n-pass")
+                cfg = ini(text)
+                server = cfg["SERVER"]
+                self.assertEqual((server["TRACK"], server["CARS"], server["CONFIG_TRACK"]), ("m2l_circuit", "bmw_m3_e30", ""))
+                self.assertEqual((server["REGISTER_TO_LOBBY"], server["MAX_CLIENTS"], server["LOOP_MODE"]), ("0", "6", "1"))
+                self.assertEqual((server["PASSWORD"], server["ADMIN_PASSWORD"]), ("s3cret-pass", "adm1n-pass"))
+                self.assertEqual((server["TCP_PORT"], server["UDP_PORT"], server["HTTP_PORT"]), ("9600", "9600", "8081"))
+                self.assertEqual(server["SUN_ANGLE"], "-20")
+                self.assertEqual(cfg["WEATHER_0"]["GRAPHICS"], "3_clear")
+                self.assertEqual(cfg["WEATHER_0"]["BASE_TEMPERATURE_AMBIENT"], "18")
+                # acServer adds BASE_TEMPERATURE_ROAD to the air's (tested: air 20, ROAD=26 gave a 46 °C road)
+                self.assertEqual(cfg["WEATHER_0"]["BASE_TEMPERATURE_ROAD"], "7")
+                self.assertNotRegex(text, r"(?m)^TIME=0$")
+
+    def test_waiting_and_free_are_a_day_long_practice(self):
+        for phase in ("waiting", "free"):
+            cfg = ini(acserver.server_cfg(phase, SETUP, "s3cret-pass", PORTS))
+            self.assertEqual([s for s in cfg.sections() if s in ("PRACTICE", "QUALIFY", "RACE")], ["PRACTICE"])
+            self.assertEqual((cfg["PRACTICE"]["TIME"], cfg["PRACTICE"]["IS_OPEN"]), ("1440", "1"))
+
+    def test_race_is_one_race_with_a_two_minute_wait(self):
+        cfg = ini(acserver.server_cfg("race", SETUP, "s3cret-pass", PORTS))
+        self.assertEqual([s for s in cfg.sections() if s in ("PRACTICE", "QUALIFY", "RACE")], ["RACE"])
+        self.assertEqual((cfg["RACE"]["LAPS"], cfg["RACE"]["WAIT_TIME"], cfg["RACE"]["IS_OPEN"]), ("3", "120", "1"))
+        route = ini(acserver.server_cfg("race", {**SETUP, "laps": None}, "s3cret-pass", PORTS))
+        self.assertEqual(route["RACE"]["LAPS"], "1")
+
+    def test_an_unknown_phase_is_refused(self):
+        with self.assertRaises(ValueError):
+            acserver.server_cfg("qualify", SETUP, "s3cret-pass", PORTS)
+
+    def test_entry_list_has_a_car_per_slot(self):
+        cfg = ini(acserver.entry_list("bmw_m3_e30", 6))
+        self.assertEqual(cfg.sections(), [f"CAR_{i}" for i in range(6)])
+        self.assertEqual({cfg[s]["MODEL"] for s in cfg.sections()}, {"bmw_m3_e30"})
+        self.assertEqual(cfg["CAR_5"]["SPECTATOR_MODE"], "0")
+
+
+class Files(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_install_track_data_copies_only_surfaces_ini(self):
+        track = self.root / "ac" / "content" / "tracks" / "m2l_circuit"
+        (track / "data").mkdir(parents=True)
+        (track / "data" / "surfaces.ini").write_text("[SURFACE_0]\nKEY=ROAD\n")
+        (track / "data" / "map2lap.json").write_text("{}")
+        (track / "m2l_circuit.kn5").write_bytes(b"sc6969")
+        acserver.install_track_data(self.root / "ac", track)
+        target = self.root / "ac" / "server" / "content" / "tracks" / "m2l_circuit"
+        self.assertEqual(sorted(str(p.relative_to(target)) for p in target.rglob("*")), ["data", "data/surfaces.ini"])
+        self.assertEqual((target / "data" / "surfaces.ini").read_text(), "[SURFACE_0]\nKEY=ROAD\n")
+
+    def test_race_over_is_a_results_file_newer_than_the_start(self):
+        results = self.root / "ac" / "server" / "results"
+        results.mkdir(parents=True)
+        server = acserver.Server(self.root / "ac", self.root / "work")
+        old = results / "2026_12_9_10_0_RACE.json"
+        old.write_text("{}")
+        os.utime(old, (1000, 1000))
+        self.assertFalse(server.race_over(2000))
+        new = results / "2026_12_9_11_0_RACE.json"
+        new.write_text("{}")
+        os.utime(new, (3000, 3000))
+        self.assertTrue(server.race_over(2000))
+        self.assertFalse(server.race_over(4000))
+
+
+@unittest.skipUnless(os.environ.get("MAP2LAP_ACSERVER_AC"), "set MAP2LAP_ACSERVER_AC to an AC folder with server/")
+class RealServer(unittest.TestCase):
+    """Kunos' acServer from an AC folder, copied first: the AC folder itself is never changed."""
+
+    def test_a_real_acserver_answers_info_with_the_track(self):
+        ac = Path(os.environ["MAP2LAP_ACSERVER_AC"])
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "ac"
+            shutil.copytree(ac / "server", copy / "server", ignore=shutil.ignore_patterns("results", "logs"))
+            track = Path(tmp) / "track" / "m2l_lobbytest"
+            (track / "data").mkdir(parents=True)
+            shutil.copy(ac / "system" / "data" / "surfaces.ini", track / "data" / "surfaces.ini")
+            acserver.install_track_data(copy, track)
+            server = acserver.Server(copy, Path(tmp) / "work")
+            ports = {"tcp": 9651, "udp": 9651, "http": 8092}
+            server.start("waiting", {**SETUP, "track": "m2l_lobbytest", "car": "bmw_m3_e30"}, "s3cret-pass", ports)
+            try:
+                info = None
+                for _ in range(50):
+                    try:
+                        with urllib.request.urlopen("http://127.0.0.1:8092/INFO", timeout=1) as r:
+                            info = json.loads(r.read())
+                        break
+                    except OSError:
+                        time.sleep(.2)
+                self.assertIsNotNone(info, (Path(tmp) / "work" / "acserver.log").read_text(errors="replace")[-2000:])
+                self.assertEqual((info["track"], info["cars"], info["maxclients"], info["pass"]),
+                                 ("m2l_lobbytest", ["bmw_m3_e30"], 6, True))
+                self.assertTrue(server.running())
+            finally:
+                server.stop()
+            self.assertFalse(server.running())
+
+
+if __name__ == "__main__":
+    unittest.main()
