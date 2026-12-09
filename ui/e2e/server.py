@@ -29,6 +29,7 @@ import furniture  # noqa: E402
 import roadmesh  # noqa: E402
 import server  # noqa: E402
 import server_editor  # noqa: E402
+from app import lobby, lobbydigest, lobbyfresh  # noqa: E402
 from app import circuitlap, mapcache, official, materiallibrary, objectlibrary, mytracks, parkedmodels, settings, system, trackcode, trackedits, updater, version  # noqa: E402
 from scenery import cars, treefx  # noqa: E402
 from track import ailinestate, buildscenery, editorinfo, fastlane, kn5, make_track_folder, objectlist, obj_to_kn5, surfaceindex  # noqa: E402
@@ -49,6 +50,9 @@ BUILD_STEP_S = 0.3
 calls = []                  # what the page asked of the stand-ins
 reports = []
 mp_grid = {}
+# The site's self-hosted lobbies: a stranger's lobby to join, and the one this installation hosts.
+REMOTE = "5a1d2c3b-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+lobby_site = {}
 release = {}                # the newest release version.latest answers
 catalog = {"offline": False, "entries": [], "files": {}}     # the official tracks the site lists, their downloads
 stopped = threading.Event()
@@ -447,6 +451,10 @@ def fill():
     """Everything as new: the tracks, a car, the settings."""
     reports.clear()
     mp_grid.clear()
+    server.hosting.close()
+    server.lobby_member.update(id=None, state=None, checksum=None, track=None)
+    lobby_site.clear()
+    lobby_site.update(mine=None, members={}, starts=0, remote_members={}, remote_starts=0)
     calls.clear()
     release.clear()
     stopped.clear()
@@ -563,6 +571,88 @@ def stand_ins():
                     if entry and not ticket else [],
                     removed=mp_grid.get("removed", False),join=ticket)
     server.multiplayer.request = multiplayer_service
+
+    def lobby_service(path, fields=None, method=None):
+        """The site's lobby API, as far as the page's tests reach it."""
+        remote_view = dict(id=REMOTE, track="m2l_remote", title="Remote Ring", kind="route", length_m=1000.0,
+                           region="Testtown, Testland", car="car_a", laps=None, host="Zoe", slots=8, password=False,
+                           version=version.TRACK_VERSION, overture=None, osm=None,
+                           conditions={k: v for k, v in server.weather.DEFAULT.items() if k != "windscreenSnow"})
+        mine = lobby_site["mine"]
+        listed = [{**remote_view, "members": 1 + len(lobby_site["remote_members"]), "started": False}]
+        if mine:
+            listed.insert(0, {**mine["item"], "members": 1, "started": lobby_site["starts"] > 0})
+        if path == "" and fields is not None:
+            lobby_site["mine"] = {"id": "0" * 8 + "-0000-4000-8000-" + "0" * 12, "body": fields, "item": dict(
+                id="0" * 8 + "-0000-4000-8000-" + "0" * 12, track=fields["track"], title=fields["title"],
+                kind=fields["kind"], length_m=fields["length_m"], region=fields["region"], car=fields["car"],
+                laps=fields["laps"], host=fields["name"], slots=fields["slots"], password=False,
+                version=fields["version"], overture=fields["overture"], osm=fields["osm"],
+                conditions=fields["conditions"])}
+            lobby_site["starts"] = 0
+            return {"id": lobby_site["mine"]["id"], "reachable": True}
+        if path == "mine":
+            lobby_site["mine"] = None
+            return {"closed": True}
+        if path == "":
+            return listed
+        lobby_id, _, action = path.partition("/")
+        if mine and lobby_id == mine["id"]:
+            if action == "start":
+                lobby_site["starts"] += 1
+                mine["password"] = fields["server_password"]
+            view = {**mine["item"], "members": [dict(name=mine["body"]["name"], state="ready", progress=1, reason=None,
+                                                    host=True)], "starts": lobby_site["starts"], "you": "host",
+                    "info": {"code": mine["body"]["code"], "checksum": mine["body"]["checksum"]}, "ticket": None}
+            if lobby_site["starts"]:
+                view["ticket"] = dict(host="198.51.100.1", port=9600, password=mine["password"], car=mine["item"]["car"],
+                                      track=mine["item"]["track"], conditions=mine["item"]["conditions"],
+                                      laps=mine["item"]["laps"], kind=mine["item"]["kind"], name=mine["body"]["name"])
+            return view
+        if lobby_id != REMOTE:
+            raise server.multiplayer.Refused("no such lobby", 404)
+        me = lobby_site["remote_members"]
+        if action == "join":
+            me["Test Driver"] = dict(name=fields["name"], state="joined", progress=None, reason=None, host=False)
+        elif action == "leave":
+            me.clear()
+            return {"left": True}
+        elif action == "state":
+            me["Test Driver"].update(state=fields["state"], progress=1 if fields["state"] == "ready" else fields.get("progress"),
+                                     reason=fields.get("reason"))
+        code = trackcode.encode({"points": [[42.9, 9.36], [42.902, 9.36]], "width": 100, "title": "Remote Ring",
+                                 "track_version": version.TRACK_VERSION})
+        mine_state = me.get("Test Driver")
+        ticket = None
+        if lobby_site["remote_starts"] and mine_state and mine_state["state"] == "ready":
+            ticket = dict(host="203.0.113.77", port=9600, password="remote-secret", car="car_a", track="m2l_remote",
+                          conditions=remote_view["conditions"], laps=None, kind="route", name=mine_state["name"])
+        return {**remote_view, "members": [dict(name="Zoe", state="ready", progress=1, reason=None, host=True), *me.values()],
+                "starts": lobby_site["remote_starts"], "you": "member" if mine_state else None,
+                "info": {"code": code, "checksum": "e" * 64}, "ticket": ticket}
+
+    class AcServer:
+        """Kunos' acServer: nothing runs, the lobby only needs it to be there."""
+        def __init__(self, ac, work):
+            self.on = False
+        def start(self, phase, setup, password, ports=None, admin_password=""):
+            calls.append(["acserver", phase, setup["track"], setup["slots"]])
+            self.on = True
+        def stop(self):
+            self.on = False
+        def running(self):
+            return self.on
+        def race_over(self, since):
+            return False
+    server.lobby.request = lobby_service
+    lobby.acserver.install_track_data = lambda ac, folder: calls.append(["acserver track", Path(folder).name])
+    # (the test tracks store TRACK_VERSION as the app version that built them: a fresh one is "this version")
+    lobbyfresh.current_data = lambda refresh: {"version": version.TRACK_VERSION, "overture": None, "osm": None}
+    lobbyfresh.start_places = lambda ui: 8
+    lobbydigest.driving_checksum = lambda folder: "e" * 64
+    server.hosting = lobby.Hosting(site=lobby_service, server=AcServer, open_ports=lambda *a, **k: None,
+                                   current_data=lobbyfresh.current_data, checksum=lobbydigest.driving_checksum,
+                                   work=Path(TMP, "out", "lobby"), ticker=False)
     server.multiplayer.driver = lambda path: "Test Driver"
     server.multiplayer.watch = lambda path: None  # The fixture owns/reset the temporary AC session itself.
     system.proton = lambda ac: "test-proton"
@@ -706,6 +796,8 @@ class Handler(server.Handler):
                 feedback_entry(ticket, type="status", status=body["status"])
             else:
                 feedback_entry(ticket, type="message", author="admin", text=body["text"], images=0)
+        elif self.path == "/__test/lobby-start":     # (the stranger's lobby: its host presses Start)
+            lobby_site["remote_starts"] += 1
         elif self.path == "/__test/close-grid":
             mp_grid["closed"] = True
         elif self.path == "/__test/hold-lane":

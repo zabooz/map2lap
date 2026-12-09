@@ -1,0 +1,15 @@
+.host { display: grid; gap: 10px; }
+.host p { margin: 0; overflow-wrap: anywhere; }
+.label { display: grid; gap: 4px; font-size: var(--sidebar-label); }
+.label select, .label input:not([type="range"]) { width: 100%; height: 38px; box-sizing: border-box; }
+.value { float: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.check { display: flex; align-items: center; gap: 8px; font-size: var(--sidebar-label); }
+/* a track that cannot host: still pickable, to show why and offer Rebuild */
+.unfit { color: var(--muted); }
+.reason { display: grid; gap: 6px; }
+.notice { color: var(--error); }
+.muted { color: var(--muted); font-size: 13px; }
+.good { color: var(--ok); }
+.open { color: var(--ok); font-weight: 700; text-transform: uppercase; font-size: 12px; letter-spacing: .04em; }
+.trackName { font-size: 17px; font-weight: 600; }

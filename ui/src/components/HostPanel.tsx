@@ -1,0 +1,142 @@
+import {useEffect, useState} from "react";
+import {get} from "../api";
+import shell from "../App.module.css";
+import {DEFAULT_WEATHER, type WeatherOptions} from "../editor/scene/weather";
+import type {Hosting, HostTrack} from "./SelfHosted";
+import styles from "./HostPanel.module.css";
+
+type Cars = {cars: {id: string; name: string}[]; last: string | null};
+const LAPS = [1, 2, 3, 5, 10, 15, 20, 30];
+// a reason a rebuild cures (an edited track would lose its Editor changes: that rebuild stays in My tracks)
+const REBUILDABLE = new Set(["Not built", "Built with another Map2Lap version", "Map data changed since this build", "Built over a day ago"]);
+const PORTS_GUIDE = "Your router did not open the ports: forward TCP and UDP 9600 and TCP 8081 to this PC.";
+
+/** Host a lobby on one of the user's own fresh tracks; once open: its state, Start and Close. */
+export function HostPanel({tracks, hosting, acOk, settings, act}: {
+  tracks: HostTrack[]; hosting: Hosting; acOk: boolean; settings: () => void;
+  act: (path: string, body?: object) => Promise<{error?: string}>;
+}) {
+  const [name, setName] = useState("");
+  const [cars, setCars] = useState<Cars | null>(null);
+  const [car, setCar] = useState("");
+  const [minutes, setMinutes] = useState(13 * 60);
+  const [weather, setWeather] = useState<WeatherOptions>({...DEFAULT_WEATHER});
+  const [laps, setLaps] = useState(3);
+  const [slots, setSlots] = useState(8);
+  const [password, setPassword] = useState("");
+  const [working, setWorking] = useState(false);
+  const [rebuilding, setRebuilding] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let alive = true;
+    void get<Cars>("/api/cars").then(answer => {
+      if (!alive || !answer || !Array.isArray(answer.cars)) return;
+      setCars(answer);
+      setCar(old => old || answer.cars.find(c => c.id === answer.last)?.id || answer.cars[0]?.id || "");
+    });
+    return () => { alive = false; };
+  }, []);
+
+  const track = tracks.find(t => t.name === name) ?? tracks.find(t => !t.reason) ?? tracks[0];
+  const places = Math.max(2, Math.min(track?.places ?? 2, 20));
+  const update = <K extends keyof WeatherOptions>(key: K, value: WeatherOptions[K]) => setWeather(old => ({...old, [key]: value}));
+  const run = async (path: string, body?: object) => {
+    setWorking(true); setError("");
+    try {
+      const answer = await act(path, body);
+      if (answer.error) setError(answer.error);
+      return answer;
+    } finally { setWorking(false); }
+  };
+
+  if (!acOk) return <section className={styles.host} aria-label="Host a lobby">
+    <button onClick={settings}>Set Assetto Corsa folder</button></section>;
+
+  if (hosting.phase !== "closed") {
+    const mine = tracks.find(t => t.name === hosting.track);
+    return <section className={styles.host} aria-label="Host a lobby">
+      <p className={styles.open}>Lobby open</p>
+      <p className={styles.trackName}>{mine?.title ?? hosting.track}</p>
+      <p className={hosting.reachable ? styles.good : styles.notice}>
+        {hosting.reachable ? "Reachable from the internet" : "Not reachable from the internet yet"}</p>
+      {hosting.ports === "manual" && <p className={styles.muted}>{PORTS_GUIDE}</p>}
+      <p className={styles.muted}>{hosting.phase === "race" ? "Race running. The lobby returns here after it."
+        : hosting.phase === "free" ? "Free driving is open." : `${hosting.members.length || 1} in the lobby`}</p>
+      <div className={shell.actions}>
+        <button className={shell.playAct} disabled={working || hosting.phase === "race"}
+          onClick={() => void run("/api/lobby/play")}>Start</button>
+        <button disabled={working} onClick={() => void run("/api/lobby/close")}>Close lobby</button>
+      </div>
+      {error && <p role="alert" className={styles.notice}>{error}</p>}
+    </section>;
+  }
+
+  return <section className={styles.host} aria-label="Host a lobby">
+    {(error || hosting.error) && <p role="alert" className={styles.notice}>{error || hosting.error}</p>}
+    {!tracks.length ? <p className={styles.muted}>Build a track first: only your own fresh builds can host a lobby.</p> : <>
+      <label className={styles.label}>Track
+        <select value={track?.name ?? ""} onChange={e => setName(e.target.value)}>
+          {tracks.map(t => <option key={t.name} value={t.name} className={t.reason ? styles.unfit : undefined}
+            title={t.reason ?? undefined}>{t.title || t.name}</option>)}
+        </select></label>
+      {track?.reason && <div className={styles.reason}>
+        <p className={styles.notice}>{track.reason}</p>
+        {REBUILDABLE.has(track.reason) && (rebuilding === track.name
+          ? <p className={styles.muted}>Rebuilding. It can host once the build is done.</p>
+          : <button type="button" disabled={working} onClick={async () => {
+              const answer = await run("/api/rebuild", {name: track.name});
+              if (!answer.error) setRebuilding(track.name);
+            }}>Rebuild</button>)}
+      </div>}
+      <label className={styles.label}>Car
+        <select value={car} disabled={!cars} onChange={e => setCar(e.target.value)}>
+          {cars?.cars.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select></label>
+      <label className={styles.label}>Time of day <span className={styles.value}>
+        {`${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`}</span>
+        <input type="range" min={0} max={1439} value={minutes} onChange={e => setMinutes(Number(e.target.value))} /></label>
+      <div className={styles.pair}>
+        <label className={styles.label}>Weather
+          <select value={weather.kind} onChange={e => update("kind", e.target.value as WeatherOptions["kind"])}>
+            <option value="dry">Dry</option><option value="rain">Rain</option><option value="snow">Snow</option>
+          </select></label>
+        <label className={styles.label}>{weather.kind === "dry" ? "Cloud cover" : "Intensity"}
+          <select value={weather.intensity} onChange={e => update("intensity", e.target.value as WeatherOptions["intensity"])}>
+            <option value="light">{weather.kind === "dry" ? "Clear" : "Light"}</option>
+            <option value="medium">{weather.kind === "dry" ? "Partly cloudy" : "Moderate"}</option>
+            <option value="heavy">{weather.kind === "dry" ? "Overcast" : "Heavy"}</option>
+          </select></label>
+      </div>
+      <div className={styles.pair}>
+        <label className={styles.label}>Season
+          <select value={weather.kind === "snow" ? "winter" : weather.season} disabled={weather.kind === "snow"}
+            onChange={e => update("season", e.target.value as WeatherOptions["season"])}>
+            <option value="spring">Spring</option><option value="summer">Summer</option>
+            <option value="autumn">Autumn</option><option value="winter">Winter</option>
+          </select></label>
+        {track?.kind === "circuit" && <label className={styles.label}>Laps
+          <select value={laps} onChange={e => setLaps(Number(e.target.value))}>
+            {LAPS.map(n => <option key={n} value={n}>{n}</option>)}
+          </select></label>}
+      </div>
+      <label className={styles.check}><input type="checkbox" checked={weather.fog}
+        onChange={e => update("fog", e.target.checked)} />Additional fog</label>
+      <div className={styles.pair}>
+        <label className={styles.label}>Places
+          <select value={Math.min(slots, places)} onChange={e => setSlots(Number(e.target.value))}>
+            {Array.from({length: places - 1}, (_, i) => i + 2).map(n => <option key={n} value={n}>{n}</option>)}
+          </select></label>
+        <label className={styles.label}>Lobby password
+          <input type="password" maxLength={64} value={password} placeholder="Optional"
+            onChange={e => setPassword(e.target.value)} /></label>
+      </div>
+      <div className={shell.actions}>
+        <button className={shell.primary} disabled={working || !track || !!track.reason || !car}
+          onClick={() => void run("/api/lobby/host", {track: track!.name, car, clock: minutes / 60, weather,
+            laps: track!.kind === "circuit" ? laps : undefined, slots: Math.min(slots, places),
+            lobby_password: password || undefined})}>{working ? "Opening …" : "Open lobby"}</button>
+      </div>
+    </>}
+  </section>;
+}

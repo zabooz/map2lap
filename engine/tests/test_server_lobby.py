@@ -114,6 +114,16 @@ class LobbyRoutes(unittest.TestCase):
             self.assertEqual(self.request(f"/api/lobby/{ID}/check", {})[1]["state"], "ready")
         self.assertEqual(self.posted, [(f"{ID}/state", {"state": "ready"})])
 
+    def test_a_finished_build_is_checked_when_the_page_polls(self):
+        self.request(f"/api/lobby/{ID}/build", {})
+        server.job.update(state="running")
+        self.assertEqual(self.request(f"/api/lobby/{ID}")[1]["member"]["state"], "building")
+        server.job.update(state="done")
+        self.posted.clear()
+        with self.track("a" * 64):
+            self.assertEqual(self.request(f"/api/lobby/{ID}")[1]["member"]["state"], "ready")
+        self.assertIn((f"{ID}/state", {"state": "ready"}), self.posted)
+
     def test_the_page_never_sees_the_ticket(self):
         self.answers[ID] = view(ticket=TICKET, starts=1)
         code, body = self.request(f"/api/lobby/{ID}")

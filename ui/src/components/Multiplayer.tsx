@@ -7,7 +7,7 @@ import {isOn, type LiveRace, type RaceResult} from "./liveRace";
 import {LiveRacePanel, RaceGridPanel, RaceResultsPanel, RaceTrackPanel, type RaceFacts, type GridPlace} from "./RacePanels";
 import type {Qualified} from "./QualifyingDialog";
 import {Seg} from "./Seg";
-import {useStored} from "../hooks/useStored";
+import {SelfHosted} from "./SelfHosted";
 import styles from "./Multiplayer.module.css";
 
 // (the dice need three.js: loaded with the dialog, so the tab itself stays light)
@@ -66,21 +66,23 @@ function registrationClock(grid: Grid, now: number): {label: string; value: stri
 /** Whether a race is still to come or on the road (its track is the one on the map). Pure. */
 const running = (race: Current | null | undefined) => !!race && race.phase !== "finished" && race.phase !== "failed";
 
-type Kind = "official" | "hosted";
-const KINDS: readonly (readonly [Kind, string])[] = [["official", "Official"], ["hosted", "Self-hosted"]];
+export type MultiplayerKind = "official" | "hosted";
+export const MULTIPLAYER_KINDS: readonly (readonly [MultiplayerKind, string])[] = [["official", "Official"], ["hosted", "Self-hosted"]];
 
 type Props = {
   acOk: boolean; settings: () => void; details: HTMLElement | null; onTrack: (name: string) => void; localTrack?: InstalledTrack;
   live: LiveRace | null;
 };
 
-/** The Multiplayer tab: the official races on our server, or (later) races players host themselves or peer to peer. */
-export function Multiplayer(props: Props) {
-  const [kind, setKind] = useStored<Kind>("map2lap.multiplayer", "official", KINDS.map(([k]) => k));
+/** The Multiplayer tab: the official races on our server, or lobbies players host on their own PC (the lobby list
+ * then takes the middle area, `middle`, where the map is). */
+export function Multiplayer({kind, onKind, middle, ...props}: Props & {
+  kind: MultiplayerKind; onKind: (kind: MultiplayerKind) => void; middle: HTMLElement | null;
+}) {
   return <section className={styles.controls} aria-label="Multiplayer">
-    <Seg choices={KINDS} value={kind} onChoose={setKind} />
+    <Seg choices={MULTIPLAYER_KINDS} value={kind} onChoose={onKind} />
     {kind === "official" ? <OfficialRaces {...props} />
-      : <p className={styles.later}>Host your own race server or race friends peer to peer. Coming in a later version.</p>}
+      : <SelfHosted acOk={props.acOk} settings={props.settings} details={props.details} middle={middle} />}
   </section>;
 }
 

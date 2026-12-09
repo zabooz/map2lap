@@ -743,11 +743,14 @@ def _member_state(lobby_id, state, **extra):
 
 def lobby_view(lobby_id):
     """GET /api/lobby/<id>: the site's view for the page, without the ticket (can_drive tells whether there is one).
-    While this member builds, the build's progress goes to the site with it (which also keeps the member in)."""
+    While this member builds, the build's progress goes to the site with it (which also keeps the member in); once
+    the build has ended, its track is checked (lobby_check)."""
     if lobby_member["id"] == lobby_id and lobby_member["state"] == "building":
         with lock:
             progress, state = job.get("progress"), job["state"]
-        if state == "running" and isinstance(progress, dict) and progress.get("steps"):
+        if state not in ("running", "stopping"):        # the build ended: is it the host's track?
+            lobby_check(lobby_id)
+        elif isinstance(progress, dict) and progress.get("steps"):
             done = progress["step"] - 1 + (progress["done"] / progress["total"] if progress.get("total") else 0)
             lobby.request(f"{lobby_id}/state", {"state": "building", "progress": round(min(1, done / progress["steps"]), 3)})
     view = lobby.request(lobby_id)

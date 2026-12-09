@@ -16,7 +16,7 @@ import {FeedbackDialog} from "./components/FeedbackDialog";
 import {useFeedback} from "./hooks/useFeedback";
 import {BugIcon, EditorIcon, GearIcon, MultiplayerIcon, MyTracksIcon, NewTrackIcon} from "./components/icons";
 import {MyTracksPane, trackMode, type TrackFilter} from "./components/MyTracksPane";
-import {Multiplayer} from "./components/Multiplayer";
+import {MULTIPLAYER_KINDS, Multiplayer, type MultiplayerKind} from "./components/Multiplayer";
 import {isOn} from "./components/liveRace";
 import {useLiveRace} from "./hooks/useLiveRace";
 import {fmtBytes} from "./format";
@@ -91,6 +91,9 @@ export function App() {
   const {tracks, car, reload} = useTracks();
   const [raceTrackName, setRaceTrackName] = useState("");
   const [raceDetails, setRaceDetails] = useState<HTMLElement | null>(null);
+  const [lobbyList, setLobbyList] = useState<HTMLElement | null>(null);
+  const [multiplayerKind, setMultiplayerKind] = useStored<MultiplayerKind>("map2lap.multiplayer", "official",
+    MULTIPLAYER_KINDS.map(([k]) => k));
   const raceTrack = tracks.find(t => t.name === raceTrackName);
   const {live, trail} = useLiveRace(tab === "multiplayer");
   const showRaceTrack = useCallback((name: string) => { setRaceTrackName(name); void reload(); }, [reload]);
@@ -288,7 +291,8 @@ export function App() {
           <EditorPanel tracks={own} choice={shownEditTrack} status={editStatus} hidden={tab !== "edit"} fileRef={setFileHost} savedRef={setSavedHost} toolsRef={setToolsHost} onChoose={setEditTrack} />
 
           {tab === "multiplayer" && <Multiplayer acOk={acOk} settings={() => openInstallation("ac")}
-            details={raceDetails} onTrack={showRaceTrack} localTrack={raceTrack} live={live} />}
+            details={raceDetails} onTrack={showRaceTrack} localTrack={raceTrack} live={live}
+            kind={multiplayerKind} onKind={setMultiplayerKind} middle={lobbyList} />}
           <div id="work" className="view" hidden={tab === "edit" || tab === "multiplayer"}>
             <div className={`${styles.panes}${mine ? ` ${styles.mine}` : ""}`}>
               <NewTrackPane track={track} off={tab !== "new"} busy={busy} onMove={setMove} />
@@ -345,6 +349,8 @@ export function App() {
           <TrackMap tab={tab} track={track} picked={tab === "multiplayer" ? raceTrack : picked} move={move}
                     cars={isOn(live) ? live.cars : undefined} trail={trail} />
           {hint && <div data-testid="map-hint" className={styles.hint}>{hint}</div>}
+          {tab === "multiplayer" && multiplayerKind === "hosted" &&   // (over the map, which stays mounted for the other tabs)
+            <div ref={setLobbyList} className={styles.lobbies} aria-label="Open lobbies" role="region" />}
         </div>
         {tab === "multiplayer" && <aside ref={setRaceDetails} className={styles.details} aria-label="Race details" />}
         {tab !== "edit" && tab !== "multiplayer" && <aside data-testid="track-details" className={styles.details} aria-label="Track details">

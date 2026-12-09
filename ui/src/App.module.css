@@ -67,6 +67,8 @@
 @media (min-width: 761px) {
   .details { container-type: size; }
 }
+/* Multiplayer → Self-hosted: the lobby list covers the map (leaflet's panes go up to z-index 1000) */
+.lobbies { position: absolute; inset: 0; z-index: 1100; background: var(--bg); }
 .hint { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 500; max-width: min(560px, 90%);
         background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 99px;
         padding: 8px 16px; box-shadow: var(--shadow); font-size: 13px; text-align: center; pointer-events: none; }
