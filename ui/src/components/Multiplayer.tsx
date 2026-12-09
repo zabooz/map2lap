@@ -6,6 +6,8 @@ import type {Track as InstalledTrack} from "../types";
 import {isOn, type LiveRace, type RaceResult} from "./liveRace";
 import {LiveRacePanel, RaceGridPanel, RaceResultsPanel, RaceTrackPanel, type RaceFacts, type GridPlace} from "./RacePanels";
 import type {Qualified} from "./QualifyingDialog";
+import {Seg} from "./Seg";
+import {useStored} from "../hooks/useStored";
 import styles from "./Multiplayer.module.css";
 
 // (the dice need three.js: loaded with the dialog, so the tab itself stays light)
@@ -64,11 +66,26 @@ function registrationClock(grid: Grid, now: number): {label: string; value: stri
 /** Whether a race is still to come or on the road (its track is the one on the map). Pure. */
 const running = (race: Current | null | undefined) => !!race && race.phase !== "finished" && race.phase !== "failed";
 
-/** Public races from the site. Only the local Python process reads the AC ticket. */
-export function Multiplayer({acOk, settings, details, onTrack, localTrack, live}: {
+type Kind = "official" | "hosted";
+const KINDS: readonly (readonly [Kind, string])[] = [["official", "Official"], ["hosted", "Self-hosted"]];
+
+type Props = {
   acOk: boolean; settings: () => void; details: HTMLElement | null; onTrack: (name: string) => void; localTrack?: InstalledTrack;
   live: LiveRace | null;
-}) {
+};
+
+/** The Multiplayer tab: the official races on our server, or (later) races players host themselves or peer to peer. */
+export function Multiplayer(props: Props) {
+  const [kind, setKind] = useStored<Kind>("map2lap.multiplayer", "official", KINDS.map(([k]) => k));
+  return <section className={styles.controls} aria-label="Multiplayer">
+    <Seg choices={KINDS} value={kind} onChoose={setKind} />
+    {kind === "official" ? <OfficialRaces {...props} />
+      : <p className={styles.later}>Host your own race server or race friends peer to peer. Coming in a later version.</p>}
+  </section>;
+}
+
+/** Public races from the site. Only the local Python process reads the AC ticket. */
+function OfficialRaces({acOk, settings, details, onTrack, localTrack, live}: Props) {
   const [grid, setGrid] = useState<Grid | null>(null);
   const [car, setCar] = useState("");
   const [issue, setIssue] = useState("");
@@ -134,8 +151,7 @@ export function Multiplayer({acOk, settings, details, onTrack, localTrack, live}
   const [clockLabel, clockValue] = current ? raceClock(current, now) : ["", ""];
   const signUp = grid ? registrationClock(grid, now) : null;
 
-  return <section className={styles.controls} aria-label="Multiplayer">
-    <header className={styles.head}><h2>Multiplayer</h2></header>
+  return <>
     {offline && <p role="status" className={styles.notice}>Race service unavailable. Reconnecting…</p>}
     {!grid || !track ? <p>{offline ? "Check your internet connection." : "Reading the next grid…"}</p> : <>
       {details && current && createPortal(<>
@@ -177,5 +193,5 @@ export function Multiplayer({acOk, settings, details, onTrack, localTrack, live}
         <QualifyingDialog car={grid.car_names?.[selected] ?? selected} onRoll={() => qualify(grid, selected)}
           onClose={() => setQualifying(false)} /></Suspense>}
     </>}
-  </section>;
+  </>;
 }
