@@ -37,10 +37,11 @@ def _site(path, fields=None):
     return req
 
 
-def _open(req, timeout):
-    """The site's response to `req`; Refused with the site's message or 503 when it cannot be reached."""
+def _open(req, timeout, opener=None):
+    """The site's response to `req` (through opener, an urllib opener, when given); Refused with the site's message
+    or 503 when it cannot be reached."""
     try:
-        return urllib.request.urlopen(req, timeout=timeout)
+        return (opener.open if opener else urllib.request.urlopen)(req, timeout=timeout)
     except urllib.error.HTTPError as exc:
         try:
             message = json.load(exc).get("error")
