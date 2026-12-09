@@ -93,3 +93,20 @@ test("the next grid's registration: open while a race runs, then closing with it
   await expect(track).toContainText(/Registration\s*Paused/, {timeout: 10_000});
   await expect(controls.getByRole("button", {name: "Registration paused"})).toBeDisabled();
 });
+
+test("the track record shows its time with the driver below it, an AI person's too", async ({page}) => {
+  let record: {name: string; total_ms: number} | null = {name: "Axel Rator", total_ms: 15_642};
+  await page.route("**/api/multiplayer", async route => {
+    const response = await route.fetch();
+    await route.fulfill({response, json: {...await response.json(), record}});
+  });
+  await page.goto("/");
+  await page.getByTestId("nav-multiplayer").click();
+  const controls = page.getByTestId("workspace-panel");
+  await controls.getByRole("button", {name: "Install race track"}).click();
+  const held = controls.getByRole("region", {name: "Race track"}).getByRole("definition").filter({hasText: "0:15.642"});
+  await expect(held).toHaveText("0:15.642by Axel Rator");
+  await expect(held.getByText("by Axel Rator")).toHaveCSS("display", "block");
+  record = null;
+  await expect(controls.getByRole("region", {name: "Race track"})).toContainText(/Track record\s*No time yet/, {timeout: 10_000});
+});

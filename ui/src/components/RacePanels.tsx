@@ -40,7 +40,8 @@ export function RaceTrackPanel({race, local, stage, clockLabel, clock}: {
         {installed?.tiles != null && <div><dt>Tiles</dt><dd>{installed.tiles}</dd></div>}
         {installed?.kn5_bytes != null && <div><dt>Track file</dt><dd>{fmtBytes(installed.kn5_bytes)}</dd></div>}
         <div><dt>{clockLabel}</dt><dd>{clock}</dd></div>
-        <div><dt>Track record</dt><dd>{race.record ? `${fmtLap(race.record.total_ms)} · ${race.record.name}` : "No player time yet"}</dd></div>
+        <div className={styles.record}><dt>Track record</dt><dd>{race.record ? <>{fmtLap(race.record.total_ms)}
+          <small>by {race.record.name}</small></> : "No time yet"}</dd></div>
       </dl>
       <dl className={card.stats} aria-label="Race conditions">
         <div><dt>Weather</dt><dd>{weather}{c.fog ? " · fog" : ""}</dd></div>
