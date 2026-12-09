@@ -223,8 +223,8 @@ class CircuitBuildTest(unittest.TestCase):
         self.assertEqual([], [path for path in files if path.exists()])
 
     def test_build_progress_counts_only_phases_for_this_build(self):
-        for area, phase, step, steps in [(False, "ai_line", 6, 7), (False, "clean", 7, 7),
-                                         (True, "tiles", 1, 5), (True, "clean", 5, 5)]:
+        for area, phase, step, steps in [(False, "ai_line", 7, 8), (False, "clean", 8, 8),
+                                         (True, "download", 1, 6), (True, "tiles", 2, 6), (True, "clean", 6, 6)]:
             with self.subTest(area=area, phase=phase):
                 self.assertEqual(generator.build_progress(phase, 0, 0, area=area),
                                  {"phase": phase, "done": 0, "total": 0, "step": step, "steps": steps})

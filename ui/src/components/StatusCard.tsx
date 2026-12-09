@@ -1,12 +1,13 @@
 import {useId, useLayoutEffect, useRef, type ReactNode} from "react";
 import {buildOptionRows, fmtBytes, fmtDate, fmtLap, fmtSize, fmtTime} from "../format";
 import {MAX_KM, type Selection} from "../hooks/useNewTrack";
-import type {BestLap, BuildOptions, BuildStatus, Mode, Tab, Track, TrackGroup} from "../types";
+import type {BestLap, BuildOptions, BuildStatus, Mode, Progress as BuildProgress, Tab, Track, TrackGroup} from "../types";
 import {CodeField} from "./CodeField";
 import {TickIcon} from "./icons";
 import styles from "./StatusCard.module.css";
 
-const PHASES: Record<string, string> = {route: "Calculating route", tiles: "Building road tiles",
+const PHASES: Record<string, string> = {route: "Calculating route", download: "Downloading map data",
+                                        tiles: "Building road tiles",
                                         scenery: "Terrain, trees & buildings", distant: "Distant terrain",
                                         kn5: "Writing track file", ai_line: "Generating AI line …", clean: "Cleaning up"};
 const ROUTE_STEPS = Object.keys(PHASES);
@@ -20,11 +21,18 @@ interface Shown {
   body: ReactNode;
 }
 
+/** The download step's " · 3.2 MB downloaded" (" · from the cache" while nothing came over the net), else "". */
+function fetched(p: BuildProgress) {
+  if (p.downloaded === undefined || !p.done) return "";
+  if (!p.downloaded) return " · from the cache";
+  return ` · ${Math.max(.1, p.downloaded / 1e6).toFixed(p.downloaded < 1e7 ? 1 : 0)} MB downloaded`;
+}
+
 function Progress({status}: {status: BuildStatus}) {
   const p = status.progress;
   const part = p?.total ? p.done / p.total : null;
-  const note = p?.phase === "tiles" && !p.done ? "Downloading map data for new areas …"
-    : p?.total ? `${p.done} / ${p.total} ${p.phase === "tiles" ? "tiles" : "parts"}` : " ";
+  const note = p?.total ? `${p.done} / ${p.total} ${p.phase === "tiles" || p.phase === "download" ? "tiles" : "parts"}${fetched(p)}`
+    : " ";
   return (
     <>
       <div className={styles.phase} data-testid="build-phase">

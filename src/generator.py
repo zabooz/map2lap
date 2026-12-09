@@ -49,14 +49,18 @@ WARN_TILES = 150
 FINISH_AFTER_M, RUNOUT_M = 50.0, 100.0
 # Routes that return to the start still use lap timing, so an A–B finish cannot land on the start's runout.
 LOOP_M = 100.0
-PHASES = ("route", "tiles", "scenery", "distant", "kn5", "ai_line", "clean")
+PHASES = ("route", "download", "tiles", "scenery", "distant", "kn5", "ai_line", "clean")
 AREA_PHASES = tuple(phase for phase in PHASES if phase not in ("route", "ai_line"))
 
 
-def build_progress(phase, done, total, *, area):
-    """Number the current phase for a route, circuit or area build. Pure."""
+def build_progress(phase, done, total, *, area, downloaded=None):
+    """Number the current phase for a route, circuit or area build; downloaded: the bytes the download step fetched
+    so far (0: all from the cache), left out when None. Pure."""
     phases = AREA_PHASES if area else PHASES
-    return {"phase": phase, "done": done, "total": total, "step": phases.index(phase) + 1, "steps": len(phases)}
+    out = {"phase": phase, "done": done, "total": total, "step": phases.index(phase) + 1, "steps": len(phases)}
+    if downloaded is not None:
+        out["downloaded"] = downloaded
+    return out
 
 
 @dataclass(frozen=True)
@@ -411,6 +415,60 @@ def _init_worker(cache):
                                         surface=True)
 
 
+def tile_data_needs(frame, tx, ty):
+    """The (cell, layer)s road tile (tx, ty) of frame reads from the map data first (roads.tile_needs, as
+    blockworker._tile_parts warms them: buildings and the road widths' walls on, no sea). Pure."""
+    return roadsmod.tile_needs(frame, tx, ty, True, True, 0)
+
+
+def _net_bytes(net):
+    """The bytes netfetch.Fetcher net has fetched today over all hosts."""
+    return sum(counters.get("bytes", 0) for counters in net.snapshot().values())
+
+
+def fetch_tile_data(md, dem, net, frame, tx, ty):
+    """Download what road tile (tx, ty) of frame reads first, before it is built: its map data (tile_data_needs) not
+    on disk yet and the height tiles under it (dem.tiles at build_tiles.DEM_ZOOM: read from disk when they are there).
+    md, dem, net: a worker's MapData, Dem and their netfetch.Fetcher. A fetch that fails is left to the road tile,
+    which asks again and reports it. Returns the bytes that came over the net (0: all from the cache)."""
+    before = _net_bytes(net)
+    for key, layer in tile_data_needs(frame, tx, ty):
+        if not md.has(key, layer):
+            try:
+                md.layer_arrays(key, layer, "demand")
+            except Exception:
+                pass
+    x0, y0, x1, y1 = roadsmod.tile_bbox(tx, ty)
+    lat, lon, _ = frame.enu_to_geodetic(np.array([(x0 + x1) / 2]), np.array([(y0 + y1) / 2]), np.zeros(1))
+    radius = math.hypot(x1 - x0, y1 - y0) / 2 + roadsmod.OVERLAP
+    try:
+        dem.tiles(dem.keys_around(float(lat[0]), float(lon[0]), radius, build_tiles.DEM_ZOOM))
+    except Exception:
+        pass
+    return _net_bytes(net) - before
+
+
+def _download_job(lat0, lon0, tx, ty):
+    """fetch_tile_data in a worker process (_init_worker's state); returns (tx, ty, bytes downloaded)."""
+    s = blockworker._s
+    frame = geodesy.EnuFrame(lat0, lon0)
+    return tx, ty, parallel.retry_locked(lambda: fetch_tile_data(s.md, s.dem, s.md.fetcher, frame, tx, ty))
+
+
+def _download(ex, lat0, lon0, order, progress, log):
+    """The download step: every tile's data fetched in pool ex before the road tiles are built (order: the tiles in
+    build order), so the tiles step only builds and the page shows how much came over the net."""
+    t0, got = time.perf_counter(), 0
+    progress("download", 0, len(order), downloaded=0)
+    futs = [ex.submit(_download_job, lat0, lon0, tx, ty) for tx, ty in order]
+    for i, fut in enumerate(as_completed(futs), 1):
+        got += fut.result()[2]
+        progress("download", i, len(order), downloaded=got)
+    took = time.perf_counter() - t0
+    log(f"Map data: {got / 1e6:.1f} MB downloaded in {took:.0f} s" if got else
+        f"Map data: all from the cache ({took:.0f} s)")
+
+
 def _tile_job(lat0, lon0, tx, ty, tiles_dir, rules):
     """A road tile (blockworker._roads_tile) and its sign tile (speed limits everywhere, guide signs, exits and mile
     markers in the US: blockworker.signs_tile) under the country's road rules (road_rules)."""
@@ -460,7 +518,8 @@ def _refuse_saved(name):
 def build(points, width, name, title=None, log=print, clean=False, area=None, progress=None, cache_gb=None, upto=None,
           line=None, kind="route", circuit_timing=None, ai_corrections=None, ai_margins=None):
     """The whole chain up to the track folder; returns a dict with paths and figures.
-    progress(phase, done, total): progress for the generator page (phases: PHASES).
+    progress(phase, done, total, downloaded=None): progress for the generator page (phases: PHASES; downloaded:
+    build_progress's).
     line: (route [(lat, lon), ...], index of the end pin in it) instead of OSRM's: an earlier build's route as it was,
     the run-off behind the end pin included, or a SavedLine in its original ENU frame.
     kind="circuit": route a closed lap. With line, circuit_timing holds the saved start/finish metre and twice-driven spans.
@@ -488,7 +547,7 @@ def _log_blocked_sources(log):
 
 def _build(points, width, name, title, log, clean, area, progress, cache_gb, upto, line, kind="route", circuit_timing=None, ai_corrections=None, ai_margins=None):
     """build, its processes sharing their plans."""
-    progress = progress or (lambda phase, done, total: None)
+    progress = progress or (lambda phase, done, total, **_: None)
     t_start = time.perf_counter()
     options = buildoptions.from_environment()
     log(f"Ground textures: {options['ground_quality'].upper()} ({make_obj.ground.TEX_PX} px terrain tiles)")
@@ -628,13 +687,14 @@ def _build(points, width, name, title, log, clean, area, progress, cache_gb, upt
     log(f"Road rules: {rules['country'] or 'unknown country'}, traffic on the "
         f"{'left' if rules['left_hand'] else 'right'}, limits in {'mph' if rules['mph'] else 'km/h'}")
     n = parallel.workers(len(tiles))
-    log(f"Building tiles with {n} processes ({os.cpu_count()} cores) ...")
-    log("(Map data for an area not built before is downloaded first: the first tiles can take a few minutes)")
-    progress("tiles", 0, len(tiles))
-    t0 = time.perf_counter()
+    order = parallel.tile_order(tiles, os.environ.get(parallel.ORDER_ENV))
     with parallel.pool(n, _init_worker, (os.path.join(ROOT, "cache"),)) as ex:
-        futs = [ex.submit(_tile_job, lat0, lon0, tx, ty, tiles_dir, rules)
-                for tx, ty in parallel.tile_order(tiles, os.environ.get(parallel.ORDER_ENV))]
+        log(f"Downloading map data for {len(tiles)} tiles ...")
+        _download(ex, lat0, lon0, order, progress, log)
+        log(f"Building tiles with {n} processes ({os.cpu_count()} cores) ...")
+        progress("tiles", 0, len(tiles))
+        t0 = time.perf_counter()
+        futs = [ex.submit(_tile_job, lat0, lon0, tx, ty, tiles_dir, rules) for tx, ty in order]
         for i, fut in enumerate(as_completed(futs), 1):
             tx, ty, dt = fut.result()
             progress("tiles", i, len(tiles))
@@ -855,8 +915,9 @@ def main():
     parallel.SHARE = a.cores / 100.0
     progress = None
     if a.result:                # (for server.py: one line PROGRESS <json> per step, not into the log)
-        def progress(phase, done, total):
-            print("PROGRESS " + json.dumps(build_progress(phase, done, total, area=bool(a.area))), flush=True)
+        def progress(phase, done, total, downloaded=None):
+            print("PROGRESS " + json.dumps(build_progress(phase, done, total, area=bool(a.area),
+                                                          downloaded=downloaded)), flush=True)
     line, timing = _saved_circuit(a.circuit_source) if a.circuit_source else (None, None)
     moves, margins = [], []
     if a.ai_source:

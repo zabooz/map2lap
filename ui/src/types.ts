@@ -54,6 +54,8 @@ export interface Progress {
   total: number;
   step: number;
   steps: number;
+  /** The download step's bytes fetched over the net so far (0: all from the cache). */
+  downloaded?: number;
 }
 
 export interface BuildResult {
