@@ -73,6 +73,15 @@ the official rotation will never carry.
   connected). Tested locally. It reads per track `server/content/tracks/<track>/data/surfaces.ini`,
   `drs_zones.ini`, `models.ini`, per car `server/content/cars/<car>/data.acd`. It checks only `surfaces.ini` and the
   car's `data.acd` on join, not the track's kn5 (`map2lap-server/docs/protocol.md`).
+- **acServer on Linux, tested 2026-12-09** (a copy of `server/` with the Map2Lap test track): a Map2Lap track
+  needs only `content/tracks/<track>/data/surfaces.ini` (no `drs_zones.ini`: a warning; no `models.ini`).
+  `MAX_CLIENTS` above the track's start places is accepted (acServer does not know them: the app limits it).
+  `WAIT_TIME` is at least 20 s and counts from the session's start, not from players arriving; an empty race
+  restarts after it ("0 laps, will not save json", NextSession). `SUN_ANGLE=-120` is accepted without a warning
+  (whether AC shows night: untested). A practice with `TIME=0` crashes acServer (nil pointer in NextSession);
+  `TIME=1440` runs 24 h. The server computes its own road temperature (ambient 20 → road 46 with `3_clear`).
+- **UPnP**: no `miniupnpc` wheel for CPython 3.14 on Windows (PyPI, 2026-12-09): our own small client with the
+  standard library (SSDP discovery, SOAP `AddPortMapping`/`DeletePortMapping` on the gateway's WANIPConnection).
 - **Joining is already written** for official races: `multiplayer.prepare()` writes `race.ini` with `[REMOTE]`
   (host, port, password, car), the session and the conditions, and restores the offline file afterwards.
 
@@ -124,8 +133,8 @@ entries, and the site takes the lobby's size from `/INFO` `maxclients`; joiners 
 checksum covers the `AC_PIT_n`/`AC_START_n` empties) and an optional **lobby password** (to join the lobby, for races
 among friends). Temperatures, wind and grip ("Air and road") left out of the panel for now. Then **Open lobby**:
 
-1. Copy the track's `data/surfaces.ini` (and an empty `drs_zones.ini`, `models.ini` if acServer needs them) into
-   `<AC>/server/content/tracks/<track>/`; Kunos cars' `data.acd` are already in `server/content/cars`.
+1. Copy the track's `data/surfaces.ini` into `<AC>/server/content/tracks/<track>/data/` (all acServer needs, tested);
+   Kunos cars' `data.acd` are already in `server/content/cars`.
 2. Write `server_cfg.ini` / `entry_list.ini` into a Map2Lap folder (never the user's `server/cfg`), start
    `acServer -c ... -e ...` as a child process, `REGISTER_TO_LOBBY=0`, with a **random acServer password** that only
    lobby members get through the site (like official races' one-time password): knowing the address is not enough.
@@ -135,6 +144,17 @@ among friends). Temperatures, wind and grip ("Air and road") left out of the pan
 4. Register with the site (below). Show the lobby's state where the controls were: reachable or not, players.
 
 **Close lobby** (and app exit) stops acServer, removes the UPnP mappings and deletes the lobby on the site.
+
+### acServer per lobby state (my call, from the tests)
+
+acServer's race clock runs from its own start, so the app restarts the process per phase (same ports, a second):
+- **Waiting** (lobby open, between races): a practice of `TIME=1440` with a fresh random password nobody has
+  yet. Only the site's `/INFO` probe talks to it.
+- **Play on a route or circuit**: a single race session (`LAPS` 1 for A→B, the host's laps for a circuit,
+  `WAIT_TIME=120`, my call: AC loads a big Map2Lap track in about a minute or more), password sent to the ready
+  members. When acServer writes the race's results JSON into its `results/` folder, or after `RACE_OVER_TIME`, the
+  app returns it to Waiting: everyone is back in the lobby.
+- **Play on an area**: a practice of `TIME=1440` that stays until the host closes the lobby.
 
 ### The lobby flow (decided)
 
@@ -181,18 +201,16 @@ Python server with the installation key, like the race calls.
 
 ## Open questions for tests (first steps of the plan)
 
-1. **Windows vs Linux**: build `guillaumes_daluis` on Windows at the same commit, compare the driving checksum
-   with Linux's. If it differs, find the step (the Rust module's math is the suspect) before anything else.
+1. **Windows vs Linux** (deferred by the user 2026-12-09: the work goes on with what can be done on Linux): build
+   `guillaumes_daluis` on Windows at the same commit, compare the driving checksum with Linux's. If it differs: find
+   the step and make it OS-independent (the Rust module's math is the suspect); separate lobbies per OS only meanwhile.
 2. **acServer weather**: Kunos' server sends its own weather packet (`0x78`: graphics, temperatures, wind). Does it
    override the conditions the joiner's `race.ini` sets (and Map2Lap's weather effects)?
-3. **Time of day**: is Kunos' `SUN_ANGLE` limited to day hours (from memory, not checked)? Night races may need
-   CSP's server extras.
-4. **Slots vs start places**: does acServer refuse `MAX_CLIENTS` above the track's pit count, and where does it read
-   that count?
-5. **UPnP from Python 3.14 on Windows**: which library, with a wheel, under the app's licence.
-6. **acServer sessions for the flow**: a race whose green waits for the players to load (`WAIT_TIME`), the race's
-   end and the server's state afterwards (`LOOP_MODE`, restart per Play?), an area's practice session without end
-   that anyone can join (`IS_OPEN`/`OPEN`).
+3. **Time of day**: acServer takes any `SUN_ANGLE` (tested); whether AC shows night from it needs a drive.
+4. ~~Slots vs start places~~ answered: acServer does not check; the app limits `MAX_CLIENTS`.
+5. ~~UPnP library~~ answered: our own, standard library only.
+6. ~~acServer sessions~~ answered by the Linux tests (above); a drive must still show that a 120 s wait is enough
+   and that the results JSON appears at the race's end.
 
 ## Left to the builder
 
