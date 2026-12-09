@@ -1,0 +1,200 @@
+# Self-hosted races: a lobby to find each other, races between the players
+
+## Intent
+
+The Multiplayer tab has two parts (`ui/src/components/Multiplayer.tsx`, `KINDS`): **Official** (scheduled races on
+our race server, with AI) and **Self-hosted**, empty today. Self-hosted lets players race each other on **their own
+Map2Lap tracks** without our race server: one player hosts with Kunos' acServer from their own AC install, the others
+find that race in a lobby list on our site and join it directly.
+
+Our site only helps people find each other. **No race data goes through our servers**: no relay, no hosting for
+players. The site may knock on the host's acServer HTTP port to check it is reachable and what it runs (decided).
+
+Why: players want to race friends (and strangers) on tracks they built themselves, routes, circuits and areas, which
+the official rotation will never carry.
+
+## Goals
+
+- A host picks one of their **freshly built** Map2Lap tracks, sets the drive (as in Play) and opens a lobby. The app
+  writes the acServer config, starts Kunos' acServer from the host's AC install, makes the ports reachable and
+  registers the lobby on the site.
+- Everyone with the Self-hosted tab open sees the open lobbies: track, host, car, session, conditions, players/slots,
+  password or not.
+- A joiner picks a lobby; Map2Lap **builds the track from the host's track code** on the joiner's machine, checks
+  that the result matches the host's (driving geometry checksum), then starts AC connected to the host.
+- Players **wait together in the lobby** in the app: each builds the track with a button, everyone sees who is
+  building and who is ready (a tick), and the **host presses Play** to start everyone's AC at once (decided).
+- Routes (A→B) and circuits get a race; areas get free driving (they are freeroam only). After a race everyone is
+  back in the lobby (decided).
+- The host's drive conditions (weather, season, fog, temperatures, time of day) reach every joiner the way official
+  races set them locally today (`app/multiplayer.py` `prepare()`, `weather.apply_session`).
+
+## Non-goals (for now)
+
+- **AI** in self-hosted races: acServer has no AI cars; our race server (rustyAC) must never be distributed.
+- **Kunos tracks** and other mods' tracks (left out by the user for now).
+- Downloading the track from the host when the build differs (decided: refuse with a hint instead).
+- Tracks edited in the Editor (their edits are not in the code; they cannot be rebuilt elsewhere).
+- Relay or NAT traversal through our server; hosting behind CGNAT/DS-Lite.
+- Our own race flow (dice grid, registration timer, records) in self-hosted races.
+
+## Anti-goals
+
+- Race traffic through our infrastructure, even as a fallback.
+- A lobby that lets someone send players to a third party's address (the site takes the address from the request).
+- A joiner who joins a different track than the host's and finds invisible walls or holes: no join without a matching
+  checksum.
+- Free text from players in the list (nothing to moderate).
+- Announcing the host's server in Kunos' public list (`REGISTER_TO_LOBBY=0`).
+
+## Facts found (2026-12-09)
+
+- **Builds are reproducible on one machine.** `guillaumes_daluis`, built cold three times (`BNE_COLD`, map data from
+  the cache, OSRM asked again; 31 workers, 31, 4 workers with reversed tile order): every kn5 and track file
+  byte-identical. Only timestamps differ: `data/map2lap.json` `"built"`, the kn5 mtime key in
+  `data/map2lap_editor/manifest.json` and `data/map2lap_objects.json`, zip entry times.
+- **The CPU changes textures, not geometry.** The same build with numpy limited to AVX2
+  (`NPY_DISABLE_CPU_FEATURES="X86_V4 AVX512_ICL"`) against AVX-512: all 1,528 meshes identical (vertices, normals,
+  indices), all empties identical; 101 of 235 `ground_*.dds` differ in 0.008 % of their bytes (mean brightness
+  shift ±0.002/255); `ai/fast_lane.ai` differs in 3 float32 last bits. So whole-file hashes refuse valid joins
+  between different CPUs.
+- **Windows vs Linux: not tested.** The Rust module is built per OS (`.pyd`/`.so`) and calls each OS's math library;
+  Python writes text files with `\r\n` on Windows (`make_track_folder.py` writes `surfaces.ini`, `map.ini`,
+  `ext_config.ini`, `ui_track.json` in text mode).
+- **A build records its data versions** in `data/map2lap.json`: `"version"`, `"track_version"`, `"code"`,
+  `"data": {"overture": "2026-11-18.0", "osm": "<ETag>"}`, and the route thinned (`"line"`).
+- **Map data that changes:** OSRM routes on today's map; the OSM tags file (`engine/osmtags.py`) is rewritten in
+  place about weekly, and an installation pins its ETag for up to 7 days (`VERSION_TTL_S`), so two machines can use
+  different versions on the same day; Overture releases are immutable. A build also needs the same Map2Lap version
+  (the engine builds differently from version to version).
+- **Kunos' acServer** (v1.15, protocol 202) is in every AC install: `server/acServer(.exe)`. Its HTTP port answers
+  `GET /INFO` without auth, e.g. `{"name","clients","maxclients","track","cars","pass","session","sessiontypes",
+  "durations","timeleft","tport","port","cport",...}`; `GET /JSON|-1` lists the slots (model, skin, driver name,
+  connected). Tested locally. It reads per track `server/content/tracks/<track>/data/surfaces.ini`,
+  `drs_zones.ini`, `models.ini`, per car `server/content/cars/<car>/data.acd`. It checks only `surfaces.ini` and the
+  car's `data.acd` on join, not the track's kn5 (`map2lap-server/docs/protocol.md`).
+- **Joining is already written** for official races: `multiplayer.prepare()` writes `race.ini` with `[REMOTE]`
+  (host, port, password, car), the session and the conditions, and restores the offline file afterwards.
+
+## Approaches
+
+1. **Host runs Kunos' acServer, site keeps the lobby list, joiners build from the code** (chosen).
+2. Relay through our VPS so nobody opens ports: race data through us; refused.
+3. Private races on our race server: race data through us, VPS cost per race; refused.
+4. Ship our own race server without rustyAC: the network part would have to be rewritten; by far the most work.
+
+## Design
+
+### Track freshness (decided)
+
+The Self-hosted tab offers **only fresh tracks** for hosting. Fresh: built (not Editor-saved, not official) with the
+running Map2Lap `version`, the Overture release the app uses now, and the OSM tags ETag the app sees now, at most
+**one day** ago (my call; the checksum is the real test, the age only spares useless builds). A track that fails
+shows why ("built 3 days ago", "map data changed") and a **Rebuild** right there.
+
+If OSRM's daily map changes make routes differ between host and joiner, the lobby can carry the host's route:
+`generator.build(line=...)` already builds from an earlier build's route instead of asking OSRM (later, only if the
+tests show the need).
+
+Areas have start places too (checked 2026-12-09: a 1 km² area in Heiligenblut got 20 `AC_START_n`/`AC_PIT_n` and
+`pitboxes` 20, `run` free).
+
+A joiner's app checks the lobby's `version`, Overture release and OSM ETag against its own **before** building:
+another Map2Lap version → "Update Map2Lap" / "the host must update"; other map data → "the host must rebuild".
+
+### Driving checksum (my call, from the CPU test)
+
+One SHA-256 over what decides the shared drive, independent of CPU and OS text conventions:
+- every kn5 of the track folder: node names, mesh vertices (position, normal, uv) and indices, empties' matrices
+  (read with `track/kn5.py`); **not** the embedded textures;
+- `data/surfaces.ini` with line endings normalised.
+
+Not in it: textures, `ai/` (no AI online), Map2Lap metadata, editor files. The host's app computes it at opening;
+the joiner's after building. Mismatch → no join, "Your build differs from the host's: the host should rebuild now".
+
+### Hosting (left sidebar)
+
+Options as in Play, shown in the panel (no dialog, decided), without AI and without a session choice (the track's
+kind decides, below): laps (circuits), car (one for all), time of day, weather, intensity, season, fog, plus
+**slots** (at most the track's start places, host included: `ui/ui_track.json` `pitboxes`, up to
+`obj_to_kn5.SLOTS` = 20, fewer where `startgrid.py` finds no room, e.g. 20, 10, 6 on installed tracks; a full lobby
+takes nobody else; read like `server._opponent_limit` reads it for Play, but for areas too, which have start
+places from `startgrid.area_grid`; the chosen number becomes acServer's `MAX_CLIENTS` and the `entry_list.ini`
+entries, and the site takes the lobby's size from `/INFO` `maxclients`; joiners have the same places because the
+checksum covers the `AC_PIT_n`/`AC_START_n` empties) and an optional **lobby password** (to join the lobby, for races
+among friends). Temperatures, wind and grip ("Air and road") left out of the panel for now. Then **Open lobby**:
+
+1. Copy the track's `data/surfaces.ini` (and an empty `drs_zones.ini`, `models.ini` if acServer needs them) into
+   `<AC>/server/content/tracks/<track>/`; Kunos cars' `data.acd` are already in `server/content/cars`.
+2. Write `server_cfg.ini` / `entry_list.ini` into a Map2Lap folder (never the user's `server/cfg`), start
+   `acServer -c ... -e ...` as a child process, `REGISTER_TO_LOBBY=0`, with a **random acServer password** that only
+   lobby members get through the site (like official races' one-time password): knowing the address is not enough.
+   It runs from opening on, so the site can probe it while players gather.
+3. Open the TCP/UDP and HTTP ports by **UPnP**; if that fails, show a port-forwarding guide (CGNAT/DS-Lite: hosting
+   impossible, joining works).
+4. Register with the site (below). Show the lobby's state where the controls were: reachable or not, players.
+
+**Close lobby** (and app exit) stops acServer, removes the UPnP mappings and deletes the lobby on the site.
+
+### The lobby flow (decided)
+
+1. The host opens the lobby and waits in it in the app; AC is not running yet.
+2. Players join the lobby in the app (lobby password if set) and appear there by driver name.
+3. Each presses **Build track**; everyone in the lobby sees who is building (with progress) and who is ready. Ready =
+   built and the driving checksum matches: a **tick**. The host's own track counts as ready.
+4. The **host presses Play**: the site passes the start to every app with a tick (they poll every few seconds, like
+   official races); each starts AC connected to the host, the host's own AC to `127.0.0.1` (the host drives too).
+5. **After a race everyone is back in the lobby**; ticks stay (the track is built), the host can press Play again.
+   Who joins meanwhile builds and drives at the next start.
+
+By the track's kind (decided; acServer details to check while building):
+
+| Kind | After Play | End | Who comes later |
+|---|---|---|---|
+| Route (A→B) | race from the grid, one session with a load wait (`WAIT_TIME`, ~60–90 s) before green | all finished or time up → back to the lobby | at the next start |
+| Circuit | race of the host's laps, same | same | same |
+| Area | free driving, no race (an open practice session without end, or a very long one) | the host closes the lobby | any time once ticked: Play is already pressed |
+
+### The lobby list (middle) and the picked lobby (right)
+
+The middle area shows the lobbies as a wide sortable list instead of the map (a first for the page: every other tab
+shows `TrackMap` there): track title, country/region, host's driver name, car, session, players/slots, password.
+The right details area (`.details`, as Official uses it) shows the picked lobby: track facts, conditions, the members
+with their build state and ticks, and **Join lobby** / **Build track** (the host: **Play**, **Close lobby**). Exact
+controls: ask the user before building them.
+
+### Joining
+
+1. Join the lobby; pre-check versions and data (above). Car missing in the joiner's AC: "Car missing".
+2. **Build track** builds the track from the lobby's code under the host's track folder name (acServer names the track by its
+   folder), with the build's usual progress. A folder of that name that is already this track (same checksum) is
+   used as it is; another track of that name is never replaced: "You have another track named X" (my call).
+3. Compute the driving checksum and compare; report building/progress/ready to the site, or failed with its reason
+   (other Map2Lap version, other map data, build differs): the site's admin counts them (`/admin/lobbies`).
+4. On the host's start: `multiplayer.prepare()` with the lobby's host, port, acServer password, car and conditions,
+   start AC like Play, restore afterwards (the existing watch/cleanup), back in the lobby.
+
+### Site part
+
+In `map2lap-site` (its own spec): lobby records, the reachability probe and the list API. The app calls it from its
+Python server with the installation key, like the race calls.
+
+## Open questions for tests (first steps of the plan)
+
+1. **Windows vs Linux**: build `guillaumes_daluis` on Windows at the same commit, compare the driving checksum
+   with Linux's. If it differs, find the step (the Rust module's math is the suspect) before anything else.
+2. **acServer weather**: Kunos' server sends its own weather packet (`0x78`: graphics, temperatures, wind). Does it
+   override the conditions the joiner's `race.ini` sets (and Map2Lap's weather effects)?
+3. **Time of day**: is Kunos' `SUN_ANGLE` limited to day hours (from memory, not checked)? Night races may need
+   CSP's server extras.
+4. **Slots vs start places**: does acServer refuse `MAX_CLIENTS` above the track's pit count, and where does it read
+   that count?
+5. **UPnP from Python 3.14 on Windows**: which library, with a wheel, under the app's licence.
+6. **acServer sessions for the flow**: a race whose green waits for the players to load (`WAIT_TIME`), the race's
+   end and the server's state afterwards (`LOOP_MODE`, restart per Play?), an area's practice session without end
+   that anyone can join (`IS_OPEN`/`OPEN`).
+
+## Left to the builder
+
+The lobby record's exact fields, polling intervals, the acServer config defaults beyond the choices above, the
+folder for generated server configs, the progress texts.
