@@ -180,8 +180,21 @@ By the track's kind (decided; acServer details to check while building):
 The middle area shows the lobbies as a wide sortable list instead of the map (a first for the page: every other tab
 shows `TrackMap` there): track title, country/region, host's driver name, car, session, players/slots, password.
 The right details area (`.details`, as Official uses it) shows the picked lobby: track facts, conditions, the members
-with their build state and ticks, and **Join lobby** / **Build track** (the host: **Play**, **Close lobby**). Exact
-controls: ask the user before building them.
+with their build state and ticks, and **Join lobby** / **Build track** (the host: **Play**, **Close lobby**).
+
+Controls (decided 2026-12-09, from the sketch shown to the user):
+- **Host panel (left):** the track as a **dropdown** of the user's own tracks; one that cannot be hosted stays in it,
+  greyed with its reason, and a **Rebuild** button appears for it. Below: car, time of day, weather, intensity,
+  season, fog, laps (circuits only), places (2 up to the track's start places), lobby password (optional), then
+  **Open lobby**. Once open, the panel shows reachable or not, ports (UPnP or the forwarding guide), the players,
+  and **Start** / **Close lobby**.
+- **Lobby list (middle):** columns track, kind, region, host, car, players/places, a lock for a lobby password;
+  newest first (the user: "what makes sense": my call).
+- **Picked lobby (right):** title, kind, length, laps, conditions, the members with their state (building with
+  percent, a tick when ready, failed with its reason), **Join lobby** (with a password field when locked), **Build
+  track** (with progress), **Leave**.
+- **Start:** when the host presses Start, AC starts **by itself** for every member with a tick ("ja, wenn es geht");
+  the button texts as sketched.
 
 ### Joining
 
