@@ -1,6 +1,6 @@
 .controls { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--sidebar-section-gap); }
 .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.head h2, .entry h3 { margin: 0; font-size: var(--sidebar-heading); font-weight: 650; }
+.head h2 { margin: 0; font-size: var(--sidebar-heading); font-weight: 650; }
 .head button { border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; background: var(--raised); cursor: pointer; }
 .entry { display: grid; gap: 10px; }
 .entry p { margin: 0; overflow-wrap: anywhere; }

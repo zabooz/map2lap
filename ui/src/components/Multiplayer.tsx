@@ -145,7 +145,7 @@ export function Multiplayer({acOk, settings, details, onTrack, localTrack, live}
           : isOn(live) && <LiveRacePanel race={live} />}</>, details)}
       <RaceTrackPanel race={grid} local={localTrack} stage="Next grid" clockLabel={signUp!.label} clock={signUp!.value} />
       <RaceGridPanel rows={grid.starting_grid ?? []} frozen={false} players={grid.entries.length} capacity={grid.grid_size} />
-        <section className={styles.entry}><h3>Your entry</h3><p>{ticket?.name || grid.driver}</p>
+        <section className={styles.entry}>
           {ticket ? <p>Grid #{ticket.slot} · <strong>{grid.car_names?.[ticket.car] ?? ticket.car}</strong></p> :
             grid.preparing ? <p>Assigned car: {grid.car_names?.[grid.preparing.car] ?? grid.preparing.car}</p> :
             <label className={styles.label}>Car<select value={selected} disabled={blocked || !!grid.entry}
