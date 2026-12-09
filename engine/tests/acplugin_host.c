@@ -45,10 +45,13 @@ int WriteFile(void *file, const void *data, unsigned long size, unsigned long *w
     *wrote = 0;
     return 0;
 }
+// The A–B finish's stub page: any address works here, the test only reads the bytes.
+static unsigned char near_page[4096] __attribute__((aligned(4096)));
+static unsigned allocations;
 void *VirtualAlloc(void *address, size_t size, unsigned long type, unsigned long protection) {
-    (void)address; (void)size; (void)type; (void)protection;
-    assert(0 && "The timing fixture has no AI spacing override");
-    return NULL;
+    (void)address; (void)type; (void)protection;
+    assert(size == sizeof(near_page) && !allocations++ && "one page, kept for the process");
+    return near_page;
 }
 int CloseHandle(void *handle) { (void)handle; return 1; }
 void *GetProcessHeap(void) { return NULL; }
@@ -99,6 +102,29 @@ static void check_recovery_selection(void) {
     rollover_base = NULL;
 }
 
+/* The A–B finish's decision: a driver whose car is in a race (session type 3) it has not
+   finished sees a straight where the radius window reaches the end of an open line (reach >= 1). */
+static void check_open_finish_decision(void) {
+    static unsigned char driver[0x400], car[0x400], engine[0x200];
+    *(unsigned char **)(driver + 0x1a8) = car;
+    *(unsigned char **)(car + 0x138) = engine;
+    *(int32_t *)(engine + 0x170) = 3;
+    *(int32_t *)(engine + 0x188) = 1;
+    *(uint32_t *)(car + 0x204) = 0;
+    assert(through_end(driver, 1.f, false));
+    assert(through_end(driver, 1.0001f, false));
+    assert(!through_end(driver, 0.9999f, false));  // before the end: the game's radius
+    assert(!through_end(driver, 1.f, true));       // a closed line has no end
+    *(uint32_t *)(car + 0x204) = 1;
+    assert(!through_end(driver, 1.f, false));      // finished: the game's stop at the end
+    *(uint32_t *)(car + 0x204) = 0;
+    *(int32_t *)(engine + 0x170) = 1;
+    assert(!through_end(driver, 1.f, false));      // practice
+    *(int32_t *)(engine + 0x170) = 3;
+    *(int32_t *)(engine + 0x188) = 0;
+    assert(!through_end(driver, 1.f, false));      // a race of no laps
+}
+
 static void inactive(void) {
     wchar_t name[256];
     assert(acpGetName(name) && wcsstr(name,L"green=off"));
@@ -107,11 +133,13 @@ static void inactive(void) {
 }
 int main(int argc, char **argv) {
     check_recovery_selection();
+    check_open_finish_decision();
     wchar_t pending[80];
     assert(acpGetName(pending) && wcsstr(pending, L"green=pending"));
     assert(wcsstr(pending, L"rollover=pending"));
     metadata="{\"kind\":\"circuit\"}"; inactive();
     assert(acpGetName(pending) && wcsstr(pending, L"rollover=pending"));
+    assert(wcsstr(pending, L"ab=off: track"));  // a circuit's line is closed
     metadata="{\"kind\":\"area\"}"; inactive();
     assert(acpGetName(pending) && wcsstr(pending, L"rollover=off: track"));
     metadata="{\"area\":[1,2,3,4]}"; inactive();
@@ -134,6 +162,7 @@ int main(int argc, char **argv) {
     remote=L"1";
     assert(acpGetName(pending) && wcsstr(pending,L"green=pending"));
     assert(wcsstr(pending,L"rollover=off: remote") && wcsstr(pending,L"spacing=off: remote"));
+    assert(wcsstr(pending,L"ab=off: remote"));
     missing_file=true; inactive(); missing_file=false;  // other tracks stay stock online too
     laps=race_laps=L"2"; inactive(); laps=race_laps=L"1";
     remote=L""; assert(acpGetName(pending) && wcsstr(pending,L"rollover=off: remote"));
@@ -167,6 +196,24 @@ int main(int argc, char **argv) {
         assert(acpShutdown());
         image[rollover_sites[i]] ^= 1;
     }
+    // The A–B finish: the radius call of the look-ahead braking goes to the stub, and back.
+    unsigned char call[5]; memcpy(call,image+LA_RADIUS_CALL,sizeof(call));
+    assert(acpInit(NULL) && acpGetName(name) && wcsstr(name,L"ab=active"));
+    assert(image[LA_RADIUS_CALL]==0xe8);
+    int32_t to; memcpy(&to,image+LA_RADIUS_CALL+1,4);
+    unsigned char *stub=image+LA_RADIUS_CALL+5+to;
+    assert(stub==near_page);
+    static const unsigned char frame[]={0x48,0x83,0xec,0x38, 0x48,0x8b,0x44,0x24,0x60, 0x48,0x89,0x44,0x24,0x20,
+                                        0x48,0x89,0x5c,0x24,0x28, 0x48,0xb8};
+    assert(!memcmp(stub,frame,sizeof(frame)));
+    void *handler; memcpy(&handler,stub+sizeof(frame),8);
+    assert(handler==(void *)end_radius);
+    static const unsigned char back[]={0xff,0xd0, 0x48,0x83,0xc4,0x38, 0xc3};
+    assert(!memcmp(stub+sizeof(frame)+8,back,sizeof(back)));
+    assert(acpShutdown() && !memcmp(call,image+LA_RADIUS_CALL,sizeof(call)));
+    image[LA_RADIUS_CALL+1]^=1;
+    assert(acpInit(NULL) && acpGetName(name) && wcsstr(name,L"ab=off"));
+    assert(acpShutdown()); image[LA_RADIUS_CALL+1]^=1;
     unsigned char spawn[39]; memcpy(spawn,image+0xd3b34,sizeof(spawn));
     metadata="{\"kind\":\"circuit\"}"; laps=race_laps=L"2";
     assert(acpInit(NULL) && acpGetName(name));

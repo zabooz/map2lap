@@ -342,7 +342,9 @@ the return from a lateral offset. A car driving alone has the full side widths a
 An A–B Route has an open line behind the last grid slot through the finish. If the road starts at the rear slot, the line
 starts there. Beyond the finish it follows the saved runout to the last continuous car-width section on its road
 level. If the route ends at the gate, only the supported part of the final approach direction (up to 10 m) is used.
-This moves braking into the available runout and keeps the timed line when the road ends early.
+This keeps the timed line when the road ends early. AC's AI brakes for the end of an open line as for a wall;
+in a Race on a Map2Lap Route, `map2lap.dll` lets it race through the finish instead
+([A–B finish](ac-plugins.md#ai-through-the-ab-finish)).
 A Circuit begins at its timing line and closes without a repeated endpoint. When the path cannot be sampled on the road,
 the log gives the reason and, for a surface failure, the route metre. Play keeps the Race dialog open and offers an explicit solo start or cancellation.
 

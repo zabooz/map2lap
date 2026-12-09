@@ -188,6 +188,7 @@ static const wchar_t *race_gate(bool allow_circuit, bool allow_online) {
 #include "green_clock.h"
 #include "rollover.h"
 #include "spacing.h"
+#include "open_finish.h"
 #include "probe.h"
 
 typedef struct {
@@ -201,6 +202,9 @@ typedef struct {
 static Feature features[] = {
     { L" green=", green_gate, green_start, green_stop, NULL },
     { L" rollover=", rollover_gate, rollover_start, rollover_stop, NULL },
+    // the A–B finish; short and before spacing and probe: the name AC logs holds 80 characters,
+    // which "green=pending rollover=off: remote ab=off: remote spacing=off: remote" fits
+    { L" ab=", open_finish_gate, open_finish_start, open_finish_stop, NULL },
     { L" spacing=", spacing_gate, spacing_start, spacing_stop, NULL },
     { L" probe=", probe_gate, probe_start, probe_stop, NULL }
 };

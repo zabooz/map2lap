@@ -268,6 +268,25 @@ so the sites are stock before the trial.
 `tools/ai_race.py start <track> --side 2.2 --per-car 0.05 --target 1.3 --apex 80` installs the DLL and requests them.
 [Spacing](../native/acplugin/spacing.h)
 
+### AI through the A–B finish
+
+`AIDriver::getLABraking` looks 300 m down the AI line in 4 m steps and brakes for the slowest place it
+finds, from `AISpline::getCornerRadiusAt` over 15 m either side. Past the end of an open line every point is
+the line's last one, so the radius there comes out near 0 and the AI plans a stop at the line's end. At the
+last point `AISpline::getPayloadIndices` blends the direction towards the line's first point, so a car beside
+the line, such as a follower, also sees a kink in the last 15 m. A Map2Lap line ends with the
+runout after the finish gate (101 m on Möderndorf), so a fast car braked before the gate: on Möderndorf three
+BMW M3 E30 DTM at strength 95 went from 197–198 km/h to about 167 km/h at the gate.
+
+In a one-lap offline Race on a Map2Lap Route the DLL sends the radius call of that loop (RVA `0x29DC05`) to a
+stub in a page near `acs.exe`, which calls `end_radius` with the `AIDriver` from `rbx`. Where the window
+reaches the end of an open line (`n + 15 m / length ≥ 1`, `Spline::isClosed` false) it returns 10000, the
+game's straight, while the car's lap count
+(`Car` +0x204) is below the race's laps (`PhysicsEngine` +0x138, session type +0x170, laps +0x188). After the
+finish the game's stop stands; the track script parks every finisher in its pit at once. The log shows the
+feature as `ab=`. The race server's AI does the same in its rustyAC (`AiDriver::set_open_finish`) and parks a
+finisher in its pit box. [A–B finish](../native/acplugin/open_finish.h)
+
 ## Measuring a change
 
 Run `tools/ai_race.py start <track> --opponents 18 --laps 3 --car bmw_m3_e30_dtm` on a test track.
