@@ -185,7 +185,7 @@ with their build state and ticks, and **Join lobby** / **Build track** (the host
 Controls (decided 2026-12-09, from the sketch shown to the user):
 - **Host panel (left):** the track as a **dropdown** of the user's own tracks; one that cannot be hosted stays in it,
   greyed with its reason, and a **Rebuild** button appears for it. Below: car, time of day, weather, intensity,
-  season, fog, laps (circuits only), places (2 up to the track's start places), lobby password (optional), then
+  season, fog, laps (circuits only), places (2 up to the track's start places, at most 8), lobby password (optional), then
   **Open lobby**. Once open, the panel shows reachable or not, ports (UPnP or the forwarding guide), the players,
   and **Start** / **Close lobby**.
 - **Lobby list (middle):** columns track, kind, region, host, car, players/places, a lock for a lobby password;
@@ -206,6 +206,43 @@ Controls (decided 2026-12-09, from the sketch shown to the user):
    (other Map2Lap version, other map data, build differs): the site's admin counts them (`/admin/lobbies`).
 4. On the host's start: `multiplayer.prepare()` with the lobby's host, port, acServer password, car and conditions,
    start AC like Play, restore afterwards (the existing watch/cleanup), back in the lobby.
+
+### Relay through the VPS (decided 2026-12-09, replaces UPnP; design awaiting the user's OK)
+
+Why: the user's own connection (Magenta AT, DS-Lite) has no public IPv4, and UPnP/port forwarding cannot help there;
+DS-Lite/CGNAT is common on cable. The user decided that race traffic may go through the VPS. This replaces the
+"no race data through our servers" goal, the "relay refused" approach and UPnP.
+
+```
+player's AC --IPv4--> VPS relay :port of the lobby <==tunnel, opened by the host== Map2Lap (host) --> acServer 127.0.0.1:9600
+```
+
+- **Fact (map2lap-server `gold/race_server.log`, Kunos acServer 1.15 Linux):** two clients both from 127.0.0.1
+  (TCP ports 39380, 39386) took slots 0 and 1, raced a whole race and left cleanly. acServer tells clients apart by
+  port; UDP is matched by the `0x4e <slot>` association. So the host's app may connect every player from 127.0.0.1.
+- **Relay service** (my proposal): a small Rust program in the map2lap-server workspace, its own container next to
+  `race`, so a site deploy never cuts a race. It publishes a pool of lobby ports (9700-9719, TCP+UDP: at most
+  **20 lobbies**, decided by the user) and one tunnel port for hosts.
+- **Tunnel** (my proposal): the host's app opens one TCP connection to the relay (control + every player's TCP
+  stream, multiplexed with a stream id and length) and sends the players' UDP datagrams over UDP to the relay (kept
+  open through NAT/CGNAT by the 18 Hz traffic and a keepalive every 15 s). UDP stays UDP: a lost car update is not
+  retransmitted, so a lossy line does not stall the race. The host side opens, per player, a TCP connection and a UDP
+  socket to acServer on 127.0.0.1.
+- **Authorisation:** the site gives the host a relay token when it opens the lobby (HMAC with a secret only site and
+  relay share: lobby id, expiry); the relay accepts a tunnel only with a valid token and frees the port when the
+  tunnel ends. The relay forwards only to the host's app, which only connects to its own acServer: it is no open
+  proxy.
+- **Limits:** at most 20 lobbies and **8 players per lobby, the host included** (decided by the user 2026-12-09;
+  fewer when the track has fewer start places, and the panel offers only those); proposals: a bandwidth cap per
+  lobby (2 Mbit/s each way), a lobby port closes when its tunnel is gone for 30 s.
+- **What changes in the lobby:** the address in the tickets is the VPS and the lobby's port; the site's
+  reachability probe becomes "tunnel up" (the relay reports it), `/INFO` through the tunnel if the site still wants
+  it. UPnP and the port-forwarding guide are removed (multiplayer is not released: no compatibility). The host still
+  drives to 127.0.0.1 directly.
+- **Costs:** all race traffic of every lobby passes the VPS twice (in and out); estimated under 1 Mbit/s per lobby of
+  8 (not measured: measure on the dev server). Players get the detour player -> VPS -> host in their ping.
+- **Open (tests):** the HTTP port 8081 (does AC's join use it, or only 9600?); the VPS's traffic quota; whether the
+  VPS has IPv6 (the tunnel could then bypass the host's CGNAT entirely).
 
 ### Site part
 

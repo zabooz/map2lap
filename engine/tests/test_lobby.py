@@ -117,7 +117,7 @@ class Hosting(unittest.TestCase):
                                                  "kind", "laps", "slots", "port", "cport", "name", "region", "title")},
                          {"track": "m2l_circuit", "car": "bmw_m3_e30", "code": "M2L1-xyz", "checksum": "a" * 64,
                           "version": "0.9.0", "overture": "2026-11-18.0", "osm": "etag-2", "kind": "circuit",
-                          "laps": 3, "slots": 12, "port": 9600, "cport": 8081, "name": "Alice",
+                          "laps": 3, "slots": 8, "port": 9600, "cport": 8081, "name": "Alice",
                           "region": "Heiligenblut, Österreich", "title": "Lake ring"})
         self.assertNotIn("lobby_password", body)
         self.assertEqual(body["conditions"]["windSpeed"], 12)
@@ -125,7 +125,7 @@ class Hosting(unittest.TestCase):
         self.assertNotIn("windscreenSnow", body["conditions"])
         (server,) = Server.instances
         phase, setup, password = server.starts[0]
-        self.assertEqual((phase, setup["slots"], setup["track"], setup["graphics"]), ("waiting", 12, "m2l_circuit", "3_clear"))
+        self.assertEqual((phase, setup["slots"], setup["track"], setup["graphics"]), ("waiting", 8, "m2l_circuit", "3_clear"))
         self.assertGreaterEqual(len(password), 16)
         self.assertTrue((self.ac / "server" / "content" / "tracks" / "m2l_circuit" / "data" / "surfaces.ini").exists())
         self.assertEqual((state["phase"], state["lobby"], state["ports"], state["reachable"]),

@@ -39,7 +39,7 @@ export function HostPanel({tracks, hosting, acOk, settings, act}: {
   }, []);
 
   const track = tracks.find(t => t.name === name) ?? tracks.find(t => !t.reason) ?? tracks[0];
-  const places = Math.max(2, Math.min(track?.places ?? 2, 20));
+  const places = Math.max(2, track?.places ?? 2);     // (the server's: the start places, at most 8 players)
   const update = <K extends keyof WeatherOptions>(key: K, value: WeatherOptions[K]) => setWeather(old => ({...old, [key]: value}));
   const run = async (path: string, body?: object) => {
     setWorking(true); setError("");

@@ -43,6 +43,11 @@ class Hostable(unittest.TestCase):
                                              NOW, CURRENT), "Map data changed since this build")
         self.assertEqual(lobbyfresh.hostable(fresh(), {"pitboxes": 1}, NOW, CURRENT), "Too few start places")
 
+    def test_lobby_places_are_the_start_places_up_to_eight_players(self):
+        self.assertEqual(lobbyfresh.lobby_places({"pitboxes": 20}), 8)
+        self.assertEqual(lobbyfresh.lobby_places({"pitboxes": "6"}), 6)
+        self.assertEqual(lobbyfresh.lobby_places({}), 0)
+
     def test_start_places(self):
         self.assertEqual(lobbyfresh.start_places({"pitboxes": 20}), 20)
         self.assertEqual(lobbyfresh.start_places({"pitboxes": "10"}), 10)

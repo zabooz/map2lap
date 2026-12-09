@@ -725,7 +725,7 @@ def lobby_overview():
                 continue
             ui = _track_ui(Path(ac, "content", "tracks", t["name"]))
             tracks.append({"name": t["name"], "title": t.get("title"), "kind": t["kind"], "built": t.get("built"),
-                           "places": lobbyfresh.start_places(ui),
+                           "places": lobbyfresh.lobby_places(ui),
                            "reason": lobbyfresh.hostable(t, ui, time.time(), current)})
     try:
         lobbies, error = lobby.request(""), None
@@ -858,9 +858,9 @@ def lobby_host(body):
     password = body.get("lobby_password") or None
     if password is not None and (not isinstance(password, str) or len(password) > 64):
         raise multiplayer.Refused("The lobby password is at most 64 characters.", 400)
-    slots = body.get("slots", lobbyfresh.MAX_PLACES)
-    if not isinstance(slots, int) or isinstance(slots, bool) or not 2 <= slots <= lobbyfresh.MAX_PLACES:
-        raise multiplayer.Refused("Places must be 2 to 20.", 400)
+    slots = body.get("slots", lobbyfresh.MAX_PLAYERS)
+    if not isinstance(slots, int) or isinstance(slots, bool) or not 2 <= slots <= lobbyfresh.MAX_PLAYERS:
+        raise multiplayer.Refused(f"Places must be 2 to {lobbyfresh.MAX_PLAYERS}.", 400)
     with lock:
         if error := _play_blocker():
             raise multiplayer.Refused(error)

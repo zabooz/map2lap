@@ -139,7 +139,7 @@ class Hosting:
 
     def open(self, ac, track_dir, options):
         """Host a lobby on the fresh build in track_dir of the AC folder ac. options: car, laps (circuits), sun_angle,
-        weather (weather.parse's), slots (capped at the track's start places), lobby_password, name (the host's
+        weather (weather.parse's), slots (capped at lobbyfresh.lobby_places), lobby_password, name (the host's
         driver name). Refused with the reason when the track cannot be hosted or the site refuses."""
         track_dir = Path(track_dir)
         with self._lock:
@@ -155,7 +155,7 @@ class Hosting:
                 raise Refused(reason, 409)
             conditions = site_conditions(options["weather"])
             kind = entry["kind"]
-            slots = min(int(options["slots"]), lobbyfresh.start_places(ui))
+            slots = min(int(options["slots"]), lobbyfresh.lobby_places(ui))
             setup = {"track": track_dir.name, "car": options["car"], "slots": slots,
                      "laps": options.get("laps") if kind == "circuit" else None, "sun_angle": options["sun_angle"],
                      "ambient": conditions["airTemperature"], "road": conditions["roadTemperature"],

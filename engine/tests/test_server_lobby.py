@@ -69,6 +69,20 @@ class LobbyRoutes(unittest.TestCase):
         getattr(handler, "do_" + handler.command)()
         return handler.send_response.call_args.args[0], json.loads(handler.wfile.getvalue())
 
+    def test_a_lobby_offers_at_most_eight_places(self):
+        folder = self.ac / "content" / "tracks" / "m2l_pass"
+        (folder / "ui").mkdir(parents=True)
+        (folder / "ui" / "ui_track.json").write_text(json.dumps({"pitboxes": "20"}))
+        entry = {"name": "m2l_pass", "kind": "route", "title": "Pass", "built": 0}
+        self.answers[""] = []
+        with mock.patch.object(server.mytracks, "listing", return_value=[entry]):
+            self.assertEqual(self.request("/api/lobby")[1]["tracks"][0]["places"], 8)
+
+    def test_hosting_more_than_eight_places_is_refused(self):
+        with mock.patch.object(multiplayer, "has_car", return_value=True):
+            status, answer = self.request("/api/lobby/host", {"track": "m2l_pass", "car": "abarth", "slots": 9})
+        self.assertEqual((status, answer["error"]), (400, "Places must be 2 to 8."))
+
     def test_another_track_under_the_hosts_name_is_not_replaced(self):
         with self.track("b" * 64):
             code, body = self.request(f"/api/lobby/{ID}/build", {})

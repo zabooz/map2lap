@@ -14,7 +14,16 @@ from app.paths import ROOT
 
 FRESH_S = 86_400        # a day: the map data the joiners build on may have moved on since
 MAX_PLACES = 20         # obj_to_kn5.SLOTS: start places a Map2Lap track has at most
+# A lobby holds at most this many players, the host included (the user's choice, 2026-12-09: the race traffic goes
+# through the VPS relay, and 8 keeps a lobby's share small).
+MAX_PLAYERS = 8
 DATA_TTL_S = 600        # how long current_data(refresh=False) answers from its last look at the servers
+
+
+def lobby_places(ui):
+    """How many players a lobby on the track of ui (its ui_track.json dict) can take: its start places, at most
+    MAX_PLAYERS. Pure."""
+    return min(start_places(ui), MAX_PLAYERS)
 
 
 def start_places(ui):
