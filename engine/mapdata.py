@@ -39,7 +39,7 @@ A layer file is written once (atomically) and read back with allow_pickle=False.
 VERSION (or release) leaves the old directories for the cache cap's LRU to evict.
 
 A roads layer built while its OpenStreetMap tags could not be read (osmtags.py: Layercake down, or marked unreachable
-for an hour after a failed try) carries "fault" and goes to the build's own folder instead (plancache.run_dir, removed
+for osmtags.RETRY_S after a failed try) carries "fault" and goes to the build's own folder instead (plancache.run_dir, removed
 after the build): the build's processes read the same roads, each reader marks revisit.fault (nothing built on them is
 kept), and the next build reads the tags again. Kept for good, such a cell would give every later build its roads
 without lane counts, widths and speed limits.

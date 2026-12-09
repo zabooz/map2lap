@@ -954,6 +954,9 @@ class Fetcher:
             self._count(h, "s404")
             self._succeeded(h)              # the host answered: it is healthy
             return NotFound(f"{url}: HTTP {status}", url, h.name, status=status)
+        if status == 412:                   # If-Match: the file changed (a Layercake file's weekly rewrite); the host
+            self._succeeded(h)              # is healthy, rangeread asks for the new version (Changed)
+            return FetchFailed(f"{url}: HTTP 412", url, h.name, status=status)
         ra = parse_retry_after(rh.get("retry-after"), self.wall()) if status in (429, 503) else None
         if status == 429:
             self._count(h, "s429")

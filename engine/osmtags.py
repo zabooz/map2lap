@@ -37,7 +37,13 @@ log = logging.getLogger("earthd.mapdata")
 URL = "https://data.openstreetmap.us/layercake/highways.parquet"
 HOST = "data.openstreetmap.us"
 VERSION_TTL_S = 7 * 86400       # a pinned version is checked again after this long (the file changes ~weekly)
-RETRY_S = 3600                  # the source unreachable: asked again after this long (offline, blocked, gone)
+# The source failed: every process and later build skips it for this long instead of each worker waiting through
+# its own timeouts (data.openstreetmap.us: 30 s, up to 3 tries a request). Short, because the build goes on without
+# lanes, widths and raceways meanwhile; a host that is merely slow for a moment is the breaker's (30 s) job.
+RETRY_S = 900
+# This process's own short states, not the host's: an open breaker, a dropped prefetch, a full request slot or
+# budget. They leave no marker: it would block the tags for every process and later build.
+_LOCAL = (netfetch.Deferred, netfetch.PolicyDenied, netfetch.BudgetExceeded)
 PATH = "osm/highways.parquet"   # (the path DuckDB reads it under)
 
 # The query: OSM way id and the parsed tags (NULL where absent or not understood).
@@ -79,6 +85,16 @@ ONEWAY_YES = ("yes", "1", "-1", "true")
 # Nordschleife: nothing), so the cell's raceways come from the same Layercake file with their geometry: ways that are
 # highway=raceway, read only from the row groups whose highway column has one (raceways()).
 RACEWAY_COLUMNS = ("id", "highway", "name", "surface", "width", "lanes", "layer", "bridge", "tunnel", "oneway")
+
+
+def _local(error):
+    """Whether error is this process's own short state (_LOCAL, an open breaker, a slot or rate refused before any
+    answer) rather than the host failing (offline, an HTTP error, no ETag). Pure."""
+    if isinstance(error, netfetch.Offline):
+        return False
+    if isinstance(error, (netfetch.HostUnavailable, *_LOCAL)):
+        return True
+    return isinstance(error, netfetch.RateLimited) and error.status is None
 
 
 def way_id(record):
@@ -127,9 +143,10 @@ class OsmTags:
                     m = rangeread.CONTENT_RANGE.match(r.headers.get("content-range", ""))
                     if not etag or not m or m.group(3) == "*":
                         raise rangeread.RangeError(f"{self.url}: no ETag or size")
-                except Exception:
-                    os.makedirs(os.path.dirname(down), exist_ok=True)
-                    open(down, "w").close()
+                except Exception as e:
+                    if not _local(e):
+                        os.makedirs(os.path.dirname(down), exist_ok=True)
+                        open(down, "w").close()
                     raise
                 size = int(m.group(3))
                 os.makedirs(os.path.dirname(pin), exist_ok=True)

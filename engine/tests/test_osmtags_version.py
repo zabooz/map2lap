@@ -5,12 +5,16 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import netfetch  # noqa: E402
 import osmtags  # noqa: E402
+
+URL = osmtags.URL
 
 
 class VersionTest(unittest.TestCase):
@@ -77,6 +81,60 @@ class VersionTest(unittest.TestCase):
                     reader.version()
             self.assertEqual(pin.read_text(), old)
             self.assertEqual(list(pin.parent.glob('*.tmp')), [])
+
+
+
+class MarkerTest(unittest.TestCase):
+    """The unreachable marker (osmtags.RETRY_S, shared by every process and later build) only when the host failed:
+    not for this process's own short states (an open breaker, a dropped prefetch, its request budget)."""
+
+    def version_raising(self, error):
+        with tempfile.TemporaryDirectory() as folder:
+            fetcher = Mock()
+            fetcher.get.side_effect = error
+            with self.assertRaises(type(error)):
+                osmtags.OsmTags(folder, fetcher).version()
+            return Path(folder, 'osmtags', 'unreachable').exists()
+
+    def test_an_open_breaker_leaves_no_marker(self):
+        self.assertFalse(self.version_raising(
+            netfetch.HostUnavailable('data.openstreetmap.us unavailable for 30 s (circuit open)', URL, 'data.openstreetmap.us')))
+
+    def test_a_dropped_prefetch_leaves_no_marker(self):
+        self.assertFalse(self.version_raising(netfetch.Deferred('prefetch dropped', URL, 'data.openstreetmap.us')))
+
+    def test_a_full_request_slot_leaves_no_marker(self):
+        self.assertFalse(self.version_raising(
+            netfetch.RateLimited('no free request slot within 3 s', URL, 'data.openstreetmap.us')))
+
+    def test_a_failed_request_still_marks_unreachable(self):
+        self.assertTrue(self.version_raising(netfetch.FetchFailed(f'{URL}: HTTP 500', URL, 'data.openstreetmap.us', status=500)))
+
+    def test_offline_still_marks_unreachable(self):
+        self.assertTrue(self.version_raising(netfetch.Offline(f'offline: {URL}', URL, 'data.openstreetmap.us')))
+
+    def test_the_block_lasts_a_quarter_of_an_hour(self):
+        self.assertEqual(osmtags.RETRY_S, 900)
+
+    def test_a_weekly_rewrite_moves_to_the_new_version_without_a_marker(self):
+        class Server:
+            """The old version's range reads (If-Match) answer 412, the version request the new ETag."""
+            def request(self, url, headers, timeout):
+                if 'If-Match' in headers:
+                    return 412, {}, b''
+                return 206, {'etag': '"new"', 'content-range': 'bytes 0-15/100000000'}, b'PAR1' + bytes(12)
+        with tempfile.TemporaryDirectory() as folder:
+            pin = Path(folder, 'osmtags', 'pinned')
+            pin.parent.mkdir()
+            pin.write_text(f'"old"\n100000000\n{time.time() - 3 * 86400}\n')
+            reader = osmtags.OsmTags(folder, netfetch.Fetcher(transport=Server(), sleep=lambda s: None))
+            _, remote = reader.version()
+            for k in range(6):                      # (overture.Reader: a cell's range reads all run to their end)
+                with self.assertRaises(osmtags.rangeread.Changed):
+                    remote.blocks(2 * k, 2 * k + 1)
+            reader._forget()                        # (OsmTags.cell on Changed)
+            self.assertEqual(reader.version()[0], '"new"')
+            self.assertFalse(Path(folder, 'osmtags', 'unreachable').exists())
 
 
 if __name__ == '__main__':

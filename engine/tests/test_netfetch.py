@@ -642,6 +642,21 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual((st["s404"], st["s3xx"], st["s4xx"]), (2, 3, 3))
 
 
+class PreconditionTest(unittest.TestCase):
+    def test_precondition_failed_does_not_open_the_breaker(self):
+        # A Layercake file rewritten (weekly) answers every range read of the old version (If-Match) with 412: the
+        # host is healthy and rangeread turns it into Changed. As a failure, five of them opened the breaker, and the
+        # new version's own request was refused: osmtags marked the source unreachable for all processes.
+        url = "https://data.openstreetmap.us/layercake/highways.parquet"
+        f, clock, sleep, tr = fetcher({"highways": [(412, {}, b"", 0)]})
+        for _ in range(6):
+            with self.assertRaises(nf.FetchFailed) as cm:
+                f.get(url, headers={"Range": "bytes=0-15", "If-Match": '"old"'})
+            self.assertEqual(cm.exception.status, 412)
+        self.assertEqual(len(tr.calls), 6)                  # (not retried: the answer stays the same)
+        self.assertEqual(f.host("data.openstreetmap.us").breaker.state, "closed")
+
+
 class PolicyTest(unittest.TestCase):
     def test_denied_hosts(self):
         f, clock, sleep, tr = fetcher()
