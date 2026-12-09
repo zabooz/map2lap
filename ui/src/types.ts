@@ -68,6 +68,8 @@ export interface BuildResult {
   tiles: number;
   area_m: [number, number] | null;
   length_m: number;
+  /** False when the AI line was skipped (the reason is in the log); missing for an area. */
+  ai_line?: boolean;
 }
 
 export interface BuildStatus {

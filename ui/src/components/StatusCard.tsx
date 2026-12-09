@@ -65,7 +65,8 @@ function BuildSteps({phases, status}: {phases: string[]; status?: BuildStatus}) 
   const active = status?.state;
   return <ol className={styles.steps} aria-label="Build steps">
     {phases.map((phase, i) => {
-      const state = active === "done" || i < current ? "Complete" : i !== current ? "Waiting"
+      const skipped = active === "done" && phase === "ai_line" && status?.result?.ai_line === false;
+      const state = skipped ? "Failed" : active === "done" || i < current ? "Complete" : i !== current ? "Waiting"
         : active === "stopped" ? "Stopped" : active === "error" ? "Failed" : active === "stopping" ? "Stopping" : "Running";
       const label = PHASES[phase]?.replace(" …", "") ?? phase;
       return <li key={phase} data-state={state} title={state} aria-label={`${label}, ${state}`} aria-current={state === "Running" ? "step" : undefined}>

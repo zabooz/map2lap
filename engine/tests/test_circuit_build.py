@@ -199,6 +199,34 @@ class CircuitBuildTest(unittest.TestCase):
                               0, lambda msg: None, lambda *progress: None, False, None)
         converted.assert_called_once()
 
+    def test_result_tells_whether_the_ai_line_was_made(self):
+        """A skipped AI line (fastlane.regenerate False: no driveable road at a metre, ...) leaves the track installed;
+        the result says so, for the page's build steps."""
+        anchor = {"kind": "circuit", "route": [[0., 0.], [0., 100.], [50., 50.], [0., 0.]], "lat": 46.65, "lon": 14.62,
+                  "tiles": [[0, 0]], "points": PINS, "width": 120, "length_m": 242.0,
+                  "timing": {"start_m": 0.0, "twice": SAVED_TIMING["twice"]}}
+        self.anchor.parent.mkdir(parents=True)
+        self.anchor.write_text(json.dumps(anchor), encoding="utf-8")
+        (self.installed / "data").mkdir(parents=True)
+
+        def convert(_obj, kn5, anchor_path, prepare_output=None, **kwargs):
+            kn5 = prepare_output(False, 20)
+            Path(kn5).write_bytes(b"kn5")
+            return kn5
+
+        for made in (True, False):
+            with self.subTest(made=made), \
+                    mock.patch.object(generator.farview, "build", return_value=None), \
+                    mock.patch.object(generator, "where", return_value=("", "")), \
+                    mock.patch.object(generator.settings, "load", return_value={"debug_app": False}), \
+                    mock.patch.object(generator.make_track_folder, "make", return_value=str(self.installed)), \
+                    mock.patch.object(generator.obj_to_kn5, "convert", side_effect=convert), \
+                    mock.patch.object(generator.fastlane, "regenerate", return_value=made), \
+                    mock.patch.object(generator.dnfparking, "install"):
+                result = generator._finish("test", "Test", self.work, anchor, np.asarray(anchor["route"]), COORDS, [],
+                                           (0, 0, 0), 0, lambda msg: None, lambda *progress: None, False, None)
+                self.assertIs(made, result["ai_line"])
+
     def test_installed_rebuild_drops_draft_and_history(self):
         files = self.draft_files()
         anchor, _ = self.build_anchor(kind="route", line=(COORDS, len(COORDS) - 1))

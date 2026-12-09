@@ -875,9 +875,11 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
     if ai:
         info["edits"] = ai
     mytracks.save(root, info)
+    ai_line = None                  # (an area has none)
     if not area:
         progress("ai_line", 0, 0)
-        fastlane.regenerate(kn5_path, circuit=circuit, log=log, previous=previous_lane)
+        # False when it was skipped (the reason is in the log): the track stays installed, the page marks the step
+        ai_line = bool(fastlane.regenerate(kn5_path, circuit=circuit, log=log, previous=previous_lane))
         dnfparking.install(Path(kn5_path))
     progress("clean", 0, 0)
     if cache_gb is not None:
@@ -889,7 +891,7 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
     return {"name": name, "title": title, "kn5": kn5_path, "track": root, "tiles": len(tiles), "length_m": length,
             "area_m": list(size) if area else None, "kn5_bytes": os.path.getsize(kn5_path),
             "objects": n_obj, "verts": n_verts, "tris": tris, "seconds": took,
-            **({"kind": "circuit"} if circuit else {})}
+            **({"kind": "circuit"} if circuit else {}), **({"ai_line": ai_line} if ai_line is not None else {})}
 
 
 def main():
