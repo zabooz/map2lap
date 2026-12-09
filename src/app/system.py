@@ -363,6 +363,34 @@ def free_ram_gb():
     return None
 
 
+def peak_ram_gb():
+    """This process's peak memory in GB so far, else None. Linux: VmHWM (its most resident memory); Windows:
+    PeakPagefileUsage (its most committed memory: the commit limit is where numpy's allocations fail there)."""
+    if not WIN:
+        try:
+            with open("/proc/self/status", encoding="ascii") as f:
+                return int(re.search(r"VmHWM:\s+(\d+)", f.read()).group(1)) / 2 ** 20
+        except (OSError, AttributeError):
+            return None
+    import ctypes
+    try:
+        class COUNTERS(ctypes.Structure):
+            _fields_ = [("cb", ctypes.c_ulong), ("PageFaultCount", ctypes.c_ulong),
+                        ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                        ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
+        c = COUNTERS()
+        c.cb = ctypes.sizeof(c)
+        k32 = ctypes.windll.kernel32
+        k32.GetCurrentProcess.restype = ctypes.c_void_p
+        if k32.K32GetProcessMemoryInfo(ctypes.c_void_p(k32.GetCurrentProcess()), ctypes.byref(c), c.cb):
+            return c.PeakPagefileUsage / 2 ** 30
+    except (AttributeError, OSError):
+        pass
+    return None
+
+
 def trust_windows_certificates():
     """Windows: HTTPS (OSRM, Nominatim, GitHub) checks a server's certificate through Windows itself, as the browser
     does, instead of OpenSSL with the roots copied out of Windows' store (truststore). OpenSSL fails on a stale root

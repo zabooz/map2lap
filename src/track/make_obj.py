@@ -7,16 +7,18 @@ without a digit at the start have no collision (markings, wires). Coordinates: Y
 """
 import functools
 import glob
+import itertools
 import json
 import math
 import os
 import shutil
 import struct
 import sys
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
+from app import system
 from app.paths import ENGINE, ROOT, SRC
 sys.path.insert(0, ENGINE)
 if SRC not in sys.path:         # (after the chdir Python would no longer find our packages through "")
@@ -40,6 +42,10 @@ TEX_SRC = os.path.join(ROOT, "assets", "textures")
 CELL = ground.CELL          # water's lowering and wet lookup use the collision terrain's lattice
 TERRAIN_UV_M = 8.0          # m per repeat of the grass texture
 MAX_VERTS = 65000           # kn5: 16 bit indices per mesh
+# GB a scenery process is first thought to need with HD ground (4096 px): measured at most 3.55 GB on Daluis (mountain
+# road, rock faces) and 2.54 GB in central Lyon (GitHub #4: 10 at the 2 GB of parallel.GB_PER_WORKER ran out of RAM).
+# Only the start: each tile's reported peak raises it (parallel.budgeted), a long track's workers grow further.
+SCENERY_HD_GB = 3.6
 # m: terrain under the roads lower than the road surface (fading out sideways, grading.apply with a negative lift).
 # At 0 (road only 4 cm above) the sloping 2 m terrain triangles poked through the asphalt as green jags at the edge.
 TERRAIN_SINK = 0.0         # (0.12 tested: the road looked too high and the jags stayed -> another cause)
@@ -211,15 +217,22 @@ def shared_shell_xy(chunks, origin):
     return xy
 
 
+_TEMPS = itertools.count()      # (Obj temp names within one process)
+
+
 class Obj:
     """OBJ writer; positions in ENU (x east, y north, z up). Faces with relative (negative) indices as in the OBJ
     standard: the worker processes' tile part files can simply be concatenated."""
 
-    def __init__(self, path, header=True):
+    def __init__(self, path, header=True, temp=False):
+        """temp: written beside path (path.<pid>-<n>.tmp), which it takes only in close: a scenery tile run again after a
+        failed attempt (parallel.budgeted) never finds that attempt's lines in its file, nor a buffer of it flushed late."""
         self.path = path
         self.listed = objectlist.TileList()    # (the tile's single objects)
         self.problems = []
-        self.f = open(path, "w", encoding="utf-8")
+        self.temp = f"{path}.{os.getpid()}-{next(_TEMPS)}.tmp" if temp else None   # (an attempt run again in the
+                                                                                    # same process: its own name)
+        self.f = open(self.temp or path, "w", encoding="utf-8")
         if header:
             self.f.write("mtllib track.mtl\n")
         self.nv = 0
@@ -288,6 +301,8 @@ class Obj:
 
     def close(self):
         self.f.close()
+        if self.temp:
+            os.replace(self.temp, self.path)
         self.listed.save(self.path)
 
 
@@ -782,7 +797,9 @@ def main(tiles_dir=TILES, out_dir=OUT, log=print, progress=None):
     groundcover.make_textures(tex_dir)      # (before the worker processes: they paint the terrain textures with them)
     roadtex.make_surfaces(tex_dir)          # (... and the roads)
     water.make_textures(os.path.join(tex_dir, "water.png"), os.path.join(tex_dir, "foam.png"))   # (... the streams)
-    n = parallel.workers(len(tiles))
+    need = SCENERY_HD_GB if ground.TEX_PX >= 4096 else parallel.GB_PER_WORKER
+    budget = system.free_ram_gb()
+    n = parallel.workers(len(tiles), need)
     log(f"Scenery with {n} processes ...")
     objects, nv, tris, unknown = 0, 0, {}, set()
     printed = set()
@@ -794,12 +811,15 @@ def main(tiles_dir=TILES, out_dir=OUT, log=print, progress=None):
         dryness.write(tiles_dir, tex_dir, anc, region, os.path.join(ROOT, "cache"), log)
     shutters = shutters_for_anchor(anc["lat"], anc["lon"])
     # (beside the workers: no worker reads what it makes, and after them its ~9 s were the whole machine waiting)
-    with ThreadPoolExecutor(1) as beside, parallel.pool(n, _init_scenery, (tiles_dir, tex_dir)) as ex:
+    part_of = dict(zip(tiles, parts))
+    with ThreadPoolExecutor(1) as beside:
         mtl = beside.submit(write_mtl, os.path.join(out_dir, "track.mtl"), tex_dir,
                             [f"ground_{tx}_{ty}" for tx, ty in tiles], shutters=shutters)
-        futs = [ex.submit(_scenery_job, tx, ty, p) for (tx, ty), p in zip(tiles, parts)]
-        for k, fut in enumerate(as_completed(futs), 1):
-            o, v, t, u, msgs, textures, panels = fut.result()
+        jobs = parallel.budgeted(tiles, n, budget, need, lambda m: parallel.pool(m, _init_scenery, (tiles_dir, tex_dir)),
+                                 lambda ex, tile: ex.submit(_scenery_job, *tile, part_of[tile]), lambda res: res[-1],
+                                 log)
+        for k, (_tile, res) in enumerate(jobs, 1):
+            o, v, t, u, msgs, textures, panels, _peak = res
             wall_panels.extend(panels)
             for name, raw in textures.items():
                 if name not in printed:
@@ -817,6 +837,11 @@ def main(tiles_dir=TILES, out_dir=OUT, log=print, progress=None):
             if k == len(tiles) or k % max(1, len(tiles) // 20) == 0:
                 log(f"Scenery: tile {k}/{len(tiles)}")
         mtl.result()
+    for left in glob.glob(os.path.join(parts_dir, "*.tmp")):    # (attempts that failed: their tile was made again)
+        try:
+            os.remove(left)
+        except OSError:
+            pass                    # (harmless: nothing reads a .tmp)
     with open(os.path.join(out_dir, "track.mtl"), "a", encoding="utf-8") as f:
         for name in sorted(printed):
             f.write(f"newmtl {name}\nKd 1 1 1\nmap_Kd textures/{name}.png\n\n")
@@ -833,8 +858,9 @@ def main(tiles_dir=TILES, out_dir=OUT, log=print, progress=None):
 
 
 def _scenery_job(tx, ty, part_path):
-    """_scenery_tile, repeated as a whole when a cache file (terrain, water) is locked."""
-    return parallel.retry_locked(lambda: _scenery_tile(tx, ty, part_path))
+    """_scenery_tile, repeated as a whole when a cache file (terrain, water) is locked, with this process's peak
+    memory in GB (parallel.peak_gb, None if unknown) appended for parallel.budgeted."""
+    return parallel.retry_locked(lambda: _scenery_tile(tx, ty, part_path)) + (parallel.peak_gb(),)
 
 
 @functools.lru_cache(maxsize=24)
@@ -982,7 +1008,7 @@ def _scenery_tile(tx, ty, part_path):
     """Terrain, water, ground, roads, houses, furniture and trees of one tile into part_path (worker process);
     returns (objects, vertices, triangles per prefix, unknown materials, messages, printed textures)."""
     anc, tiles_dir, frame, elev, raw, veg = (_ctx[k] for k in ("anc", "tiles_dir", "frame", "elev", "raw", "veg"))
-    obj = Obj(part_path, header=False)
+    obj = Obj(part_path, header=False, temp=True)
     obj.editor = editorinfo.Paint(part_path, tx, ty, min(2048, ground.TEX_PX))
     unknown, tris, msgs = set(), {}, []
     log = msgs.append

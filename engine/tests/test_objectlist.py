@@ -72,6 +72,40 @@ class GeneratedWallsTest(unittest.TestCase):
         self.assertEqual([], listed.kinds)
 
 
+class PartFileTest(unittest.TestCase):
+    """A scenery tile run again (parallel.budgeted after a MemoryError) never mixes with its failed attempt: the part
+    is written beside its name and takes it only when complete."""
+
+    def mesh(self, obj, name):
+        P = np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+        obj.add(name, "m", P, np.zeros((3, 2)), np.array([[0, 1, 2]]))
+
+    def test_the_part_appears_only_when_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "t_0_0.obj")
+            obj = make_obj.Obj(path, header=False, temp=True)
+            self.mesh(obj, "1GRASS_ground_0_0")
+            self.assertFalse(os.path.exists(path))
+            obj.close()
+            with open(path, encoding="utf-8") as f:
+                self.assertIn("1GRASS_ground_0_0", f.read())
+            self.assertEqual(["t_0_0.obj"], os.listdir(directory))
+
+    def test_a_failed_attempt_leaves_the_finished_part_alone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "t_0_0.obj")
+            done = make_obj.Obj(path, header=False, temp=True)
+            self.mesh(done, "1GRASS_ground_0_0")
+            done.close()
+            failed = make_obj.Obj(path, header=False, temp=True)
+            failed.f.write("# the failed attempt\n")
+            failed.f.close()            # (a MemoryError: the tile never reaches close)
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            self.assertIn("1GRASS_ground_0_0", text)
+            self.assertNotIn("failed attempt", text)
+
+
 class PiecesTest(unittest.TestCase):
     def test_a_mesh_in_one_piece(self):
         self.assertEqual([[7, 10, 5]], objectlist.pieces_of(10, 15, [[(7, 15)]], False))

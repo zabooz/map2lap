@@ -102,6 +102,12 @@ free RAM (2 GB per worker when known) and the Windows limit of 61. Processes rat
   materials and start points (`kn5.write_streamed`). All materials of the `.mtl` have fixed numbers.
 - The materials and their textures (`make_obj.write_mtl`) are made in a thread beside the scenery's processes, which read
   nothing it makes.
+- The scenery runs no more tiles at once than free RAM holds (`parallel.budgeted`): each tile reports its process's
+  peak memory (Linux VmHWM, Windows PeakPagefileUsage), which raises the need per tile from its start (2 GB, with HD
+  ground `make_obj.SCENERY_HD_GB` 3.6 GB: up to 3.55 GB measured on a mountain road). A tile that runs out of memory
+  (`MemoryError`) runs again with half as many at once; a worker killed for memory (`BrokenProcessPool`) gets the
+  unfinished tiles a new pool of half the size, down to one. Each tile writes its part beside its name and takes the
+  name only when complete, so a failed attempt never mixes into its repeat.
 - Windows locks a cache file for a moment while another process replaces it: `parallel.retry_locked`.
 - Processes are not recycled (`max_tasks_per_child` hangs under Python 3.12, CPython gh-115634).
 - Each pool worker watches its parent's process sentinel and exits if that process dies, even while waiting for work.
