@@ -478,6 +478,14 @@ def build(points, width, name, title=None, log=print, clean=False, area=None, pr
                       circuit_timing, ai_corrections, ai_margins)
 
 
+def _log_blocked_sources(log):
+    """One line per OpenStreetMap source skipped for now (osmtags.blocked): the workers then skip it quietly."""
+    import osmtags
+    for sub, until in osmtags.blocked(os.path.join(ROOT, "cache", "mapdata", "raw")):
+        log(f"{osmtags.SOURCES[sub]}: missing until {time.strftime('%H:%M', time.localtime(until))} "
+            f"(data.openstreetmap.us did not answer at its last try)")
+
+
 def _build(points, width, name, title, log, clean, area, progress, cache_gb, upto, line, kind="route", circuit_timing=None, ai_corrections=None, ai_margins=None):
     """build, its processes sharing their plans."""
     progress = progress or (lambda phase, done, total: None)
@@ -488,6 +496,7 @@ def _build(points, width, name, title, log, clean, area, progress, cache_gb, upt
     log(f"Parked cars: {'on' if options['parked_cars'] else 'off'}")
     log(f"Tree minimum spacing: {options['tree_spacing_m']:g} m")
     log(f"Auto-Stitch: {'on' if options['auto_stitch'] else 'off'}")
+    _log_blocked_sources(log)
     points = [(lat, wrap_lon(lon)) for lat, lon in points or ()]
     kind = "area" if area else kind
     circuit = kind == "circuit"

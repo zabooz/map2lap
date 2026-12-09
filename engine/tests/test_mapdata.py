@@ -1137,5 +1137,51 @@ class CliTest(Sources, SmallBlocks, unittest.TestCase):
         self.assertIn("mapdata:", err.getvalue())
 
 
+class SourceWarningTest(unittest.TestCase):
+    """An optional OSM source failing: one warning per process, source and error, not one per cell and layer (a
+    Windows build logged the same line for every tile and worker); a source marked unreachable says nothing in the
+    workers, the build said it once at its start (generator: osmtags.blocked)."""
+
+    def setUp(self):
+        mapdata._warned.clear()
+        self.addCleanup(mapdata._warned.clear)
+        from types import SimpleNamespace
+        self.md = object.__new__(mapdata.MapData)
+        self.md.fetcher, self.md._lock, self.md.raw_dir = object(), threading.Lock(), "unused"
+        self.keys = [SimpleNamespace(bounds=lambda k=k: (k, 0.0, k + 0.1, 0.1)) for k in range(10)]
+
+    def failing(self, error):
+        from unittest.mock import Mock
+        self.md._pois = mock.Mock(boxes=Mock(side_effect=error))
+        self.md._settlements = mock.Mock(area=Mock(side_effect=error))
+        self.md.osmtags = mock.Mock(cell=Mock(side_effect=error))
+
+    def test_a_failing_source_warns_once(self):
+        self.failing(rangeread.RangeError("https://data.openstreetmap.us/layercake/pois.parquet: HTTP 500"))
+        with self.assertLogs("earthd.mapdata", "WARNING") as cm:
+            for key in self.keys:
+                for what in ("churches", "castles"):
+                    self.assertEqual(self.md.pois(key, what), [])
+        self.assertEqual(len(cm.output), 1, cm.output)
+
+    def test_each_source_warns_once(self):
+        self.failing(rangeread.RangeError("https://data.openstreetmap.us/layercake/x.parquet: HTTP 500"))
+        with self.assertLogs("earthd.mapdata", "WARNING") as cm:
+            for key in self.keys:
+                self.md.pois(key, "churches")
+                self.md.settlements(key)
+                self.assertIsNone(self.md._osm_cell(key, "demand"))
+        self.assertEqual(len(cm.output), 3, cm.output)
+
+    def test_a_source_marked_unreachable_is_quiet_in_the_workers(self):
+        import osmtags
+        self.failing(osmtags.Unreachable("https://data.openstreetmap.us/layercake/pois.parquet: unreachable at the last try"))
+        with self.assertNoLogs("earthd.mapdata", "WARNING"):
+            for key in self.keys:
+                self.assertEqual(self.md.pois(key, "churches"), [])
+                self.assertEqual(self.md.settlements(key), [])
+                self.assertIsNone(self.md._osm_cell(key, "demand"))
+
+
 if __name__ == "__main__":
     unittest.main()

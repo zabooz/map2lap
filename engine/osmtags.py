@@ -87,6 +87,30 @@ ONEWAY_YES = ("yes", "1", "-1", "true")
 RACEWAY_COLUMNS = ("id", "highway", "name", "surface", "width", "lanes", "layer", "bridge", "tunnel", "oneway")
 
 
+class Unreachable(rangeread.RangeError):
+    """The source failed at its last try, less than RETRY_S ago (the marker): skipped without a request."""
+
+
+SOURCES = {"osmtags": "OpenStreetMap road details (lanes, widths, raceways)",     # (each OsmTags' sub: what a
+           "pois": "OpenStreetMap places (churches, castles, shop signs)",       # build lacks while it is marked)
+           "settlements": "town signs"}
+
+
+def _marked_until(raw_dir, sub):
+    """When the unreachable marker of source sub stops skipping it (epoch s), or None: none or expired."""
+    try:
+        until = os.path.getmtime(os.path.join(raw_dir, sub, "unreachable")) + RETRY_S
+    except OSError:
+        return None
+    return until if until > time.time() else None
+
+
+def blocked(raw_dir):
+    """[(sub, until epoch s)] of the sources of SOURCES marked unreachable now: a build says so once at its start,
+    its workers then skip them quietly (mapdata)."""
+    return [(sub, until) for sub in SOURCES if (until := _marked_until(raw_dir, sub)) is not None]
+
+
 def _local(error):
     """Whether error is this process's own short state (_LOCAL, an open breaker, a slot or rate refused before any
     answer) rather than the host failing (offline, an HTTP error, no ETag). Pure."""
@@ -131,12 +155,8 @@ class OsmTags:
                 etag = None
             if etag is None:
                 down = os.path.join(self.raw_dir, self.sub, "unreachable")
-                try:
-                    recent = time.time() - os.path.getmtime(down) < RETRY_S
-                except OSError:
-                    recent = False
-                if recent:
-                    raise rangeread.RangeError(f"{self.url}: unreachable at the last try")
+                if _marked_until(self.raw_dir, self.sub) is not None:
+                    raise Unreachable(f"{self.url}: unreachable at the last try")
                 try:
                     r = self.fetcher.get(self.url, kind=kind, headers={"Range": "bytes=0-15"})
                     etag = r.headers.get("etag", "").strip()

@@ -137,5 +137,38 @@ class MarkerTest(unittest.TestCase):
             self.assertFalse(Path(folder, 'osmtags', 'unreachable').exists())
 
 
+
+class BlockedTest(unittest.TestCase):
+    """A fresh marker: the source is skipped without a request, as osmtags.Unreachable, until RETRY_S after it."""
+
+    def marked(self, folder, sub, age_s):
+        down = Path(folder, sub, 'unreachable')
+        down.parent.mkdir(parents=True, exist_ok=True)
+        down.touch()
+        when = time.time() - age_s
+        os.utime(down, (when, when))
+        return when
+
+    def test_a_fresh_marker_raises_unreachable_without_a_request(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.marked(folder, 'osmtags', 60)
+            fetcher = Mock()
+            with self.assertRaises(osmtags.Unreachable):
+                osmtags.OsmTags(folder, fetcher).version()
+            fetcher.get.assert_not_called()
+
+    def test_blocked_names_each_marked_source_and_until_when(self):
+        with tempfile.TemporaryDirectory() as folder:
+            when = self.marked(folder, 'pois', 60)
+            self.marked(folder, 'osmtags', osmtags.RETRY_S + 60)        # (expired)
+            got = osmtags.blocked(folder)
+            self.assertEqual([sub for sub, _ in got], ['pois'])
+            self.assertAlmostEqual(got[0][1], when + osmtags.RETRY_S, delta=1)
+
+    def test_nothing_blocked_without_markers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(osmtags.blocked(folder), [])
+
+
 if __name__ == '__main__':
     unittest.main()

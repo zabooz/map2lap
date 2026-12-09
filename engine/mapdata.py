@@ -80,6 +80,19 @@ import staging
 import xproc
 
 log = logging.getLogger("earthd.mapdata")
+_warned = set()             # (source, error type, text) already warned of in this process (_warn_once)
+_warned_lock = threading.Lock()
+
+
+def _warn_once(source, error, fmt, *args):
+    """log.warning(fmt, *args) the first time this process sees error from source: a source down fails every cell
+    and layer alike, and each line repeated once per tile and worker buried the build's log."""
+    seen = (source, type(error).__name__, str(error))
+    with _warned_lock:
+        if seen in _warned:
+            return
+        _warned.add(seen)
+    log.warning(fmt + " (further cells not reported)", *args)
 
 LAYER_THREADS = 4               # layers of a cell built at once (each fetches through the shared limits)
 OSM_THREADS = 8                 # cells whose OpenStreetMap tags are read at once (alongside their Overture roads)
@@ -477,13 +490,16 @@ class MapData:
                 raise
             log.warning("mapdata: OSM road tags of %s: the host is busy (%s); the roads go on without them", key, kind)
             return None
+        except osmtags.Unreachable:     # (the build said so at its start: osmtags.blocked)
+            return None
         except Exception as e:          # optional: the roads go on with their guesses
-            log.warning("mapdata: OSM road tags of %s: %s: %s", key, type(e).__name__, e)
+            _warn_once("osmtags", e, "mapdata: OSM road tags of %s: %s: %s", key, type(e).__name__, e)
             return None
 
     def pois(self, key, what, kind="demand"):
         """[(lon0, lat0, lon1, lat1, *values)] of the OpenStreetMap POIs of pois.WHAT[what] in map cell key (pois.py);
         none when the source fails (the map's own data alone)."""
+        import osmtags
         import pois
         if self.fetcher is None:
             return []
@@ -492,13 +508,16 @@ class MapData:
                 if getattr(self, "_pois", None) is None:
                     self._pois = pois.Pois(self.raw_dir, self.fetcher)
             return self._pois.boxes(key.bounds(), what, kind)
+        except osmtags.Unreachable:     # (the build said so at its start: osmtags.blocked)
+            return []
         except Exception as e:          # optional detail
-            log.warning("mapdata: %s of %s: %s: %s", what, key, type(e).__name__, e)
+            _warn_once("pois", e, "mapdata: %s of %s: %s: %s", what, key, type(e).__name__, e)
             return []
 
     def settlements(self, key, kind="demand"):
         """[(lon, lat, place, name)] of the OpenStreetMap places in map cell key (settlements.py); none when the
         source fails (no town signs there)."""
+        import osmtags
         import settlements
         if self.fetcher is None:
             return []
@@ -507,8 +526,10 @@ class MapData:
                 if getattr(self, "_settlements", None) is None:
                     self._settlements = settlements.Settlements(self.raw_dir, self.fetcher)
             return self._settlements.area(key.bounds(), kind)
+        except osmtags.Unreachable:     # (the build said so at its start: osmtags.blocked)
+            return []
         except Exception as e:          # optional scenery
-            log.warning("mapdata: places of %s: %s: %s", key, type(e).__name__, e)
+            _warn_once("settlements", e, "mapdata: places of %s: %s: %s", key, type(e).__name__, e)
             return []
 
     @staticmethod
