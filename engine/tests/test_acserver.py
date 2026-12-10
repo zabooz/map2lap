@@ -47,6 +47,13 @@ class Config(unittest.TestCase):
                 self.assertEqual(cfg["WEATHER_0"]["BASE_TEMPERATURE_ROAD"], "7")
                 self.assertNotRegex(text, r"(?m)^TIME=0$")
 
+    def test_temperatures_below_zero_reach_ac_as_zero(self):
+        # acServer sends whole degrees unsigned: air -5 and road -2 reached AC as 251 and 254 °C (2026-12-10)
+        for air, road, sent in [(-5, -2, ("0", "0")), (-5, 3, ("0", "3")), (2, -1, ("2", "-2"))]:
+            with self.subTest(air=air, road=road):
+                weather = ini(acserver.server_cfg("waiting", {**SETUP, "ambient": air, "road": road}, "pw", PORTS))["WEATHER_0"]
+                self.assertEqual((weather["BASE_TEMPERATURE_AMBIENT"], weather["BASE_TEMPERATURE_ROAD"]), sent)
+
     def test_waiting_and_free_are_a_day_long_practice(self):
         for phase in ("waiting", "free"):
             cfg = ini(acserver.server_cfg(phase, SETUP, "s3cret-pass", PORTS))

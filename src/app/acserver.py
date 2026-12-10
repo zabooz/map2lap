@@ -59,12 +59,15 @@ def server_cfg(phase, setup, password, ports, admin_password=""):
         session = _section("RACE", {"NAME": "Race", "LAPS": setup["laps"] or 1, "WAIT_TIME": RACE_WAIT_S, "IS_OPEN": 1})
     else:
         session = _section("PRACTICE", {"NAME": "Practice", "TIME": DAY_MIN, "IS_OPEN": 1})
+    # acServer sends whole degrees unsigned: air -5 and road -2 reached AC as 251 and 254 °C (tested 2026-12-10).
+    # Below zero is sent as 0, as the Rust race server does.
+    air, road = max(0, setup["ambient"]), max(0, setup["road"])
     return (_section("SERVER", server) + session
             + _section("DYNAMIC_TRACK", {"SESSION_START": 95, "RANDOMNESS": 0, "SESSION_TRANSFER": 100, "LAP_GAIN": 10})
             + _section("WEATHER_0", {
-                "GRAPHICS": setup["graphics"], "BASE_TEMPERATURE_AMBIENT": f"{setup['ambient']:g}",
+                "GRAPHICS": setup["graphics"], "BASE_TEMPERATURE_AMBIENT": f"{air:g}",
                 # acServer adds this to the air's: air 20 with ROAD=26 gave a 46 °C road (tested 2026-12-09)
-                "BASE_TEMPERATURE_ROAD": f"{setup['road'] - setup['ambient']:g}",
+                "BASE_TEMPERATURE_ROAD": f"{road - air:g}",
                 "VARIATION_AMBIENT": 0, "VARIATION_ROAD": 0}))
 
 
