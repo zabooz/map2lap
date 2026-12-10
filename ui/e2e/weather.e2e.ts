@@ -1,6 +1,33 @@
 import {expect, openEditor, scene, startDriving, test} from "./fixtures";
 import {deleteTree} from "./edit-helpers";
 
+for (const name of ["ground_far_-2_1", "ground_far_6_1_-2", "far"]) test(`distant terrain ${name} follows the selected season`, async ({page}) => {
+  await page.route("**/api/editor/alpha/index", async route => {
+    const response = await route.fetch(), data = await response.json();
+    const far = data.meshes.find((mesh: {name: string}) => mesh.name.startsWith("nocol_far_"));
+    data.materials[far.material].name = name;
+    data.start.pos = [0, -3, 300]; // Centre the camera on the green distant mesh beyond the corridor.
+    await route.fulfill({response, json: data});
+  });
+  await openEditor(page);
+  await page.getByRole("tab", {name: "Properties", exact: true}).click();
+  const season = page.getByRole("combobox", {name: "Season", exact: true});
+  const view = (await scene(page).boundingBox())!;
+  const sample = () => page.screenshot({clip: {x: Math.floor(view.x + view.width / 2),
+    y: Math.floor(view.y + view.height / 2), width: 5, height: 5}});
+  const summer = await sample();
+  await season.selectOption("autumn");
+  await expect.poll(async () => (await sample()).equals(summer)).toBe(false);
+  const autumn = await sample();
+  await season.selectOption("winter");
+  await expect.poll(async () => {
+    const winter = await sample();
+    return !winter.equals(autumn) && !winter.equals(summer);
+  }).toBe(true);
+  await season.selectOption("summer");
+  await expect.poll(async () => (await sample()).equals(summer)).toBe(true);
+});
+
 test("roof snow covers red tiles in winter and restores their colour in summer", async ({page, backend}) => {
   await backend.post("/__test/rebuild", {name: "alpha", title: "Alpha Test", trees: false, roof_material: "rtl_00_1"});
   await openEditor(page);

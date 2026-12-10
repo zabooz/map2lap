@@ -38,6 +38,7 @@ and adds snow to upper surfaces in the Editor. Broadleaf, birch and larch retain
 branches added inside the crowns; baobab uses its existing branches. Evergreen and tropical foliage stays in place.
 Snow weather always uses Winter scenery, temporarily disabling the Season selector while retaining the previous choice.
 The season changes the Editor immediately and applies to AC on the next Play, without Save or a track rebuild.
+Autumn and winter apply to the corridor and the distant view, including areas coloured by the fallback elevation palette.
 Ground season effects also cover replacement Library textures, including the saved regional ground copies.
 Dedicated generated roof materials also receive winter snow, independently of their texture colour. The Editor fades
 coverage on steep slopes and leaves vertical edges and undersides clear; roofs retain their original colour in autumn.

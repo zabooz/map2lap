@@ -79,7 +79,7 @@ local function collect()
     local name = meshes:name(i)
     local region = name:match('^nocol_ground_m2l_region_(%d+)_')
     if not meshes:isPhysicsOnlyMesh(i) and (name:match('^1GRASS_ground_') or name:match('^1GRAVEL_ground_')
-        or (region and not roadRegions[region])
+        or name:match('^nocol_far_') or (region and not roadRegions[region])
         or roofKinds[(meshes:materialName(i) or ''):match('^([^_]+)_')]) then
       local batch = batchFor(meshes:at(i))
       if batch then result[#result + 1] = batch end

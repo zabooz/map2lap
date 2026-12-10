@@ -505,7 +505,9 @@ export class TrackTextures {
     if (!this.sourceMaterials.has(k)) this.sourceMaterials.set(k, d.source ?? d);
     const m: GroundMaterial = isGroundTile(d.name) || d.splat ? classicGround(d, b) : new THREE.MeshLambertMaterial({color: new THREE.Color(b, b, b)});
     const roof = isRoofMaterial(d.name);
-    const seasonal = roof || isGroundTile(d.name) || !!d.splat || !!d.dual_layer;
+    // farview writes textured squares and uses the "far" palette where a square's texture is unavailable.
+    const distant = d.name.startsWith("ground_far_") || d.name === "far";
+    const seasonal = roof || distant || isGroundTile(d.name) || !!d.splat || !!d.dual_layer;
     if (seasonal) bindSeason(m, this.season, false, false, false, roof);
     if (d.alpha_ref > 0) m.alphaTest = d.alpha_ref;
     if (d.blend) {

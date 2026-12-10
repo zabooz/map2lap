@@ -13,7 +13,7 @@ SEASONS = ('spring', 'summer', 'autumn', 'winter')
 # On dense slopes the last partial upload then draws shrubs using stale tree positions and sizes.
 TREE_BATCH_SIZE = 1000
 # Saved paints hide the source ground and draw tracknative's non-colliding region copies instead.
-GROUND_MESHES = '1ROAD_ground_?, 1GRASS_ground_?, 1GRAVEL_ground_?, nocol_ground_m2l_?'
+GROUND_MESHES = '1ROAD_ground_?, 1GRASS_ground_?, 1GRAVEL_ground_?, nocol_ground_m2l_?, nocol_far_?'
 # Dedicated roof texture families only; office glass and concrete walls must not receive roof snow.
 # Keep the Editor's isRoofMaterial selector in scene/seasons.ts in step with this list.
 ROOF_KINDS = ('rsl', 'rsh', 'rme', 'rfl', 'fbc', 'veg', 'pol', 'sol', 'tha', 'rgl', 'grv', 'bit', 'rtl', 'cop')

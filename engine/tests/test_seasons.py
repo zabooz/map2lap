@@ -147,10 +147,10 @@ class SeasonTest(unittest.TestCase):
         original = treefx.base_model(name)[1]
         return [treebranches.extend(name, lod, mesh, original[0], treefx) for lod, mesh in enumerate(original)]
 
-    def test_seasons_cover_generated_and_saved_painted_ground_only(self):
+    def test_seasons_cover_corridor_distant_and_saved_painted_ground(self):
         from app.tracknative import PREFIX
         ground = ['1ROAD_ground_0_0', '1GRASS_ground_-2_3', '1GRAVEL_ground_16_-9',
-                  f'{PREFIX}region_42_3_0']
+                  f'{PREFIX}region_42_3_0', 'nocol_far_3_-1_2', 'nocol_far_6_4_-3_1']
         other = ['nocol_house_0', '1ROAD_deck_0', 'nocol_tree_0', 'imported_model']
         for season in seasons.SEASONS:
             adjustments = seasons.config(season).decode().split('[MATERIAL_ADJUSTMENT_...]')[1:]
