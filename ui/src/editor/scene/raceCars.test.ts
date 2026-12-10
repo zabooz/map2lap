@@ -164,3 +164,54 @@ test("returning to the same livery keeps the new race's geometry after the disca
   await new Promise(resolve => setTimeout(resolve, 0));
   expect(cars.group.children[0].children[0].name).toBe("fresh");
 });
+
+test("installed wheels roll by distance and steer with their uprights through a bend", async () => {
+  const labels = {append() {}, ownerDocument: {createElement: () => ({style: {}, dataset: {}})}} as unknown as HTMLElement;
+  const asset = new THREE.Group();
+  for (const [name, radius, z] of [["LF", .25, -1.5], ["LR", .4, 1.5]] as const) {
+    const wheel = new THREE.Group();
+    wheel.name = "WHEEL_" + name;
+    wheel.position.z = z;
+    wheel.userData.wheelRadius = radius;
+    asset.add(wheel);
+  }
+  const upright = new THREE.Group();
+  upright.name = "SUSP_LF";
+  asset.add(upright);
+  const cars = new RaceCars(labels, new LiveTrail(), async () => asset);
+  cars.follow("free");
+  cars.setGrid([{slot: 0, model: "sport", skin: ""}]);
+  const camera = new THREE.PerspectiveCamera();
+  const navigation = new Navigation(camera, () => undefined, () => {});
+  function move(x: number, z: number, heading = 90) {
+    cars.update({cars: [{slot: 0, heading_deg: heading, position: [x, 0, z]} as LiveCar]});
+    cars.frame(camera, navigation);
+  }
+  move(100, 0);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const parts = cars.group.children[0].children[0].children;
+  for (const part of parts) expect(part.rotation.x).toBeCloseTo(0);
+  move(100.5, 0);
+  expect(parts[0].rotation.x).toBeCloseTo(-2);
+  expect(parts[1].rotation.x).toBeCloseTo(-1.25);
+  move(100.5, 0);
+  move(100.5, 3);
+  expect(parts[0].rotation.x).toBeCloseTo(-2);
+  move(100, 3);
+  expect(parts[0].rotation.x).toBeCloseTo(0);
+  expect(parts[2].rotation.x).toBeCloseTo(0);
+  expect(asset.children[0].rotation.x).toBe(0);
+
+  // The right-hand bend has radius 10 m. Its front wheel steers by atan(wheelbase / radius).
+  const arc = Math.PI / 18;
+  move(100 + 10 * Math.sin(arc), 3 + 10 * (1 - Math.cos(arc)), 100);
+  expect(parts[0].rotation.y).toBeCloseTo(-Math.atan(3 / 10), 3);
+  expect(parts[1].rotation.y).toBe(0);
+  expect(parts[2].rotation.y).toBeCloseTo(parts[0].rotation.y);
+  expect(parts[2].rotation.x).toBeCloseTo(0);
+  move(100, 3, 90); // Reversing along the same arc keeps the same steering lock.
+  expect(parts[0].rotation.y).toBeCloseTo(-Math.atan(3 / 10), 3);
+  move(101, 3, 90);
+  expect(parts[0].rotation.y).toBeCloseTo(0);
+  expect(asset.children[0].rotation.y).toBe(0);
+});

@@ -1,4 +1,4 @@
-"""Static spectator cars from the local AC installation. Geometry is shared by every skin."""
+"""Spectator cars from the local AC installation. Geometry is shared by every skin."""
 import configparser
 import functools
 import io
@@ -18,6 +18,8 @@ PREFIX = "/api/multiplayer/car/"
 IMAGE_SUFFIXES = {".dds", ".png", ".jpg", ".jpeg", ".tga", ".bmp"}
 LOD_B = re.compile(r"(?:lod.?b|grb|_b|lod_?0*1)\.kn5$", re.I)
 OTHER_LOD = re.compile(r"(?:lod.?[b-d]|gr[b-d]|_[b-d]|lod_?0*[1-3])\.kn5$", re.I)
+HUB = re.compile(r"(WHEEL|DISC|SUSP)_(LF|RF|LR|RR)\d*$")
+GEOMETRY_VERSION = "wheels-1-"
 # Several full-size DDS decodes at once compete with the track for memory during grid preload.
 _decode_slots = threading.BoundedSemaphore(2)
 
@@ -72,13 +74,21 @@ def _header(path, revision):
         return images, kn5._materials(r)
 
 
-def _parts(node, parent, groups):
-    """Bake the active static exterior into per-material batches in preview coordinates."""
+def _parts(node, parent, groups, pivots, corner=None, upright=False):
+    """Collect exterior meshes by material and moving assembly in preview coordinates."""
     name = node.name.upper()
-    if not node.active or "BLUR" in name or name in ("COCKPIT_HR", "STEER_HR") or name.startswith("LIGHT_BEAM"):
+    # KN5 can start with the blurred rim active. The spectator animates the sharp rim itself.
+    sharp_rim = corner and name == f"RIM_{corner}"
+    if (not node.active and not sharp_rim) or "BLUR" in name or name in ("COCKPIT_HR", "STEER_HR") or name.startswith("LIGHT_BEAM"):
         return
     if node.cls == 1:
         parent = np.asarray(node.matrix).reshape(4, 4) @ parent
+        hub = HUB.fullmatch(name)
+        if hub and (corner is None or hub[1] == "SUSP" or upright and hub[1] == "WHEEL"):
+            kind, corner = hub.groups()
+            upright = kind == "SUSP"
+            if kind == "WHEEL":
+                pivots[corner] = parent[3, :3].copy()
     elif node.visible and node.renderable and len(node.indices):
         linear = parent[:3, :3]
         pos = node.vertices["pos"] @ linear + parent[3, :3]
@@ -87,27 +97,38 @@ def _parts(node, parent, groups):
         indices = node.indices.reshape(-1, 3)
         if np.linalg.det(linear) < 0:
             indices = indices[:, ::-1]
-        groups.setdefault(node.material, []).append((np.column_stack((pos, normal, node.vertices["uv"])), indices))
+        groups.setdefault((corner, upright, node.material), []).append((np.column_stack((pos, normal, node.vertices["uv"])), indices))
     for child in node.children:
-        _parts(child, parent, groups)
+        _parts(child, parent, groups, pivots, corner, upright)
 
 
 @functools.lru_cache(maxsize=24)
 def _geometry(path, revision):
     """Indexed interleaved B-model batches with the tyre plane at local y=0."""
     model = kn5.read(path, bind_pose=True)
-    groups = {}
-    _parts(model["root"], np.diag([-1., 1., -1., 1.]), groups)
+    groups, pivots = {}, {}
+    _parts(model["root"], np.diag([-1., 1., -1., 1.]), groups, pivots)
     if not groups:
         raise ValueError("Empty car exterior")
     ground = min(v[:, 1].min() for group in groups.values() for v, _ in group)
+    wheels = {}
+    for corner, pivot in pivots.items():
+        # The outer tyre sets the rolling radius about the hub's lateral axle.
+        radius = max((np.hypot(v[:, 1] - pivot[1], v[:, 2] - pivot[2]).max()
+                      for (side, upright, _), group in groups.items() if side == corner and not upright
+                      for v, _ in group), default=0.)
+        if radius > 0:
+            wheels[corner] = dict(corner=corner, pivot=(pivot - [0., ground, 0.]).tolist(), radius=float(radius))
     description, body = [], []
-    for material, group in groups.items():
+    for (corner, upright, material), group in groups.items():
         vertices = np.concatenate([v for v, _ in group]).astype("<f4")
         vertices[:, 1] -= ground
         offsets = np.cumsum([0] + [len(v) for v, _ in group[:-1]])
         indices = np.concatenate([ix.astype("<u4") + int(offset) for (_, ix), offset in zip(group, offsets)])
-        description.append(dict(material=material, vertices=len(vertices), indices=indices.size))
+        part = dict(material=material, vertices=len(vertices), indices=indices.size)
+        if corner in wheels and (not upright or corner.endswith("F")):
+            part["upright" if upright else "wheel"] = wheels[corner]
+        description.append(part)
         body.extend([vertices.tobytes(), indices.astype("<u4").tobytes()])
     header = json.dumps(description, separators=(",", ":")).encode()
     header += b" " * (-len(header) % 4)
@@ -154,7 +175,7 @@ def manifest(ac, model, skin):
                        r=lod_rev if tex in local else base_rev)
         cutoff = next((a for k, a, *_ in mat.props if k == "ksAlphaRef"), .5) if mat.alpha_tested else 0
         descriptors.append(dict(map=url, blend=bool(mat.blend), cutoff=cutoff))
-    return dict(geometry=_url(model, "geometry", r=lod_rev), materials=descriptors)
+    return dict(geometry=_url(model, "geometry", r=GEOMETRY_VERSION + lod_rev), materials=descriptors)
 
 
 @functools.lru_cache(maxsize=192)
@@ -180,7 +201,7 @@ def serve(ac, url):
     if action == "appearance":
         return manifest(ac, model, params.get("skin", "")), "application/json"
     main, medium = _lods(root)
-    if action == "geometry" and _stamp(medium) == params["r"]:
+    if action == "geometry" and GEOMETRY_VERSION + _stamp(medium) == params["r"]:
         return _geometry(medium, params["r"]), "application/octet-stream"
     if action != "image":
         raise FileNotFoundError(action)

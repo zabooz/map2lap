@@ -1,12 +1,33 @@
 import * as THREE from "three";
-import type {FollowTarget, LiveRace, LiveTrail} from "../../components/liveRace";
+import type {FollowTarget, LiveRace, LiveTrail, WorldPosition} from "../../components/liveRace";
 import {HALF_TRACK, HALF_WHEELBASE, RaceRoad} from "./raceRoad";
 import {RaceCarAssets} from "./raceCarAssets";
 import type {Navigation} from "./navigation";
 
 export interface SlotAppearance {slot: number; model: string; skin: string}
 
-interface CarMarker {appearance?: Promise<THREE.Group | null>; model: THREE.Group; label: HTMLSpanElement; heading: number; reportedY?: number; roadRevision: number}
+interface CarMarker {
+  appearance?: Promise<THREE.Group | null>;
+  model: THREE.Group;
+  label: HTMLSpanElement;
+  heading: number;
+  lastPose?: WorldPosition;
+  curvature: number;
+  wheels: THREE.Object3D[];
+  steering: THREE.Object3D[];
+  wheelbase: number;
+  reportedY?: number;
+  roadRevision: number;
+}
+
+/** Signed curvature between two poses, using the chord along their mean heading. Pure. */
+function turnCurvature(previous: WorldPosition, next: WorldPosition, before: number, after: number, held: number) {
+  const turn = Math.atan2(Math.sin(after - before), Math.cos(after - before));
+  const middle = before + turn / 2;
+  const chord = (next[0] - previous[0]) * Math.sin(middle) - (next[2] - previous[2]) * Math.cos(middle);
+  // Below a centimetre, position jitter or sideways slip gives no reliable turning radius.
+  return Math.abs(chord) < .01 ? held : 2 * Math.sin(turn / 2) / chord;
+}
 
 /** A compact car silhouette in AC metres. Its nose points towards north (negative Z) at zero heading. */
 function carModel(paint: THREE.Material, glass: THREE.Material, tyre: THREE.Material) {
@@ -80,7 +101,14 @@ export class RaceCars {
   }
 
   update(race: LiveRace | null) {
-    if (race?.race_id !== this.race?.race_id) this.previousPosition = null;
+    if (race?.race_id !== this.race?.race_id) {
+      this.previousPosition = null;
+      for (const marker of this.markers.values()) {
+        marker.lastPose = undefined;
+        marker.curvature = 0;
+        marker.model.visible = false;
+      }
+    }
     this.race = race;
     const present = new Set<number>();
     for (const car of race?.cars ?? []) {
@@ -88,7 +116,8 @@ export class RaceCars {
       present.add(car.slot);
       let marker = this.markers.get(car.slot);
       if (!marker) {
-        marker = {model: this.template.clone(), label: this.labels.ownerDocument.createElement("span"), heading: 0, roadRevision: -1};
+        marker = {model: this.template.clone(), label: this.labels.ownerDocument.createElement("span"), heading: 0, roadRevision: -1,
+          curvature: 0, wheels: [], steering: [], wheelbase: 2 * HALF_WHEELBASE};
         marker.model.visible = false;
         marker.label.hidden = true;
         this.group.add(marker.model);
@@ -102,11 +131,19 @@ export class RaceCars {
       const appearance = key ? this.appearances.get(key) : undefined;
       if (marker.appearance !== appearance) {
         marker.appearance = appearance;
+        marker.wheels = [];
+        marker.steering = [];
         marker.model.clear().add(...this.template.clone().children);
         const current = marker;
         void appearance?.then(asset => {
           if (asset && current.appearance === appearance && this.markers.get(car.slot) === current) {
-            current.model.clear().add(asset.clone());
+            const clone = asset.clone();
+            current.model.clear().add(clone);
+            current.wheels = clone.children.filter(part => part.userData.wheelRadius > 0);
+            current.steering = clone.children.filter(part => /^(?:WHEEL|SUSP)_[LR]F$/.test(part.name));
+            const front = current.wheels.find(part => part.name.endsWith("F"));
+            const rear = current.wheels.find(part => part.name.endsWith("R"));
+            current.wheelbase = front && rear ? Math.abs(front.position.z - rear.position.z) : 2 * HALF_WHEELBASE;
             this.changed = true;
           }
         });
@@ -116,8 +153,11 @@ export class RaceCars {
       if (car.heading_deg != null) {
         const heading = THREE.MathUtils.degToRad(car.heading_deg);
         if (marker.heading !== heading) marker.roadRevision = -1;
+        if (marker.lastPose)
+          marker.curvature = turnCurvature(marker.lastPose, car.position, marker.heading, heading, marker.curvature);
+        marker.lastPose = car.position;
         marker.heading = heading;
-      }
+      } else marker.lastPose = undefined;
     }
     for (const [slot, marker] of this.markers) {
       if (present.has(slot)) continue;
@@ -141,12 +181,19 @@ export class RaceCars {
       if (!at) continue;
       const model = marker.model, p = model.position;
       if (p.x !== at[0] || marker.reportedY !== at[1] || p.z !== at[2] || marker.roadRevision !== this.road.revision) {
+        const travel = model.visible ? (at[0] - p.x) * Math.sin(marker.heading) - (at[2] - p.z) * Math.cos(marker.heading) : 0;
         marker.reportedY = at[1];
         p.set(...at);
         this.road.align(p, marker.heading, model.rotation);
+        const distance = travel / Math.cos(model.rotation.x);
+        for (const wheel of marker.wheels)
+          wheel.rotation.x = (wheel.rotation.x - distance / wheel.userData.wheelRadius) % (2 * Math.PI);
         marker.roadRevision = this.road.revision;
         changed = true;
       }
+      // A spin or a slide can imply a tighter arc than the steering rack can make.
+      const steer = THREE.MathUtils.clamp(-Math.atan(marker.wheelbase * marker.curvature), -Math.PI / 4, Math.PI / 4);
+      for (const hub of marker.steering) if (hub.rotation.y !== steer) hub.rotation.y = steer;
       model.visible = true;
       if (car.slot === this.target || (this.target === "leader" && car.place < place)) {
         followed = model;

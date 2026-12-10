@@ -46,6 +46,40 @@ class RaceAssetsTest(unittest.TestCase):
             (root / "medium.kn5").rename(root / "car_b_lod_b.kn5")
             self.assertIn("source=main", assets.manifest(ac, "car_b", "")["materials"][0]["map"])
 
+    def test_wheel_restores_its_stationary_rim_and_separates_its_upright(self):
+        with tempfile.TemporaryDirectory() as ac:
+            root = make_car(ac)
+            path = root / "medium.kn5"
+            data = kn5.read(path)
+            face = data["root"].children[0].children[0]
+            face.vertices = face.vertices.copy()
+            face.vertices["pos"] = [(0, -.3, 0), (0, .3, 0), (0, 0, .3)]
+            identity = np.eye(4).flatten()
+            pose = np.eye(4)
+            pose[3, :3] = [.7, .3, 1.2]
+            def group(name, active, children):
+                return kn5.Node(1, name, active, matrix=identity, children=children)
+            wheel = group("WHEEL_LF", 1, [group("TYRE_LF", 1, [face]), group("RIM_LF", 0, [face]),
+                                         group("RIM_BLUR_LF", 1, [face, face]), group("DAMAGE", 0, [face])])
+            wheel.matrix = pose.flatten()
+            suspension = group("SUSP_LF", 1, [face])
+            suspension.matrix = pose.flatten()
+            data["root"].children = [wheel, suspension]
+            kn5.write(path, [], data["materials"], data["root"])
+            info = assets.manifest(ac, "sport", "")
+            raw, _ = assets.serve(ac, info["geometry"])
+            size, = struct.unpack_from("<I", raw)
+            parts = json.loads(raw[4:4+size])
+            rotating = [p for p in parts if p.get("wheel")]
+            self.assertEqual(len(rotating), 1)
+            self.assertEqual(rotating[0]["indices"], 6)
+            self.assertEqual(rotating[0]["wheel"]["corner"], "LF")
+            np.testing.assert_allclose(rotating[0]["wheel"]["pivot"], [-.7, .3, -1.2], atol=1e-6)
+            self.assertAlmostEqual(rotating[0]["wheel"]["radius"], .3, places=5)
+            upright, = [p for p in parts if p.get("upright")]
+            self.assertEqual(upright["indices"], 3)
+            self.assertEqual(upright["upright"], rotating[0]["wheel"])
+
     def test_skins_share_b_geometry_and_resolve_case_insensitive_overrides(self):
         with tempfile.TemporaryDirectory() as ac:
             make_car(ac)

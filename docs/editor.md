@@ -44,7 +44,10 @@ During grid countdown or a late join, the 3D view fetches the race's slot/model/
 the site. The generator reads exterior LOD B and the assigned diffuse skin from local AC content. It bakes the KN5
 node transforms, batches solid parts by material and shares geometry and texture URLs across slots. A player with an
 empty skin uses AC's first installed skin. A missing model keeps its compact marker. The position stream is independent
-of these local assets; changing races releases the scene's GPU resources.
+of these local assets. Changing races releases the scene's GPU resources.
+The preview uses each wheel's sharp rim, hub and tyre radius from the model. The wheels roll by signed distance
+travelled. The front wheels and their brake uprights steer from the change in heading over that distance and the
+model's wheelbase. Steering holds at rest. Both animations use the existing position stream.
 Both views use the same live stream. In 3D the reported AC height selects the road level at a bridge or tunnel.
 The wheel samples set the displayed height, pitch and bank so the tyres meet the road while retaining the reported
 horizontal position and compass heading. Three wheel contacts suffice at an edge. With fewer contacts the model stays

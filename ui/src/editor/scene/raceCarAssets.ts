@@ -3,15 +3,16 @@ import {fetchBytes, fetchJson} from "./requests";
 import {oneByOne} from "./taskQueue";
 import {makeTexture} from "./texture";
 
-interface Batch {material: number; vertices: number; indices: number}
+interface Wheel {corner: string; pivot: [number, number, number]; radius: number}
+interface Batch {material: number; vertices: number; indices: number; wheel?: Wheel; upright?: Wheel}
 interface Appearance {geometry: string; materials: {map: string | null; blend: boolean; cutoff: number}[]}
 
-/** One interleaved geometry per visible KN5 material, in metres with the nose along negative Z. */
+/** One interleaved geometry per KN5 material and moving assembly, in metres with the nose along negative Z. */
 function batches(bytes: ArrayBuffer) {
   const size = new DataView(bytes).getUint32(0, true);
   const parts: Batch[] = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 4, size)));
   let offset = 4 + size;
-  return parts.map(({material, vertices, indices}) => {
+  return parts.map(({material, vertices, indices, wheel, upright}) => {
     const geometry = new THREE.BufferGeometry();
     const data = new THREE.InterleavedBuffer(new Float32Array(bytes, offset, vertices * 8), 8);
     geometry.setAttribute("position", new THREE.InterleavedBufferAttribute(data, 3, 0));
@@ -20,7 +21,7 @@ function batches(bytes: ArrayBuffer) {
     offset += vertices * 32;
     geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(bytes, offset, indices), 1));
     offset += indices * 4;
-    return {geometry, material};
+    return {geometry, material, wheel, upright};
   });
 }
 
@@ -49,7 +50,8 @@ export class RaceCarAssets {
     const parts = await shared(this.geometry, info.geometry, async () => batches(await fetchBytes(info.geometry, signal)));
     signal.throwIfAborted();
     const group = new THREE.Group();
-    await Promise.all(parts.map(async ({geometry, material}) => {
+    const paints = new Map<number, THREE.Material>();
+    await Promise.all([...new Set(parts.map(p => p.material))].map(async material => {
       const {map, blend, cutoff} = info.materials[material];
       const texture = map && await shared(this.textures, map, () => this.imageTurn(async () => {
         const bytes = await fetchBytes(map, signal);
@@ -59,8 +61,31 @@ export class RaceCarAssets {
       const paint = new THREE.MeshStandardMaterial({map: texture || null, color: texture ? 0xffffff : 0x888888,
         roughness: 0.6, transparent: blend, depthWrite: !blend, alphaTest: cutoff});
       this.materials.add(paint);
-      group.add(new THREE.Mesh(geometry, paint));
+      paints.set(material, paint);
     }));
+    signal.throwIfAborted();
+    const hubs = new Map<string, THREE.Group>();
+    for (const {geometry, material, wheel, upright} of parts) {
+      const mesh = new THREE.Mesh(geometry, paints.get(material));
+      const axle = wheel ?? upright;
+      if (!axle) {
+        group.add(mesh);
+        continue;
+      }
+      const name = (wheel ? "WHEEL_" : "SUSP_") + axle.corner;
+      let hub = hubs.get(name);
+      if (!hub) {
+        hub = new THREE.Group();
+        hub.name = name;
+        hub.position.fromArray(axle.pivot);
+        hub.rotation.order = "YXZ"; // Steer the axle, then roll about its own X.
+        if (wheel) hub.userData.wheelRadius = wheel.radius;
+        hubs.set(name, hub);
+        group.add(hub);
+      }
+      mesh.position.copy(hub.position).multiplyScalar(-1);
+      hub.add(mesh);
+    }
     return group;
   }
 
