@@ -98,7 +98,7 @@ build status own their errors separately.
 
 **Multiplayer session card**:
 The control at the top left of every workspace for Official qualifying, the queue countdown, race entry and lobby membership.
-It expands on hover or activation and opens automatically when the grid closes.
+It shows lobby occupancy and readiness, expands to list the drivers, and opens automatically when the Official grid closes.
 
 **Inspector**:
 The fixed-width right panel with Selection, Properties and Details tabs. Selection stays pinned; separate Under pointer

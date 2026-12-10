@@ -1,7 +1,7 @@
 import {BRIEF_TOAST_MS, type Posted} from "./toastStore";
 
 /** The own lobby as far as its start shows: open (phase not closed) and listed by the site (reachable). */
-type Start = {phase: "closed" | "waiting" | "race" | "free"; reachable: boolean};
+type Start = Pick<import("./SelfHosted").Hosting, "phase" | "reachable">;
 
 export const LOBBY_TOAST = "lobby-start";
 const starting = (hosting: Start | undefined) => !!hosting && hosting.phase !== "closed" && !hosting.reachable;

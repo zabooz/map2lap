@@ -33,6 +33,8 @@ class MultiplayerTest(unittest.TestCase):
             self.assertEqual(view["join"]["conditions"]["season"], "autumn")
             self.assertEqual(view["conditions"]["kind"], "dry")
             multiplayer.prepare(path, ticket, "skin")
+            self.assertTrue(multiplayer.pending(path, password=ticket["password"]))
+            self.assertFalse(multiplayer.pending(path, password="earlier-session"))
             ini = configparser.ConfigParser()
             ini.read(path)
             self.assertEqual(ini["LIGHTING"]["__MAP2LAP_SEASON"], "autumn")
@@ -40,13 +42,37 @@ class MultiplayerTest(unittest.TestCase):
             self.assertEqual(ini["TEMPERATURE"]["AMBIENT"], "9")
             self.assertEqual(ini["WIND"]["DIRECTION_DEG"], "270")
             multiplayer.restore(path)
+            self.assertFalse(multiplayer.pending(path, password=ticket["password"]))
             self.assertEqual(path.read_bytes(), b"[TEMPERATURE]\nAMBIENT=40\n")
+
+    def test_online_config_matches_lobby_timing_after_an_offline_race(self):
+        cases = [({"session": "practice"}, "1", None),
+                 ({"session": "race", "laps": 5}, "3", "5"), ({"kind": "area"}, "1", None),
+                 ({"kind": "route"}, "3", "1"), ({}, "3", "1")]
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "race.ini"
+            original = b"[RACE]\nRACE_LAPS=8\n"
+            path.write_bytes(original)
+            for entry, session_type, laps in cases:
+                with self.subTest(entry=entry):
+                    ticket = dict(track="track", car="car", name="Driver", host="localhost", port=9701, password="pw")
+                    multiplayer.prepare(path, {**ticket, **entry}, "skin")
+                    try:
+                        ini = configparser.ConfigParser()
+                        ini.read(path)
+                        self.assertEqual(ini["SESSION_0"]["TYPE"], session_type)
+                        self.assertEqual(ini["SESSION_0"].get("LAPS"), laps)
+                        self.assertEqual(ini["RACE"].get("RACE_LAPS"), laps)
+                    finally:
+                        multiplayer.restore(path)
+                    self.assertEqual(path.read_bytes(), original)
 
     def test_the_registration_state_reaches_the_page(self):
         with tempfile.TemporaryDirectory() as root:
-            draft = dict(track="m2l_other", track_version=1, cars=["bmw"], registration="open", scheduled_ms=None)
+            draft = dict(track="m2l_other", track_version=1, cars=["bmw"], registration="open", scheduled_ms=None, registration_ms=480_000)
             view = multiplayer.player_view(draft, Path(root), "Driver")
             self.assertEqual(view["registration"], "open")
+            self.assertEqual(view["registration_ms"], 480_000)
 
     def test_live_cars_stand_on_the_map_around_the_track_anchor(self):
         car = dict(slot=0, place=1, name="Lea", kind="player", heading_deg=90.0, progress_m=300.0,

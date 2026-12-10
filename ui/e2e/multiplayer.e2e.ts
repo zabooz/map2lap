@@ -7,33 +7,49 @@ test("a driver can give up their place in the open queue", async ({page}) => {
   await page.goto("/");
   await page.getByTestId("nav-multiplayer").click();
   await card(page).hover();
+  await expect(card(page).getByText("Next race", {exact: true})).toBeVisible({timeout: 3000});
   await card(page).getByRole("button", {name:"Install race track"}).click();
   await expect(page.getByRole("button", {name:"Test dice"})).toHaveCount(0);
-  await page.getByRole("button", {name:"Qualifying"}).click();
+  await card(page).getByRole("button", {name:"Qualifying"}).click();
   await page.getByRole("button", {name:"Roll dice"}).click();
   await page.getByRole("button", {name:"Done"}).click();
   await page.getByRole("region", {name:"Multiplayer session"}).hover();
-  await page.getByRole("button", {name:"Leave queue"}).click();
+  await card(page).getByRole("button", {name:"Leave queue"}).click();
   await expect(page.getByText("No players entered yet.")).toBeVisible();
-  await expect(page.getByText("Out of this round. You can enter the next race.")).toBeVisible();
+  for (const surface of [card(page), page.getByTestId("workspace-panel")]) {
+    const out = surface.getByRole("button", {name: "Out this round", exact: true});
+    await expect(out).toBeVisible();
+    await expect(out).toBeDisabled();
+  }
 });
 
 test("install, roll once, then launch the assigned AC session without an admin or visible password", async ({page, backend}) => {
   await page.goto("/");
   await page.getByRole("button", {name: "Multiplayer", exact: true}).click();
   const controls = page.getByTestId("workspace-panel");
+  await expect(controls.getByRole("region", {name: "Race track"}).getByText("Next race", {exact: true})).toBeVisible({timeout: 3000});
   await expect(controls.getByText("Registration closes in")).toBeVisible();
   await expect(page.locator(".leaflet-container")).toBeVisible();
-  await card(page).hover();
-  await card(page).getByRole("button", {name: "Install race track"}).click();
-  await page.getByRole("button", {name: "Qualifying"}).click();
+  const car = controls.getByRole("combobox", {name: "Car", exact: true});
+  await expect(car).toBeVisible({timeout: 3000});
+  await car.selectOption("car_b");
+  await controls.getByRole("button", {name: "Install race track"}).click();
+  const qualifying = controls.getByRole("button", {name: "Qualifying"});
+  await expect(qualifying).toBeVisible();
+  const startingGrid = controls.getByRole("region", {name: "Starting grid"});
+  await expect(startingGrid.getByText("Roll", {exact: true})).toBeVisible({timeout: 3000});
+  await expect(startingGrid.getByText(/\d+ \/ \d+ players/)).toHaveCount(0);
+  const grid = (await startingGrid.boundingBox())!;
+  const button = (await qualifying.boundingBox())!;
+  expect(button.y).toBeGreaterThanOrEqual(grid.y + grid.height);
+  expect((await car.boundingBox())!.y).toBeGreaterThanOrEqual(button.y + button.height);
+  await qualifying.click();
   const dialog = page.getByRole("dialog", {name: "Qualifying"});
   await expect(dialog.getByText("Roll: -", {exact: true})).toBeVisible();
   await expect(dialog.getByText("Starting place: -", {exact: true})).toBeVisible();
   await dialog.getByRole("button", {name: "Cancel"}).click();
   await expect(dialog).toBeHidden();
-  await card(page).hover();
-  await page.getByRole("button", {name: "Qualifying"}).click();
+  await controls.getByRole("button", {name: "Qualifying"}).click();
   await dialog.getByRole("button", {name: "Roll dice"}).click();
   await expect(dialog.getByRole("button", {name: "Cancel"})).toBeDisabled();
   await expect(dialog.getByText("Starting place: 1", {exact: true})).toBeVisible({timeout: 10_000});
@@ -41,13 +57,14 @@ test("install, roll once, then launch the assigned AC session without an admin o
   await dialog.getByRole("button", {name: "Done"}).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole("region", {name: "Multiplayer session"})).toContainText("Queued");
+  await expect(controls.getByText(/^Starting place /)).toHaveCount(0);
   await backend.post("/__test/close-grid");
-  await expect(card(page).getByText("Starting place 3")).toBeVisible({timeout: 10_000});
+  await expect(controls.getByText(/Assigned car/)).toBeVisible({timeout: 10_000});
   expect(JSON.stringify(await (await page.request.get("/api/multiplayer")).json())).not.toContain("private-e2e-ticket");
-  await page.getByRole("button", {name:"Join in Assetto Corsa"}).click();
-  await expect.poll(backend.calls).toContainEqual(["online","203.0.113.42","m2l_delta","car_a"]);
+  await controls.getByRole("button", {name:"Join in Assetto Corsa"}).click();
+  await expect.poll(backend.calls).toContainEqual(["online","203.0.113.42","m2l_delta","car_b"]);
   await expect.poll(backend.calls).toContainEqual(["race weather","2","autumn",true]);
-  await expect(page.getByText("Assetto Corsa launched")).toBeVisible();
+  await expect(controls.getByText("Assetto Corsa launched")).toBeVisible();
   await backend.post("/__test/ac-running", {running:false});
 });
 
@@ -157,7 +174,7 @@ test("a reconnect notice preserves a valid Join and the countdown still closes i
   });
   await page.goto("/");
   await page.getByTestId("nav-multiplayer").click();
-  const join = page.getByRole("button", {name: "Join in Assetto Corsa"});
+  const join = page.getByTestId("workspace-panel").getByRole("button", {name: "Join in Assetto Corsa"});
   const notice = page.getByText("Race service unavailable. Reconnecting…");
   await expect(join).toBeEnabled();
   await expect(notice).toBeHidden();
@@ -207,6 +224,7 @@ test("the queue countdown expands before a ticket arrives, and the ticket unlock
   await page.goto("/");
   const session = card(page);
   await expect(session.getByRole("button", {name: /Queued/})).toHaveAttribute("aria-expanded", "false");
+  await expect(session.getByText("Waiting for the current race to finish.")).toHaveCount(0, {timeout: 2000});
   phase = "closing";
   await expect(session.getByRole("button", {name: /Queued.*0:0/})).toBeVisible();
   await expect(session.getByRole("button", {name: "Join in Assetto Corsa"})).toBeDisabled({timeout: 5000});
@@ -224,4 +242,43 @@ test("qualifying errors appear in the notification stack from the Editor", async
   await page.getByRole("button", {name: "Roll dice"}).click();
   await expect(page.getByRole("dialog", {name: "Qualifying"})).toBeHidden();
   await expect(page.getByRole("alert")).toContainText("Grid just closed.");
+});
+
+test("the two race countdowns change color in opposite directions, including in the session card", async ({page}) => {
+  let left = 60_000, ticket = false;
+  await page.route("**/api/multiplayer", async route => {
+    const response = await route.fetch();
+    const grid = await response.json();
+    const end = grid.server_time_ms + left;
+    const current = {race_id: "r1", phase: "waiting", start_at_ms: end, countdown_ms: 60_000, track: grid.track};
+    await route.fulfill({response, json: {...grid, installed: true, scheduled_ms: end, registration_ms: 60_000,
+      current, entry: ticket ? null : {roll: 35, name: "Driver", car: "car_a"},
+      join: ticket ? {...current, slot: 1, car: "car_a", car_installed: true, installed: true} : null}});
+  });
+  await page.goto("/");
+  await page.getByTestId("nav-multiplayer").click();
+  const next = page.getByTestId("workspace-panel").getByText("Registration closes in", {exact: true}).locator("+ dd");
+  const green = page.getByLabel("Race details").getByText("Green in", {exact: true}).locator("+ dd");
+  const badge = card(page).getByRole("button", {name: /Multiplayer session:/}).getByText(/\d+:\d+/);
+  // Canvas resolves both theme variables and CSS color interpolation to the displayed sRGB channels.
+  const color = (clock: typeof next) => clock.evaluate(el => {
+    const ctx = document.createElement("canvas").getContext("2d")!;
+    ctx.fillStyle = getComputedStyle(el).color;
+    ctx.fillRect(0, 0, 1, 1);
+    const [red, green] = ctx.getImageData(0, 0, 1, 1).data;
+    return red - green;
+  });
+  await expect.poll(() => color(next)).toBeLessThan(0);
+  await expect.poll(() => color(green)).toBeGreaterThan(0);
+  await expect.poll(() => color(badge)).toBeLessThan(0);
+  const early = await color(next);
+  left = 30_000;
+  await expect.poll(() => color(next)).toBeGreaterThan(early + 10);
+  const middle = await color(next);
+  left = 2_500;
+  await expect.poll(() => color(next)).toBeGreaterThan(middle + 10);
+  await expect.poll(() => color(badge)).toBeGreaterThan(0);
+  await expect.poll(() => color(green)).toBeLessThan(0);
+  ticket = true;
+  await expect.poll(() => color(badge)).toBeLessThan(0);
 });

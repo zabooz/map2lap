@@ -1,3 +1,5 @@
 .controls { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--sidebar-section-gap); }
+.entry { display: grid; gap: 10px; }
+.entry p { margin: 0; overflow-wrap: anywhere; }
 .label { display: grid; gap: 4px; font-size: var(--sidebar-label, 13px); }
 .label select { width: 100%; height: 38px; }

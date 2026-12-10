@@ -18,8 +18,8 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const sky = {light: "Clear", medium: "Partly cloudy", heavy: "Overcast"};
 const intensity = {light: "Light", medium: "Moderate", heavy: "Heavy"};
 
-export function RaceTrackPanel({race, local, stage, clockLabel, clock}: {
-  race: RaceFacts; local?: Track; stage: string; clockLabel: string; clock: string;
+export function RaceTrackPanel({race, local, stage, clockLabel, clock, clockColor}: {
+  race: RaceFacts; local?: Track; stage: string; clockLabel: string; clock: string; clockColor?: string;
 }) {
   const installed = local?.name === race.track && (race.track_version == null || local.official?.version === race.track_version) ? local : undefined;
   const info = race.track_info;
@@ -39,7 +39,7 @@ export function RaceTrackPanel({race, local, stage, clockLabel, clock}: {
           length != null && length > 0 && <div><dt>Length</dt><dd>{fmtSize({length_m:length, area_m:null})}</dd></div>}
         {installed?.tiles != null && <div><dt>Tiles</dt><dd>{installed.tiles}</dd></div>}
         {installed?.kn5_bytes != null && <div><dt>Track file</dt><dd>{fmtBytes(installed.kn5_bytes)}</dd></div>}
-        <div><dt>{clockLabel}</dt><dd>{clock}</dd></div>
+        <div><dt>{clockLabel}</dt><dd style={{color: clockColor}}>{clock}</dd></div>
         <div className={styles.record}><dt>Track record</dt><dd>{race.record ? <>{fmtLap(race.record.total_ms)}
           <small>by {race.record.name}</small></> : "No time yet"}</dd></div>
       </dl>
@@ -54,15 +54,11 @@ export function RaceTrackPanel({race, local, stage, clockLabel, clock}: {
   </section>;
 }
 
-/** The starting grid with each driver's roll: the frozen one, or the next one as it stands (the AI with their rolls in
- * the places players leave; a player who rolls takes the place of the AI with the lowest). `players` of `capacity`
- * have entered the next one. */
-export function RaceGridPanel({rows, frozen, players, capacity}: {
-  rows: GridPlace[]; frozen: boolean; players: number; capacity: number;
-}) {
+/** The next starting grid includes the AI drivers and their rolls. */
+export function RaceGridPanel({rows}: {rows: GridPlace[]}) {
   return <section className={card.card} aria-label="Starting grid"><div className={card.content}>
     <div className={card.top}><h2 className={card.title}>Starting grid</h2>
-      <span className={card.time}>{frozen ? `${rows.length} slots` : `${players} / ${capacity} players`}</span></div>
+      <span className={card.time}>Roll</span></div>
     {rows.length ? <ol className={styles.list}>{rows.map(row => <li key={row.position} value={row.position}>
       <span className={styles.place}>{row.position}</span><span>{row.name}{row.kind === "ai" && <small> AI</small>}</span>
       <span className={styles.gap} title="Roll">{row.roll}</span>

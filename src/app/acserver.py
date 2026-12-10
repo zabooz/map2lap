@@ -2,7 +2,7 @@
 
 Map2Lap writes the config under its own folder (out/lobby), never into <AC>/server/cfg, and restarts acServer per
 lobby phase: "waiting" (players gather; nobody has the password), "race" (one race, then back to waiting) and "free"
-(an area's free driving). Facts tested with acServer 1.15 on Linux (2026-12-09): a track needs only
+(practice). Facts tested with acServer 1.15 on Linux (2026-12-09): a track needs only
 server/content/tracks/<t>/data/surfaces.ini; a practice with TIME=0 crashes it, so waiting and free driving are a
 day-long practice; WAIT_TIME counts from the race session's start; MAX_CLIENTS is not checked against the track's
 start places (the app caps it).
@@ -24,7 +24,7 @@ log = logging.getLogger(__name__)
 PORTS = {"tcp": 9600, "udp": 9600, "http": 8081}
 PHASES = ("waiting", "race", "free")
 DAY_MIN = 1440          # a practice that outlasts any lobby (TIME=0 crashes acServer)
-RACE_WAIT_S = 120       # from the race session's start to green: every player's AC must have loaded the track
+RACE_WAIT_S = 45        # Shared loading time from the server session start to green, including AC startup.
 # After the winner's finish the others have this long; a route's last cars may be minutes behind.
 RACE_OVER_S = 300
 # acServer answered /INFO within milliseconds on Linux (2026-12-09); a slow Windows PC or a virus scan of the first

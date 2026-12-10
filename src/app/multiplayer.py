@@ -152,7 +152,7 @@ def has_car(ac, model):
 def player_view(value, ac, name):
     """Enrich public grid data with local content availability. Never expose a join secret."""
     result = {k: value.get(k) for k in ("round_id", "track", "track_version", "cars", "grid_size",
-                                         "registration", "scheduled_ms", "server_time_ms", "entries", "entry", "preparing", "removed",
+                                         "registration", "registration_ms", "scheduled_ms", "server_time_ms", "entries", "entry", "preparing", "removed",
                                          "track_info", "record", "conditions", "car_names",
                                          "starting_grid", "current")}
     result.update(driver=name, installed=installed(ac, value["track"], value["track_version"]),
@@ -169,8 +169,16 @@ def _backup(path):
     return path.with_name(path.name + ".map2lap-join")
 
 
-def pending(path):
-    return _backup(path).is_file()
+def pending(path, *, password=None):
+    """Whether AC's launch is being prepared or played, optionally for this lobby session's password."""
+    backup = _backup(path)
+    if password is None:
+        return backup.is_file()
+    try:
+        saved = json.loads(backup.read_bytes())
+    except FileNotFoundError:
+        return False
+    return saved["secret"] == hashlib.sha256(password.encode()).hexdigest()
 
 
 def _write(path, data):
@@ -209,7 +217,17 @@ def prepare(path, ticket, skin, *, effects=True):
             ini.add_section("RACE")
         ini["RACE"].update(TRACK=ticket["track"], CONFIG_TRACK="", MODEL=ticket["car"], MODEL_CONFIG="", SKIN=skin, CARS="1")
         ini["CAR_0"] = dict(MODEL="-", SKIN=skin, DRIVER_NAME=ticket["name"])
-        ini["SESSION_0"] = dict(NAME="Race", TYPE="3", LAPS="1", SPAWN_SET="START")
+        session = ticket.get("session", "practice" if ticket.get("kind") == "area" else "race")
+        if session == "race":
+            laps = str(ticket.get("laps") or 1)
+            ini["SESSION_0"] = dict(NAME="Race", TYPE="3", LAPS=laps, SPAWN_SET="START")
+            # The A–B green clock checks both lap counts, including the previous offline race's.
+            ini["RACE"]["RACE_LAPS"] = laps
+        elif session == "practice":
+            ini.remove_option("RACE", "RACE_LAPS")
+            ini["SESSION_0"] = dict(NAME="Practice", TYPE="1", SPAWN_SET="PIT")
+        else:
+            raise Refused("The lobby returned an unknown session.")
         weather.apply_session(ini, weather.parse(ticket.get("conditions") or {}))
         ini["LIGHTING"]["__MAP2LAP_WEATHER_EFFECTS"] = str(int(effects))
         ini["REMOTE"] = dict(ACTIVE="1", SERVER_IP=ticket["host"], SERVER_PORT=str(ticket["port"]),

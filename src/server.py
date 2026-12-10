@@ -730,7 +730,7 @@ hosting = lobby.Hosting(feed=feed)
 member_lock = threading.RLock()
 progress_lock = threading.Lock()
 progress_worker, last_progress = None, (None, float("-inf"))
-lobby_member = {"id": None, "state": None, "checksum": None, "track": None}   # state: building, ready, failed
+lobby_member = {"id": None, "state": None, "checksum": None, "track": None}   # state: checking, building, ready, failed
 LOBBY_ID = re.compile(r"[0-9a-f-]{36}")
 JOIN_REASONS = {"version": "The host uses another Map2Lap version: both need the same to build the same track",
                 "data": "The host built on other map data (a newer Overture release or OSM tags): the host should "
@@ -757,7 +757,7 @@ def lobby_overview():
                 continue
             ui = _track_ui(Path(ac, "content", "tracks", t["name"]))
             tracks.append({"name": t["name"], "title": t.get("title"), "kind": t["kind"], "built": t.get("built"),
-                           "places": lobbyfresh.lobby_places(ui),
+                           "places": lobbyfresh.lobby_places(ui), "sessions": lobby.sessions(t["kind"], ui),
                            "reason": lobbyfresh.hostable(t, ui, time.time(), current)})
     snapshot = feed.snapshot()
     lobbies = [{**item, "members": len(item["members"])} for item in snapshot["lobbies"] or ()]
@@ -832,7 +832,9 @@ def session_lobbies(snapshot):
         _build_progress(view["id"])
         build_failed = (lobby_member["id"] == view["id"] and lobby_member["state"] == "failed"
                         and lobby_member.get("reason") == "build")
-        cards.append({**{k: view.get(k) for k in ("id", "title", "you", "car", "kind", "starts")},
+        cards.append({**{k: view.get(k) for k in ("id", "title", "you", "car", "kind", "session", "starts", "slots")},
+                      "members": [{k: m.get(k) for k in ("name", "state", "progress", "reason", "host")}
+                                  for m in view["members"]],
                       "build_error": "Your build differs from the host's track." if build_failed else None,
                       "can_drive": sitefeed.fresh(snapshot, topic) and bool(view.get("ticket"))})
     return cards
@@ -847,6 +849,10 @@ def lobby_view(lobby_id):
         if sitefeed.fresh(snapshot, "lobbies") and sitefeed.fresh(snapshot, "lobby"):
             raise multiplayer.Refused("No such lobby.", 404)
         raise multiplayer.Refused("Lobby service unavailable. Reconnecting…", 503)
+    if own and own.get("you") == "member" and lobby_member["id"] is None and _own_lobby(snapshot, lobby_id, current=True):
+        with member_lock:
+            if lobby_member["id"] is None:
+                _check_joined_track(lobby_id, own)
     if own and own.get("you"):
         _build_progress(lobby_id)
     return {**{k: v for k, v in view.items() if k not in ("ticket", "info")},
@@ -854,11 +860,45 @@ def lobby_view(lobby_id):
             "member": dict(lobby_member) if lobby_member["id"] == lobby_id else None}
 
 
+def _matching_lobby_track(folder, expected):
+    """Whether the installed KN5 and driving surfaces in folder match the host's checksum."""
+    try:
+        return bool(expected and any(folder.glob("*.kn5")) and lobbydigest.driving_checksum(folder) == expected)
+    except (OSError, ValueError, struct.error):
+        return False
+
+
+def _check_joined_track(lobby_id, view):
+    """Adopt the joined membership. Verify an existing track once and report readiness without starting a build."""
+    if lobby_member["id"] == lobby_id and lobby_member["state"] in ("building", "ready"):
+        return
+    track = view.get("track")
+    ac = settings.ac_path()
+    folder = Path(ac, "content", "tracks", track) if ac and multiplayer._FOLDER.fullmatch(track or "") else None
+    if folder and folder.is_dir() and not view.get("info"):
+        # A restored membership comes from the stream, which omits private build information.
+        view = multiplayer.site_get(f"lobbies/{lobby_id}")
+        if view.get("you") != "member" or view.get("track") != track:
+            return
+    expected = (view.get("info") or {}).get("checksum")
+    lobby_member.update(id=lobby_id, state="checking", reason=None, track=track, checksum=expected)
+    try:
+        if folder and _matching_lobby_track(folder, expected):
+            reason = lobbyfresh.join_check(view, lobbyfresh.current_data(True))
+            if reason:
+                _member_state(lobby_id, "failed", reason=reason)
+            else:
+                _member_state(lobby_id, "ready")
+    finally:
+        if lobby_member["state"] == "checking":
+            lobby_member["state"] = None
+
+
 def lobby_join(lobby_id, password):
-    """Join once and remember membership as soon as the site has acknowledged it."""
+    """Join the lobby and report an already installed matching track as ready."""
     view = lobby.request(f"{lobby_id}/join", {"name": multiplayer.driver(Path(race_ini())), "password": password})
-    if lobby_member["id"] != lobby_id:
-        lobby_member.update(id=lobby_id, state=None, checksum=None, track=None)
+    if view.get("you") == "member":
+        _check_joined_track(lobby_id, view)
     return {k: v for k, v in view.items() if k not in ("ticket", "info")}
 
 
@@ -881,7 +921,7 @@ def lobby_build(lobby_id):
     folder = Path(ac, "content", "tracks", track)
     lobby_member.update(id=lobby_id, checksum=expected, track=track)
     if folder.exists():
-        if list(folder.glob("*.kn5")) and lobbydigest.driving_checksum(folder) == expected:
+        if _matching_lobby_track(folder, expected):
             _member_state(lobby_id, "ready")
             return dict(lobby_member)
         raise multiplayer.Refused(f"You have another track named {track}. Rename or delete it to join this lobby.")
@@ -910,7 +950,7 @@ def lobby_check(lobby_id):
     if state in ("running", "stopping"):
         raise multiplayer.Refused("The track is still being built.")
     folder = Path(settings.ac_path() or "", "content", "tracks", lobby_member["track"])
-    same = state == "done" and list(folder.glob("*.kn5")) and lobbydigest.driving_checksum(folder) == lobby_member["checksum"]
+    same = state == "done" and _matching_lobby_track(folder, lobby_member["checksum"])
     if same:
         _member_state(lobby_id, "ready")
     else:
@@ -939,6 +979,8 @@ def lobby_drive(lobby_id):
         if not multiplayer.has_car(ac, ticket["car"]):
             raise multiplayer.Refused("The lobby's car is not installed.")
         _launch_remote(ac, ticket)
+        if view.get("you") == "host":
+            hosting.driver_launched(lobby_id, ticket["password"], Path(race_ini()))
         return {"ok": True}
     finally:
         play_lock.release()
@@ -974,6 +1016,8 @@ def lobby_host(body):
             raise multiplayer.Refused(error)
     options = {"car": car, "laps": laps or 3, "sun_angle": sun_angle(clock), "weather": conditions, "slots": slots,
                "lobby_password": password, "name": multiplayer.driver(Path(race_ini()))}
+    if "session" in body:
+        options["session"] = body["session"]
     return hosting.open(ac, Path(ac, "content", "tracks", name), options)
 
 

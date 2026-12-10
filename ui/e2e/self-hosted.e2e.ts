@@ -11,6 +11,9 @@ test("hosting a fresh track opens the lobby, and Start drives the host on its ow
   const host = page.getByRole("region", {name: "Host a lobby"});
   await host.getByLabel("Track").selectOption("beta");
   await expect(host.getByText("Built over a day ago")).toHaveCount(0);
+  const modes = host.getByRole("combobox", {name: "Session", exact: true});
+  await expect(modes.getByRole("option")).toHaveText(["Race", "Practice"], {timeout: 3000});
+  await modes.selectOption("practice");
   await host.getByLabel("Places").selectOption("4");
   await host.getByRole("button", {name: "Open lobby"}).click();
   await expect(host.getByText("Lobby open")).toBeVisible();
@@ -20,8 +23,23 @@ test("hosting a fresh track opens the lobby, and Start drives the host on its ow
   await expect(toast).toContainText("Lobby started", {timeout: 5_000});
   await expect(toast).toHaveCount(0, {timeout: 10_000});
   await expect(page.getByRole("table", {name: "Lobbies"}).getByText("Beta Test")).toBeVisible();
+  await expect(page.getByRole("region", {name: "Lobby", exact: true})).toContainText("Practice");
   await host.getByRole("button", {name: "Start"}).click();
+  await expect.poll(backend.calls).toContainEqual(["acserver", "free", "beta", 4]);
   await expect.poll(backend.calls, {timeout: 15_000}).toContainEqual(["online", "127.0.0.1", "beta", "car_a"]);
+  await expect.poll(backend.calls).toContainEqual(["online session", "1"]);
+  const row = page.getByRole("row").filter({hasText: "Beta Test"});
+  await expect(row).toContainText("started");
+  await backend.post("/__test/lobby-member", {name: "Lea", state: "ready"});
+  await backend.post("/__test/ac-running", {running: false});
+  await backend.post("/__test/lobby-tick");
+  await expect(row).not.toContainText("started", {timeout: 5000});
+  await expect(row).toBeVisible();
+  const lobby = page.getByRole("region", {name: "Lobby", exact: true});
+  await expect(lobby.getByRole("listitem").filter({hasText: "Lea"})).toContainText("Ready");
+  await host.getByRole("button", {name: "Start"}).click();
+  await expect(row).toContainText("started");
+  await expect.poll(async () => (await backend.calls()).filter(call => call[0] === "online").length).toBe(2);
   await backend.post("/__test/ac-running", {running: false});
   await host.getByRole("button", {name: "Close lobby"}).click();
   await expect(host.getByRole("button", {name: "Open lobby"})).toBeVisible();
@@ -47,11 +65,61 @@ test("join a lobby, build its track, get the tick, and drive when the host start
   await details.getByRole("button", {name: "Build track"}).click();
   await expect(details.getByText(/Building/)).toBeVisible();
   await expect(details.getByText("Ready ✓")).toBeVisible({timeout: 30_000});
+  await details.getByRole("button", {name: "Leave", exact: true}).click();
+  await list.getByText("Remote Ring").click();
+  await details.getByRole("button", {name: "Join lobby"}).click();
+  await expect(details.getByText("Ready ✓")).toBeVisible({timeout: 5000});
+  await expect(details.getByRole("button", {name: "Build track"})).toHaveCount(0);
+  expect((await backend.calls()).filter(call => call[0] === "build" && call[1] === "m2l_remote")).toHaveLength(1);
+  const summary = page.getByRole("button", {name: /^Multiplayer session: In lobby · Remote Ring/});
+  await expect(summary).toContainText("2/8 players · 2 ready");
   expect(JSON.stringify(await (await page.request.get("/api/lobby")).json())).not.toContain("remote-secret");
   await backend.post("/__test/lobby-start");
   await expect.poll(backend.calls, {timeout: 15_000}).toContainEqual(["online", "203.0.113.77", "m2l_remote", "car_a"]);
   await backend.post("/__test/ac-running", {running: false});
   await expect(details.getByText("Zoe")).toBeVisible();
+});
+
+for (const mode of ["practice", "race"] as const) {
+  test(`late join in ${mode} keeps the lobby visible and launches on the appropriate start`, async ({page, backend}) => {
+    await backend.post("/__test/lobby-start", {session: mode});
+    await openSelfHosted(page);
+    const row = page.getByRole("row").filter({hasText: "Remote Ring"});
+    await expect(row).toContainText("started");
+    await row.getByRole("button", {name: "Remote Ring"}).click();
+    const lobby = page.getByRole("region", {name: "Lobby", exact: true});
+    await lobby.getByRole("button", {name: "Join lobby"}).click();
+    const card = page.getByRole("region", {name: "Multiplayer session"});
+    await expect(card).toContainText("In lobby · Remote Ring");
+    await lobby.getByRole("button", {name: "Build track"}).click();
+    await expect(card).toContainText("2/8 players · 2 ready", {timeout: 30_000});
+    if (mode === "race") {
+      expect((await backend.calls()).filter(call => call[0] === "online")).toHaveLength(0);
+      await backend.post("/__test/lobby-start");
+    }
+    await expect.poll(backend.calls).toContainEqual(["online session", mode === "race" ? "3" : "1"]);
+  });
+}
+
+test("the multiplayer card shows lobby players and announces joins and readiness outside the lobby tab", async ({page, backend}) => {
+  await openSelfHosted(page);
+  await page.getByRole("button", {name: "Open lobby"}).click();
+  const card = page.getByRole("region", {name: "Multiplayer session"});
+  const summary = card.getByRole("button", {name: /^Multiplayer session:/});
+  await expect(summary).toContainText("1/8 players · 1 ready", {timeout: 4000});
+  await page.getByTestId("nav-editor").click();
+  await backend.post("/__test/lobby-member", {name: "Lea", state: "joined"});
+  await expect(summary).toContainText("2/8 players · 1 ready");
+  const activity = page.getByRole("status").filter({hasText: "Lea joined"});
+  await expect(activity).toContainText("2/8 players · 1 ready");
+  await backend.post("/__test/lobby-member", {name: "Lea", state: "ready"});
+  await expect(summary).toContainText("2/8 players · 2 ready");
+  await expect(page.getByRole("status").filter({hasText: "Lea is ready"})).toBeVisible();
+  await summary.hover();
+  await expect(card.getByRole("listitem").filter({hasText: "Lea"})).toContainText("Ready");
+  await page.reload();
+  await expect(summary).toContainText("2/8 players · 2 ready");
+  await expect(page.getByRole("status").filter({hasText: "Lea is ready"})).toHaveCount(0);
 });
 
 test("the session card follows a host into Official and back to a joined lobby", async ({page}) => {
@@ -79,4 +147,28 @@ test("the session card follows a host into Official and back to a joined lobby",
   await expect(session).toContainText("In lobby · Remote Ring");
   await page.reload();
   await expect(session).toContainText("In lobby · Remote Ring");
+});
+
+test("host and guest lobby passwords use the standard field and focus styles", async ({page}) => {
+  await page.route("**/api/lobby/*", async route => {
+    const response = await route.fetch();
+    await route.fulfill({response, json: {...await response.json(), password: true}});
+  });
+  await openSelfHosted(page);
+  await page.getByRole("table", {name: "Lobbies"}).getByText("Remote Ring").click();
+  const host = page.getByRole("region", {name: "Host a lobby"});
+  const lobby = page.getByRole("region", {name: "Lobby", exact: true});
+  const reference = host.getByLabel("Places");
+  const fieldStyle = (field: typeof reference) => field.evaluate(el => {
+    const s = getComputedStyle(el);
+    return [s.height, s.borderRadius, s.borderColor, s.backgroundColor, s.outline, s.outlineOffset];
+  });
+  await reference.focus();
+  const expected = await fieldStyle(reference);
+  for (const panel of [host, lobby]) {
+    const password = panel.getByLabel("Lobby password");
+    await password.focus();
+    await expect(password).toHaveAttribute("type", "password");
+    expect(await fieldStyle(password)).toEqual(expected);
+  }
 });

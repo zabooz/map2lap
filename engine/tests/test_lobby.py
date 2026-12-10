@@ -234,6 +234,74 @@ class Hosting(unittest.TestCase):
         self.assertNotEqual(server.starts[-1][2], server.starts[-2][2])
         self.assertEqual(self.hosting.state()["phase"], "waiting")
 
+    def test_only_the_current_host_driver_leaving_ends_practice_or_race(self):
+        for session, active in (("practice", "free"), ("race", "race")):
+            with self.subTest(session=session):
+                self.open(session=session)
+                self.hosting.play()
+                password = self.hosting.ticket()["password"]
+                path = Path(self.tmp.name, "race.ini")
+                with mock.patch.object(lobby.multiplayer, "pending", return_value=False) as pending:
+                    self.hosting.driver_launched("other-lobby", password, path)
+                    self.hosting.driver_launched("L1", "previous-session", path)
+                    self.hosting.tick()
+                    self.assertEqual(self.hosting.state()["phase"], active)
+                    self.hosting.driver_launched("L1", password, path)
+                    pending.return_value = True
+                    self.hosting.tick()
+                    self.assertEqual(self.hosting.state()["phase"], active)
+                    pending.return_value = False
+                    self.hosting.tick()
+                    pending.assert_called_with(path, password=password)
+                self.assertEqual(self.hosting.state()["phase"], "waiting")
+                self.assertEqual(self.site.posted("L1/end")[-1], {"server_password": password})
+                self.assertEqual(self.hosting.play()["phase"], active)
+
+    def test_finished_session_retries_its_site_update_without_restarting_twice(self):
+        self.open()
+        self.hosting.play()
+        server, = Server.instances
+        password = server.starts[-1][2]
+        server.over = True
+
+        def site(path, fields=None, method=None):
+            if path == "L1/end":
+                self.hosting.site = self.site
+                raise Refused("temporarily unavailable", 503)
+            return self.site(path, fields, method)
+
+        self.hosting.site = site
+        self.hosting.tick()
+        self.assertEqual(self.hosting.state()["phase"], "waiting")
+        self.hosting.tick()
+        self.assertEqual(self.site.posted("L1/end"), [{"server_password": password}])
+        self.assertEqual([phase for phase, *_ in server.starts], ["waiting", "race", "waiting"])
+
+    def test_host_selected_session_reaches_the_server_and_players(self):
+        for session, phase in (("practice", "free"), ("race", "race")):
+            with self.subTest(session=session):
+                self.open(session=session)
+                state = self.hosting.play()
+                self.assertEqual(self.site.posted("")[-1]["session"], session)
+                self.assertEqual(self.hosting.ticket()["session"], session)
+                self.assertEqual(state["phase"], phase)
+                self.assertEqual(state["session"], session)
+                self.assertEqual(self.hosting.ticket()["laps"], 3 if session == "race" else None)
+                if session != "race":
+                    self.hosting.play()
+                    self.assertEqual(len(Server.instances[-1].starts), 2)
+
+    def test_a_route_marked_free_only_offers_practice(self):
+        self.assertEqual(lobby.sessions("route", {"run": "free"}), ("practice",))
+        self.assertEqual(lobby.sessions("route", {"run": "point-to-point"}), ("race", "practice"))
+
+    def test_an_area_refuses_timed_sessions(self):
+        self.entry["kind"] = "area"
+        for session in ("qualify", "race", "unknown"):
+            with self.subTest(session=session), self.assertRaises(Refused):
+                self.open(session=session)
+        self.assertEqual(self.site.calls, [])
+
     def test_an_area_plays_free_driving(self):
         self.entry.update(kind="area", length_m=None)
         self.open(laps=None)

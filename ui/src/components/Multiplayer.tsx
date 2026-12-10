@@ -10,7 +10,10 @@ import type {Qualified} from "./QualifyingDialog";
 import {Seg} from "./Seg";
 import {SessionCard} from "./SessionCard";
 import {multiplayerNotice, useMultiplayerNotice} from "./multiplayerNotices";
-import {SelfHosted} from "./SelfHosted";
+import {SelfHosted, type Member} from "./SelfHosted";
+import {LobbyMembers} from "./LobbyMembers";
+import {BRIEF_TOAST_MS, toasts} from "./toastStore";
+import {lobbyActivity, lobbyCount, lobbySession, type LobbySession} from "./lobbySession";
 import styles from "./Multiplayer.module.css";
 
 // (the dice need three.js: loaded with the dialog, so the tab itself stays light)
@@ -22,18 +25,19 @@ interface Frozen extends RaceFacts {race_id: string; slot: number; car: string; 
 interface Ticket extends Frozen {installed: boolean; start_at_ms: number; car_installed: boolean; name: string}
 /** The latest frozen race, for every viewer, until the next one freezes. */
 interface Current extends RaceFacts {
-  race_id: string; phase: "loading" | "waiting" | "racing" | "finished" | "failed"; start_at_ms: number | null;
+  race_id: string; phase: "loading" | "waiting" | "racing" | "finished" | "failed"; start_at_ms: number | null; countdown_ms?: number;
   /** The classification once the race server reported it; null before. */
   results?: RaceResult[] | null;
 }
 interface SessionLobby {
-  id: string; title: string; car: string; kind: string; you: "host" | "member"; starts: number; can_drive: boolean; build_error?: string | null;
+  members: Member[]; slots: number;
+  id: string; title: string; car: string; kind: string; session?: LobbySession; you: "host" | "member"; starts: number; can_drive: boolean; build_error?: string | null;
 }
 interface Grid extends Track {
   round_id: string; server_time_ms: number; grid_size: number; driver: string;
   /** The next grid's registration: open while a race runs (it closes a registration time after that race ended),
    * closing at `scheduled_ms`, closed from then until the grid freezes, paused without a schedule. */
-  registration: "open" | "closing" | "closed" | "paused"; scheduled_ms: number | null;
+  registration: "open" | "closing" | "closed" | "paused"; scheduled_ms: number | null; registration_ms?: number;
   cars: string[]; installed_cars: string[]; entries: Seat[]; entry: Seat | null; join: Ticket | null;
   car_names?: Record<string,string>;
   /** The next grid as it stands, the AI included. */
@@ -55,21 +59,36 @@ function remaining(ms: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+/** Interpolate the theme's success, warning and error colors at a fraction from green to red. Pure. */
+function countdownColor(redFraction: number) {
+  const fraction = Math.max(0, Math.min(1, redFraction));
+  const [from, to, mix] = fraction <= 0.5
+    ? ["--ok", "--warn", fraction * 200] as const
+    : ["--warn", "--error", (fraction - 0.5) * 200] as const;
+  return `color-mix(in srgb, var(${from}), var(${to}) ${mix}%)`;
+}
+
+// Use the original race desk defaults when an older service sends only the deadlines.
+const DEFAULT_REGISTRATION_MS = 5 * 60_000;
+const DEFAULT_GRID_MS = 2 * 60_000;
+
 /** The clock line of the current race's card: what it waits for, or where it stands. The green light is counted on
  * the page's clock, so the card turns to "Racing" at green, not at the next read of the grid. Pure. */
-function raceClock(race: Current, now: number): [label: string, value: string] {
+function raceClock(race: Current, now: number): [label: string, value: string, color?: string] {
   if ((race.phase === "waiting" || race.phase === "racing") && race.start_at_ms)
-    return now < race.start_at_ms ? ["Green in", remaining(race.start_at_ms - now)] : ["Status", "Racing"];
+    return now < race.start_at_ms ? ["Green in", remaining(race.start_at_ms - now),
+      countdownColor((race.start_at_ms - now) / (race.countdown_ms || DEFAULT_GRID_MS))] : ["Status", "Racing"];
   return ["Status", {loading: "Loading grid", waiting: "On the grid", racing: "Racing", finished: "Finished",
     failed: "Cancelled"}[race.phase]];
 }
 
 /** The next grid's registration line and whether players may roll or leave now: open, closing with the time left
  * (closed once the page's clock passes it, before the site's next answer), closed, paused. Pure. */
-function registrationClock(grid: Grid, now: number): {label: string; value: string; signUp: boolean} {
+function registrationClock(grid: Grid, now: number): {label: string; value: string; signUp: boolean; color?: string} {
   const closes = grid.scheduled_ms;
   if (grid.registration === "closing" && closes && closes > now)
-    return {label: "Registration closes in", value: remaining(closes - now), signUp: true};
+    return {label: "Registration closes in", value: remaining(closes - now), signUp: true,
+      color: countdownColor(1 - (closes - now) / (grid.registration_ms || DEFAULT_REGISTRATION_MS))};
   const state = grid.registration === "closing" ? "closed" : grid.registration;
   return {label: "Registration", value: {open: "Open", closed: "Closed", paused: "Paused"}[state], signUp: state === "open"};
 }
@@ -103,6 +122,7 @@ function OfficialRaces({acOk, settings, details, onTrack, localTrack, live, visi
   const [grid, setGrid] = useState<Grid | null>(null);
   const [car, setCar] = useState("");
   const [lobbies, setLobbies] = useState<SessionLobby[]>([]);
+  const lastLobbies = useRef<SessionLobby[]>([]);
   const driven = useRef(new Map<string, number>());
   const [hostError, setHostError] = useState("");
   const [offline, setOffline] = useState("");
@@ -127,9 +147,18 @@ function OfficialRaces({acOk, settings, details, onTrack, localTrack, live, visi
         feed = next.feed;
         setHostError(next.host_error || "");
         if (next.lobbies) {
+          const previous = lastLobbies.current;
+          lastLobbies.current = next.lobbies;
           setLobbies(next.lobbies);
           for (const lobby of next.lobbies) {
-            const last = driven.current.get(lobby.id) ?? (lobby.kind === "area" ? -1 : lobby.starts);
+            const before = previous.find(l => l.id === lobby.id);
+            const changes = before ? lobbyActivity(before.members, lobby.members) : [];
+            if (changes.length) {
+              const id = "lobby-activity-" + lobby.id;
+              toasts.post({id, tone: "info", title: changes.join(" · "), message: `${lobby.title} · ${lobbyCount(lobby)}`,
+                duration: BRIEF_TOAST_MS, onDismiss: () => toasts.remove(id)});
+            }
+            const last = driven.current.get(lobby.id) ?? (lobbySession(lobby) === "race" ? lobby.starts : -1);
             driven.current.set(lobby.id, last);
             if (lobby.can_drive && lobby.starts > last) {
               driven.current.set(lobby.id, lobby.starts);
@@ -190,7 +219,7 @@ function OfficialRaces({acOk, settings, details, onTrack, localTrack, live, visi
   const installError = progress?.id === track?.track.replace(/^m2l_/, "") && progress?.state === "error" ? progress.error : "";
   const blocked = working || !!offline || installing;
   const current = grid?.current;
-  const [clockLabel, clockValue] = current ? raceClock(current, now) : ["", ""];
+  const [clockLabel, clockValue, clockColor] = current ? raceClock(current, now) : ["", ""];
   const signUp = grid ? registrationClock(grid, now) : null;
 
   useMultiplayerNotice("lobby-build", "Lobby track build failed", lobbies.find(lobby => lobby.build_error)?.build_error);
@@ -199,8 +228,7 @@ function OfficialRaces({acOk, settings, details, onTrack, localTrack, live, visi
   useMultiplayerNotice("race-install", "Track installation failed", installError);
   const frozen = ticket ?? grid?.preparing;
   const queued = !!grid?.entry;
-  const untilClose = grid?.registration === "closing" && grid.scheduled_ms && grid.scheduled_ms > now
-    ? remaining(grid.scheduled_ms - now) : undefined;
+  const untilClose = grid?.registration === "closing" && signUp?.signUp ? signUp.value : undefined;
   const place = frozen?.slot ?? startingPlace(grid?.starting_grid, grid?.entry);
   const closed = grid?.registration === "closed" || (grid?.registration === "closing" && !untilClose);
   const ready = !!frozen || (queued && closed);
@@ -208,48 +236,61 @@ function OfficialRaces({acOk, settings, details, onTrack, localTrack, live, visi
     : ticket ? "Join open" : ready ? "Preparing grid" : queued ? "Queued" : "Multiplayer";
   const summary = place ? `${title} · P${place}` : title;
   const carName = (id: string) => grid?.car_names?.[id] ?? id;
+  const queueStatus = grid?.preparing || (queued && closed && !ticket) ? "Waiting for the join ticket."
+    : queued && untilClose ? <>Registration closes in <span style={{color: signUp?.color}}>{untilClose}</span></>
+    : queued && grid?.registration === "paused" ? "Registration paused." : null;
+  const cardClock = lobbies.length ? lobbyCount(lobbies[0]) : ticket ? "Green in " + remaining(ticket.start_at_ms - now)
+    : queued ? untilClose : undefined;
+  const cardClockColor = lobbies.length ? undefined : ticket
+    ? countdownColor((ticket.start_at_ms - now) / (current?.countdown_ms || DEFAULT_GRID_MS)) : signUp?.color;
+  const participation = grid && track && <>
+    <div className={shell.actions}>
+      {!acOk ? <button onClick={settings}>Set Assetto Corsa folder</button>
+        : !track.installed && !grid.preparing ? <button className={shell.primary} disabled={blocked} onClick={() =>
+          void action("install", {track: track.track, track_version: track.track_version, race_id: ticket?.race_id})}>
+          {installing ? `Installing ${progress?.total ? Math.floor(100 * progress.done / progress.total) + "%" : "…"}` : "Install race track"}</button>
+        : ticket ? <button className={shell.playAct} disabled={working || installing || !ticket.car_installed || grid.launch_pending || launched === ticket.race_id}
+          onClick={() => void action("join", {race_id: ticket.race_id})}>
+          {grid.launch_pending || launched === ticket.race_id ? "Assetto Corsa launched" : working ? "Starting…" : ticket.car_installed ? "Join in Assetto Corsa" : "Install the assigned car"}</button>
+        : ready ? <button className={shell.playAct} disabled>Join in Assetto Corsa</button>
+        : queued ? <button disabled={working || !!offline || !signUp?.signUp} onClick={() => void action("leave", {round_id: grid.round_id})}>Leave queue</button>
+        : <button className={shell.primary} disabled={grid.removed || blocked || !selected || !signUp?.signUp || grid.entries.length >= grid.grid_size}
+          onClick={() => setQualifying({round: grid, car: selected})}>
+            {grid.removed ? "Out this round" : !signUp?.signUp ? `Registration ${grid.registration === "paused" ? "paused" : "closed"}`
+              : grid.entries.length >= grid.grid_size ? "Grid full" : "Qualifying"}</button>}
+    </div>
+    {frozen ? <p>Assigned car · <strong>{carName(frozen.car)}</strong></p>
+      : <label className={styles.label}>Car<select value={selected} disabled={blocked || (queued && !signUp?.signUp)}
+          onChange={event => {
+            if (queued) void action("car", {car: event.target.value, round_id: grid.round_id});
+            else setCar(event.target.value);
+          }}>
+        {!selected && <option value="">No eligible car installed</option>}
+        {grid.cars.map(model => <option key={model} value={model} disabled={!grid.installed_cars.includes(model)}>
+          {carName(model)}{grid.installed_cars.includes(model) ? "" : " · not installed"}</option>)}</select></label>}
+    {queueStatus && <p>{queueStatus}</p>}
+  </>;
   return <>
-    {visible && (!grid ? <p>{offline ? "Check your internet connection." : "Reading the next grid…"}</p> : <>
+    {visible && (!grid ? <p>{offline ? "Check your internet connection." : "Reading the next race…"}</p> : <>
       {details && current && createPortal(<>
         <RaceTrackPanel race={current} local={localTrack} stage={running(current) ? "Current race" : "Last race"}
-          clockLabel={clockLabel} clock={clockValue} />
+          clockLabel={clockLabel} clock={clockValue} clockColor={clockColor} />
         {current.results?.length ? <RaceResultsPanel results={current.results} />
           : isOn(live) && <LiveRacePanel race={live} />}</>, details)}
-      <RaceTrackPanel race={grid} local={localTrack} stage="Next grid" clockLabel={signUp!.label} clock={signUp!.value} />
-      <RaceGridPanel rows={grid.starting_grid ?? []} frozen={false} players={grid.entries.length} capacity={grid.grid_size} />
+      <RaceTrackPanel race={grid} local={localTrack} stage="Next race" clockLabel={signUp!.label} clock={signUp!.value} clockColor={signUp!.color} />
+      <RaceGridPanel rows={grid.starting_grid ?? []} />
+      <div className={styles.entry}>{participation}</div>
     </>)}
-    {sessionHost && createPortal(<SessionCard title={summary} ready={ready} clock={queued ? untilClose : undefined}>
-      {lobbies.map(lobby => <p key={lobby.id}><strong>{lobby.you === "host" ? "Hosting" : "Joined"}</strong> · {lobby.title} · {lobby.car}</p>)}
-      {!grid || !track ? <p>{offline || "Reading the next grid…"}</p> : <>
-        <p><strong>Official</strong> · {frozen?.track_info?.title ?? track.track_info?.title ?? track.track}</p>
+    {sessionHost && createPortal(<SessionCard title={summary} ready={ready} clock={cardClock} clockColor={cardClockColor}>
+      {lobbies.map(lobby => <div key={lobby.id}>
+        <p><strong>{lobby.you === "host" ? "Hosting" : "Joined"}</strong> · {lobby.title} · {lobby.car}</p>
+        {lobbies.length > 1 && <p>{lobbyCount(lobby)}</p>}
+        <LobbyMembers members={lobby.members} />
+      </div>)}
+      {!grid || !track ? <p>{offline || "Reading the next race…"}</p> : <>
+        <p><strong>Next race</strong> · {frozen?.track_info?.title ?? track.track_info?.title ?? track.track}</p>
         {place != null && <p>Starting place <strong>{place}</strong>{grid.entry && <> · Roll {grid.entry.roll}</>}</p>}
-        {frozen ? <p>Assigned car · <strong>{carName(frozen.car)}</strong></p>
-          : <label className={styles.label}>Car<select value={selected} disabled={blocked || (queued && !signUp?.signUp)}
-              onChange={event => {
-                if (queued) void action("car", {car: event.target.value, round_id: grid.round_id});
-                else setCar(event.target.value);
-              }}>
-            {!selected && <option value="">No eligible car installed</option>}
-            {grid.cars.map(model => <option key={model} value={model} disabled={!grid.installed_cars.includes(model)}>
-              {carName(model)}{grid.installed_cars.includes(model) ? "" : " · not installed"}</option>)}</select></label>}
-        {queued && <p>{untilClose ? "Registration closes in " + untilClose : ready ? "Waiting for the join ticket." : grid.registration === "paused" ? "Registration paused." : "Waiting for the current race to finish."}</p>}
-        {grid.preparing && <p>Waiting for the join ticket.</p>}
-        <div className={shell.actions}>
-          {!acOk ? <button onClick={settings}>Set Assetto Corsa folder</button>
-            : !track.installed && !grid.preparing ? <button className={shell.primary} disabled={blocked} onClick={() =>
-              void action("install", {track: track.track, track_version: track.track_version, race_id: ticket?.race_id})}>
-              {installing ? `Installing ${progress?.total ? Math.floor(100 * progress.done / progress.total) + "%" : "…"}` : "Install race track"}</button>
-            : ticket ? <button className={shell.playAct} disabled={working || installing || !ticket.car_installed || grid.launch_pending || launched === ticket.race_id}
-              onClick={() => void action("join", {race_id: ticket.race_id})}>
-              {grid.launch_pending || launched === ticket.race_id ? "Assetto Corsa launched" : working ? "Starting…" : ticket.car_installed ? "Join in Assetto Corsa" : "Install the assigned car"}</button>
-            : ready ? <button className={shell.playAct} disabled>Join in Assetto Corsa</button>
-            : queued ? <button disabled={working || !!offline || !signUp?.signUp} onClick={() => void action("leave", {round_id: grid.round_id})}>Leave queue</button>
-            : grid.removed ? <p>Out of this round. You can enter the next race.</p>
-            : <button className={shell.primary} disabled={blocked || !selected || !signUp?.signUp || grid.entries.length >= grid.grid_size}
-              onClick={() => setQualifying({round: grid, car: selected})}>
-                {!signUp?.signUp ? `Registration ${grid.registration === "paused" ? "paused" : "closed"}`
-                  : grid.entries.length >= grid.grid_size ? "Grid full" : "Qualifying"}</button>}
-        </div>
+        {participation}
       </>}
     </SessionCard>, sessionHost)}
     {qualifying && sessionHost && createPortal(<Suspense fallback={null}>

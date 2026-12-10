@@ -3,6 +3,7 @@ import {createPortal} from "react-dom";
 import {get, post} from "../api";
 import type {WeatherOptions} from "../editor/scene/weather";
 import {multiplayerNotice, useMultiplayerNotice} from "./multiplayerNotices";
+import type {LobbySession} from "./lobbySession";
 import {HostPanel} from "./HostPanel";
 import {LobbyDetails} from "./LobbyDetails";
 import {LobbyList} from "./LobbyList";
@@ -12,7 +13,7 @@ export type LobbyKind = "route" | "circuit" | "area";
 /** One lobby in the site's list (no address, password or code: those stay with the local server). */
 export interface LobbyItem {
   id: string; track: string; title: string; kind: LobbyKind; length_m: number | null; region: string; car: string;
-  laps: number | null; host: string; members: number; slots: number; password: boolean; started: boolean;
+  session?: LobbySession; laps: number | null; host: string; members: number; slots: number; password: boolean; started: boolean;
   conditions: Omit<WeatherOptions, "windscreenSnow">;
 }
 export interface Member {
@@ -20,17 +21,17 @@ export interface Member {
   reason: "version" | "data" | "build" | null; host: boolean;
 }
 /** This installation's own build state in a lobby, as the local server keeps it. */
-export interface Membership {id: string | null; state: "building" | "ready" | "failed" | null}
+export interface Membership {id: string | null; state: "checking" | "building" | "ready" | "failed" | null}
 /** The picked lobby: can_drive says the site holds a ticket for this installation (the page never sees it). */
 export interface LobbyView extends Omit<LobbyItem, "members"> {
   members: Member[]; starts: number; you: "host" | "member" | null; can_drive: boolean; member: Membership | null;
 }
 export interface Hosting {
-  phase: "closed" | "waiting" | "race" | "free"; lobby: string | null; reachable: boolean;
+  phase: "closed" | "waiting" | "race" | "free"; session: LobbySession | null; lobby: string | null; reachable: boolean;
   members: Member[]; starts: number; kind: LobbyKind | null; error: string | null; track: string | null;
 }
 /** One of the user's tracks: reason says why it cannot host a lobby (null: it can). */
-export interface HostTrack {name: string; title: string | null; kind: LobbyKind; built: number | null; places: number; reason: string | null}
+export interface HostTrack {name: string; title: string | null; kind: LobbyKind; sessions: LobbySession[]; built: number | null; places: number; reason: string | null}
 interface Overview {tracks: HostTrack[]; lobbies: LobbyItem[]; error: string | null; hosting: Hosting}
 
 /** Multiplayer → Lobbies: host a lobby (left), the open lobbies (middle), the picked lobby (right). */

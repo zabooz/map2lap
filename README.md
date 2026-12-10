@@ -45,6 +45,9 @@ These features describe the current source tree. For a downloaded build, see its
 - **Multiplayer.** Open the Multiplayer workspace to see the next scheduled grid. Install the track if needed,
   choose an installed car and roll once. When the grid is ready, **Join in Assetto Corsa** launches AC on the
   public race server with your assigned car and slot. No admin login, VPN or manual password is needed.
+- **Lobbies.** The host chooses Practice or Race before opening a lobby. Areas and free-roam routes offer Practice.
+  In Race, the server gives everyone 45 seconds from the session start until green. When the host exits AC,
+  everyone returns to the same lobby for the next start. **Close lobby** removes it from the list.
 - **Editor.** Search installed Built and Edited tracks by title, then inspect them in 3D. Move, copy and delete objects,
   import models and textures, paint object groups,
   adjust tree spacing, raise terrain, edit roads and add racing kerbs. Move or redraw the AI line and mark danger zones

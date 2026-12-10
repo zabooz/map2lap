@@ -9,6 +9,7 @@
 .icon svg { width: 18px; height: 18px; }
 .clock { padding: 1px 5px; background: var(--accent-soft); color: var(--accent); font-variant-numeric: tabular-nums;
   border-radius: 4px; font-size: 12px; font-weight: 700; }
+.clock[data-countdown] { background: color-mix(in srgb, currentColor 12%, var(--panel)); }
 .chevron { color: var(--muted); margin-left: auto; }
 .body { width: min(270px, 100%); min-width: min(250px, 48vw); display: grid; gap: 9px; padding: 10px 12px 12px;
   border-top: 1px solid var(--line); max-height: 65dvh; overflow-y: auto; }

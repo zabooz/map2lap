@@ -60,10 +60,10 @@ class Config(unittest.TestCase):
             self.assertEqual([s for s in cfg.sections() if s in ("PRACTICE", "QUALIFY", "RACE")], ["PRACTICE"])
             self.assertEqual((cfg["PRACTICE"]["TIME"], cfg["PRACTICE"]["IS_OPEN"]), ("1440", "1"))
 
-    def test_race_is_one_race_with_a_two_minute_wait(self):
+    def test_race_is_one_race_with_a_45_second_wait(self):
         cfg = ini(acserver.server_cfg("race", SETUP, "s3cret-pass", PORTS))
         self.assertEqual([s for s in cfg.sections() if s in ("PRACTICE", "QUALIFY", "RACE")], ["RACE"])
-        self.assertEqual((cfg["RACE"]["LAPS"], cfg["RACE"]["WAIT_TIME"], cfg["RACE"]["IS_OPEN"]), ("3", "120", "1"))
+        self.assertEqual((cfg["RACE"]["LAPS"], cfg["RACE"]["WAIT_TIME"], cfg["RACE"]["IS_OPEN"]), ("3", "45", "1"))
         route = ini(acserver.server_cfg("race", {**SETUP, "laps": None}, "s3cret-pass", PORTS))
         self.assertEqual(route["RACE"]["LAPS"], "1")
 

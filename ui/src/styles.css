@@ -33,9 +33,9 @@ body { --workspace-width: clamp(300px, 27vw, 400px); margin: 0; font: 14px/1.45 
 button, input, select { font: inherit; color: inherit; }
 
 /* Fields */
-input[type=text] { width: 100%; height: 38px; padding: 0 11px; border: 1px solid var(--line); border-radius: 9px;
+input:is([type=text], [type=password]) { width: 100%; height: 38px; padding: 0 11px; border: 1px solid var(--line); border-radius: 9px;
                    background: var(--raised); }
-input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+input:is([type=text], [type=password]):focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 input[type=range] { width: 100%; accent-color: var(--accent); margin: 4px 0; }
 select { height: 38px; padding: 0 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--raised); }
 select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }

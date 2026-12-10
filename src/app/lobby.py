@@ -57,6 +57,13 @@ def _region(ui):
     return (", ".join(p for p in parts if p) or "Unknown region")[:80]
 
 
+def sessions(kind, ui):
+    """Lobby sessions available for the track kind and its generated ui_track.json. Pure."""
+    if kind == "area" or (kind == "route" and ui.get("run") == "free"):
+        return ("practice",)
+    return ("race", "practice")
+
+
 def _stamp(track_dir):
     """Size and mtime of the files the checksum reads: a change means the track was rebuilt or edited."""
     files = sorted(Path(track_dir).glob("*.kn5")) + [Path(track_dir) / "data" / "surfaces.ini"]
@@ -81,6 +88,7 @@ class Hosting:
         self.phase, self.error, self.lobby_id, self.reachable, self.members, self.starts = "closed", error, None, False, [], 0
         self.server = self.tunnel = self.ports = self.track_dir = self.setup = self.sum = self.stamp = None
         self.kind, self.started, self.password = None, 0.0, None
+        self.ended_password = self.host_race_ini = None
         self.seen_in_feed = False
 
     def _read_lobby(self, snapshot):
@@ -104,6 +112,7 @@ class Hosting:
                 self._read_lobby(self.feed.snapshot())
             return {"phase": self.phase, "lobby": self.lobby_id, "reachable": self.reachable,
                     "members": self.members, "starts": self.starts, "kind": self.kind, "error": self.error,
+                    "session": self.setup["session"] if self.setup else None,
                     "track": self.track_dir.name if self.track_dir else None}
 
     def open(self, ac, track_dir, options):
@@ -114,7 +123,6 @@ class Hosting:
         the relay or acServer refuses (then nothing stays open)."""
         track_dir = Path(track_dir)
         with self._lock:
-            self.close()
             current = self.current_data(True)
             entry = next((t for t in self.listing(ac) if t["name"] == track_dir.name), None)
             try:
@@ -126,15 +134,21 @@ class Hosting:
                 raise Refused(reason, 409)
             conditions = site_conditions(options["weather"])
             kind = entry["kind"]
+            allowed = sessions(kind, ui)
+            session = options.get("session", allowed[0])
+            if session not in allowed:
+                raise Refused("Choose a session available for this track.", 400)
+            self.close()
             slots = min(int(options["slots"]), lobbyfresh.lobby_places(ui))
             setup = {"track": track_dir.name, "car": options["car"], "slots": slots,
-                     "laps": options.get("laps") if kind == "circuit" else None, "sun_angle": options["sun_angle"],
+                     "session": session, "laps": options.get("laps") if kind == "circuit" and session == "race" else None,
+                     "sun_angle": options["sun_angle"],
                      "ambient": conditions["airTemperature"], "road": conditions["roadTemperature"],
                      "graphics": weather.online_name(conditions)}
             body = {"track": track_dir.name, "car": options["car"], "code": entry["code"], "checksum": None,
                     "version": current["version"], "overture": current["overture"], "osm": current["osm"],
                     "title": entry.get("title") or track_dir.name, "kind": kind, "length_m": entry.get("length_m"),
-                    "region": _region(ui), "laps": setup["laps"], "conditions": conditions, "slots": slots,
+                    "region": _region(ui), "session": session, "laps": setup["laps"], "conditions": conditions, "slots": slots,
                     "name": options["name"]}
             if options.get("lobby_password"):
                 body["lobby_password"] = options["lobby_password"]
@@ -167,6 +181,7 @@ class Hosting:
     def _start(self, phase):
         """(Re)start acServer in phase with a new password nobody has yet. When it does not come up (acServer.ready),
         hosting ends (a listed lobby leaves the site) and Refused says so: nobody is sent to a dead server."""
+        self.host_race_ini = None
         self.password = secrets.token_urlsafe(12)
         self.server.start(phase, self.setup, self.password, self.ports, admin_password=secrets.token_urlsafe(12))
         if not self.server.ready(self.ports):
@@ -176,13 +191,13 @@ class Hosting:
         self.started, self.phase = self.now(), phase
 
     def play(self):
-        """The host's Play: acServer restarts for the race (an area: free driving, once) with a new password, which
-        the site passes to the ready members. Returns the state."""
+        """The host's Play: acServer restarts for the selected session with a new password, which
+        the site passes to ready members. A running practice keeps its server when Start is pressed again."""
         with self._lock:
             if self.phase == "closed":
                 raise Refused("Host a lobby first.", 409)
-            if not (self.kind == "area" and self.phase == "free"):
-                self._start("free" if self.kind == "area" else "race")
+            if self.phase != "free":
+                self._start("free" if self.setup["session"] == "practice" else self.setup["session"])
             self.site(f"{self.lobby_id}/start", {"server_password": self.password})
             self.starts += 1
             return self.state()
@@ -193,11 +208,17 @@ class Hosting:
             if self.phase == "closed":
                 return None
             return {"host": "127.0.0.1", "port": self.ports["tcp"], "password": self.password,
-                    "car": self.setup["car"], "track": self.setup["track"], "laps": self.setup["laps"], "kind": self.kind}
+                    "car": self.setup["car"], "track": self.setup["track"], "laps": self.setup["laps"],
+                    "kind": self.kind, "session": self.setup["session"]}
+
+    def driver_launched(self, lobby_id, password, path):
+        """Track the host's AC launch at race.ini path until its cleanup helper restores the offline session."""
+        with self._lock:
+            if self.phase in ("free", "race") and self.lobby_id == lobby_id and self.password == password:
+                self.host_race_ini = path
 
     def tick(self):
-        """Every TICK_S: the track unchanged, back to waiting after a race, acServer and the relay tunnel alive, and the
-        site's latest pushed membership and listing."""
+        """Check the track, servers and membership every TICK_S. Return to waiting when the host drive or race ends."""
         with self._lock:
             if self.phase == "closed":
                 return
@@ -210,8 +231,16 @@ class Hosting:
                 return self.close("acServer stopped")
             if not self.tunnel.alive():
                 return self.close("The connection to the lobby relay ended")
-            if self.phase == "race" and self.server.race_over(self.started):
+            host_left = self.host_race_ini is not None and not multiplayer.pending(self.host_race_ini, password=self.password)
+            if host_left or (self.phase == "race" and self.server.race_over(self.started)):
+                self.ended_password = self.password
                 self._start("waiting")
+            if self.ended_password:
+                try:
+                    self.site(f"{self.lobby_id}/end", {"server_password": self.ended_password})
+                    self.ended_password = None
+                except Refused as e:
+                    log.info("Could not report the session end (%s)", e)
             if self._read_lobby(self.feed.snapshot()):
                 # The site may already host a replacement under this key. Only stop the old local resources.
                 self.close("The site closed the lobby", notify_site=False)

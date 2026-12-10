@@ -591,6 +591,7 @@ def stand_ins():
     def lobby_service(path, fields=None, method=None):
         """The site's lobby API, as far as the page's tests reach it."""
         remote_view = dict(id=REMOTE, track="m2l_remote", title="Remote Ring", kind="route", length_m=1000.0,
+                           session=lobby_site.get("remote_session", "race"), started=bool(lobby_site["remote_starts"]),
                            region="Testtown, Testland", car="car_a", laps=None, host="Zoe", slots=8, password=False,
                            version=version.TRACK_VERSION, overture=None, osm=None,
                            conditions={k: v for k, v in server.weather.DEFAULT.items() if k != "windscreenSnow"})
@@ -599,13 +600,13 @@ def stand_ins():
             mp_grid["removed"] = True
             notice = {"warning": "Left your Official race entry to enter the lobby."}
         mine = lobby_site["mine"]
-        listed = [{**remote_view, "members": 1 + len(lobby_site["remote_members"]), "started": False}]
+        listed = [{**remote_view, "members": 1 + len(lobby_site["remote_members"])}]
         if mine and mine.get("listed"):
-            listed.insert(0, {**mine["item"], "members": 1, "started": lobby_site["starts"] > 0})
+            listed.insert(0, {**mine["item"], "members": 1, "started": bool(mine.get("password"))})
         if path == "" and fields is not None:
             lobby_site["mine"] = {"id": "0" * 8 + "-0000-4000-8000-" + "0" * 12, "body": fields, "item": dict(
                 id="0" * 8 + "-0000-4000-8000-" + "0" * 12, track=fields["track"], title=fields["title"],
-                kind=fields["kind"], length_m=fields["length_m"], region=fields["region"], car=fields["car"],
+                kind=fields["kind"], session=fields["session"], length_m=fields["length_m"], region=fields["region"], car=fields["car"],
                 laps=fields["laps"], host=fields["name"], slots=fields["slots"], password=False,
                 version=fields["version"], overture=fields["overture"], osm=fields["osm"],
                 conditions=fields["conditions"])}
@@ -622,13 +623,15 @@ def stand_ins():
             if action == "start":
                 lobby_site["starts"] += 1
                 mine["password"] = fields["server_password"]
-            view = {**mine["item"], "members": [dict(name=mine["body"]["name"], state="ready", progress=1, reason=None,
-                                                    host=True)], "starts": lobby_site["starts"], "you": "host",
+            elif action == "end" and mine.get("password") == fields["server_password"]:
+                mine.pop("password")
+            view = {**mine["item"], "started": bool(mine.get("password")), "members": [dict(name=mine["body"]["name"], state="ready", progress=1, reason=None,
+                                                    host=True), *mine.get("guests", {}).values()], "starts": lobby_site["starts"], "you": "host",
                     "info": {"code": mine["body"]["code"], "checksum": mine["body"]["checksum"]}, "ticket": None}
-            if lobby_site["starts"]:
+            if mine.get("password"):
                 view["ticket"] = dict(host="198.51.100.1", port=9600, password=mine["password"], car=mine["item"]["car"],
                                       track=mine["item"]["track"], conditions=mine["item"]["conditions"],
-                                      laps=mine["item"]["laps"], kind=mine["item"]["kind"], name=mine["body"]["name"])
+                                      laps=mine["item"]["laps"], session=mine["item"]["session"], kind=mine["item"]["kind"], name=mine["body"]["name"])
             return view
         if lobby_id != REMOTE:
             raise server.multiplayer.Refused("no such lobby", 404)
@@ -647,7 +650,7 @@ def stand_ins():
         ticket = None
         if lobby_site["remote_starts"] and mine_state and mine_state["state"] == "ready":
             ticket = dict(host="203.0.113.77", port=9600, password="remote-secret", car="car_a", track="m2l_remote",
-                          conditions=remote_view["conditions"], laps=None, kind="route", name=mine_state["name"])
+                          conditions=remote_view["conditions"], laps=None, kind="route", session=remote_view["session"], name=mine_state["name"])
         return {**notice, **remote_view, "members": [dict(name="Zoe", state="ready", progress=1, reason=None, host=True), *me.values()],
                 "starts": lobby_site["remote_starts"], "you": "member" if mine_state else None,
                 "info": {"code": code, "checksum": "e" * 64}, "ticket": ticket}
@@ -742,6 +745,7 @@ def stand_ins():
         ac_open.set()
         ini = server.multiplayer._ini(Path(server.race_ini()).read_bytes())
         if ini.get("REMOTE","ACTIVE",fallback="0") == "1":
+            calls.append(["online session", ini["SESSION_0"]["TYPE"]])
             calls.append(["online",ini.get("REMOTE","SERVER_IP"),ini.get("RACE","TRACK"),ini.get("REMOTE","REQUESTED_CAR")])
             calls.append(["race weather",ini["LIGHTING"]["__CM_WEATHER_TYPE"],ini["LIGHTING"]["__MAP2LAP_SEASON"],
                           Path(AC, "extension/weather-controllers/map2lap/controller.lua").is_file()])
@@ -871,7 +875,12 @@ class Handler(server.Handler):
         elif self.path == "/__test/lobby-tick":      # (the own lobby's tick: the site lists it now)
             lobby_site["mine"]["listed"] = True
             server.hosting.tick()
+        elif self.path == "/__test/lobby-member":
+            guests = lobby_site["mine"].setdefault("guests", {})
+            guests[body["name"]] = dict(name=body["name"], state=body["state"], host=False, reason=None, progress=None)
         elif self.path == "/__test/lobby-start":     # (the stranger's lobby: its host presses Start)
+            if "session" in body:
+                lobby_site["remote_session"] = body["session"]
             lobby_site["remote_starts"] += 1
         elif self.path == "/__test/close-grid":
             mp_grid["closed"] = True
@@ -886,6 +895,8 @@ class Handler(server.Handler):
             path.write_text(json.dumps(record), encoding="utf-8")
         elif self.path == "/__test/ac-running":
             (ac_open.set if body["running"] else ac_open.clear)()
+            if not body["running"]:
+                server.multiplayer.restore(Path(server.race_ini()))
         elif self.path == "/__test/builtin-models":
             Path(TMP, "assets").mkdir(exist_ok=True)
             Path(TMP, "assets/builtin-objects.json").write_text('{"version":1}', encoding="utf-8")

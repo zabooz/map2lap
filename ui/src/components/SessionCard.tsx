@@ -3,8 +3,8 @@ import {MultiplayerIcon} from "./icons";
 import styles from "./SessionCard.module.css";
 
 /** One workspace-wide multiplayer control. Hover previews the actions, a tap pins them, and a join opens them. */
-export function SessionCard({title, clock, ready, children}: {
-  title: string; clock?: string; ready: boolean; children: ReactNode;
+export function SessionCard({title, clock, clockColor, ready, children}: {
+  title: string; clock?: string; clockColor?: string; ready: boolean; children: ReactNode;
 }) {
   const [hovered, setHovered] = useState(false);
   const [pinned, setPinned] = useState(false);
@@ -23,7 +23,7 @@ export function SessionCard({title, clock, ready, children}: {
     <button className={styles.summary} type="button" aria-label={`Multiplayer session: ${title}${clock ? " " + clock : ""}`} aria-expanded={open} aria-controls="multiplayer-session-actions"
       onClick={() => setPinned(!pinned)}>
       <span className={styles.icon} aria-hidden="true"><MultiplayerIcon /></span>
-      <strong>{title}</strong>{clock && <span className={styles.clock}>{clock}</span>}
+      <strong>{title}</strong>{clock && <span className={styles.clock} data-countdown={clockColor ? true : undefined} style={{color: clockColor}}>{clock}</span>}
       <span className={styles.chevron} aria-hidden="true">{open ? "▴" : "▾"}</span>
     </button>
     <div id="multiplayer-session-actions" className={styles.body} hidden={!open} onFocus={() => setInside(true)}>{children}</div>

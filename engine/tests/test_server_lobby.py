@@ -108,6 +108,23 @@ class LobbyRoutes(unittest.TestCase):
         self.build.assert_not_called()
         self.assertEqual(self.posted, [(f"{ID}/state", {"state": "ready"})])
 
+    def test_join_reports_ready_only_for_an_installed_matching_track(self):
+        for checksum, state in [("b" * 64, None), ("a" * 64, "ready")]:
+            with self.subTest(checksum=checksum), self.track(checksum), mock.patch.object(lobby, "request", return_value=view()):
+                self.assertEqual(self.request(f"/api/lobby/{ID}/join", {})[0], 200)
+                self.assertEqual(self.request(f"/api/lobby/{ID}")[1]["member"]["state"], state)
+        self.build.assert_not_called()
+        self.assertEqual(self.posted, [(f"{ID}/state", {"state": "ready"})])
+
+    def test_reopening_an_existing_membership_checks_the_installed_track_once(self):
+        self.answers["own"] = {k: v for k, v in view().items() if k != "info"}
+        with self.track("a" * 64) as digest:
+            for _ in range(2):
+                self.assertEqual(self.request(f"/api/lobby/{ID}")[1]["member"]["state"], "ready")
+        digest.assert_called_once()
+        self.get.assert_called_once_with(f"lobbies/{ID}")
+        self.build.assert_not_called()
+
     def test_a_missing_track_is_built_from_the_code_under_the_hosts_name(self):
         code, body = self.request(f"/api/lobby/{ID}/build", {})
         self.assertEqual((code, body["state"]), (200, "building"))
@@ -196,12 +213,14 @@ class LobbyRoutes(unittest.TestCase):
         self.get.assert_not_called()
 
     def test_global_card_reports_own_build_failure_without_lobby_secrets(self):
-        self.answers["own"] = view(ticket=TICKET, starts=2)
+        member = dict(name="Bob", host=False, state="building", reason=None, progress=0.4)
+        self.answers["own"] = view(ticket=TICKET, starts=2, slots=8, members=[{**member, "sender": "private-key"}])
         server.lobby_member.update(id=ID, state="building")
         server._member_state(ID, "failed", reason="build")
         _, status = self.request("/api/multiplayer")
         card, = status["lobbies"]
         self.assertEqual(card["build_error"], "Your build differs from the host's track.")
+        self.assertEqual((card["slots"], card["members"]), (8, [member]))
         self.assertNotIn("ticket", card)
         self.assertNotIn("info", card)
 

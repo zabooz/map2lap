@@ -3,6 +3,7 @@ import {get} from "../api";
 import shell from "../App.module.css";
 import {DEFAULT_WEATHER, type WeatherOptions} from "../editor/scene/weather";
 import type {Hosting, HostTrack} from "./SelfHosted";
+import {SESSION_NAMES, type LobbySession} from "./lobbySession";
 import styles from "./HostPanel.module.css";
 import {LOBBY_TOAST, lobbyToast} from "./lobbyStart";
 import {toasts} from "./toastStore";
@@ -22,6 +23,7 @@ export function HostPanel({tracks, hosting, acOk, settings, act}: {
   const [car, setCar] = useState("");
   const [minutes, setMinutes] = useState(13 * 60);
   const [weather, setWeather] = useState<WeatherOptions>({...DEFAULT_WEATHER});
+  const [preferredSession, setSession] = useState<LobbySession>("race");
   const [laps, setLaps] = useState(3);
   const [slots, setSlots] = useState(8);
   const [password, setPassword] = useState("");
@@ -50,6 +52,7 @@ export function HostPanel({tracks, hosting, acOk, settings, act}: {
   useEffect(() => () => toasts.remove(LOBBY_TOAST), []);
 
   const track = tracks.find(t => t.name === name) ?? tracks.find(t => !t.reason) ?? tracks[0];
+  const session = track?.sessions.includes(preferredSession) ? preferredSession : track?.sessions[0];
   const places = Math.max(2, track?.places ?? 2);     // (the server's: the start places, at most 8 players)
   const update = <K extends keyof WeatherOptions>(key: K, value: WeatherOptions[K]) => setWeather(old => ({...old, [key]: value}));
   const run = async (path: string, body?: object) => {
@@ -66,9 +69,9 @@ export function HostPanel({tracks, hosting, acOk, settings, act}: {
     const mine = tracks.find(t => t.name === hosting.track);
     return <section className={styles.host} aria-label="Host a lobby">
       <p className={styles.open}>Lobby open</p>
-      <p className={styles.trackName}>{mine?.title ?? hosting.track}</p>
+      <p className={styles.trackName}>{mine?.title ?? hosting.track}{hosting.session && ` · ${SESSION_NAMES[hosting.session]}`}</p>
       <p className={styles.muted}>{hosting.phase === "race" ? "Race running. The lobby returns here after it."
-        : hosting.phase === "free" ? "Free driving is open." : `${hosting.members.length || 1} in the lobby`}</p>
+        : hosting.phase === "free" ? "Open for driving." : `${hosting.members.length || 1} in the lobby`}</p>
       <div className={shell.actions}>
         <button className={shell.playAct} disabled={working || hosting.phase === "race"}
           onClick={() => void run("/api/lobby/play")}>Start</button>
@@ -93,6 +96,11 @@ export function HostPanel({tracks, hosting, acOk, settings, act}: {
               if (!answer.error) setRebuilding(track.name);
             }}>Rebuild</button>)}
       </div>}
+      <label className={styles.label}>Session
+        <select value={session} disabled={track?.sessions.length === 1}
+          onChange={e => setSession(e.target.value as LobbySession)}>
+          {track?.sessions.map(value => <option key={value} value={value}>{SESSION_NAMES[value]}</option>)}
+        </select></label>
       <label className={styles.label}>Car
         <select value={car} disabled={!cars} onChange={e => setCar(e.target.value)}>
           {cars?.cars.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -119,7 +127,7 @@ export function HostPanel({tracks, hosting, acOk, settings, act}: {
             <option value="spring">Spring</option><option value="summer">Summer</option>
             <option value="autumn">Autumn</option><option value="winter">Winter</option>
           </select></label>
-        {track?.kind === "circuit" && <label className={styles.label}>Laps
+        {session === "race" && track?.kind === "circuit" && <label className={styles.label}>Laps
           <select value={laps} onChange={e => setLaps(Number(e.target.value))}>
             {LAPS.map(n => <option key={n} value={n}>{n}</option>)}
           </select></label>}
@@ -137,8 +145,8 @@ export function HostPanel({tracks, hosting, acOk, settings, act}: {
       </div>
       <div className={shell.actions}>
         <button className={shell.primary} disabled={working || !track || !!track.reason || !car}
-          onClick={() => void run("/api/lobby/host", {track: track!.name, car, clock: minutes / 60, weather,
-            laps: track!.kind === "circuit" ? laps : undefined, slots: Math.min(slots, places),
+          onClick={() => void run("/api/lobby/host", {track: track!.name, car, session, clock: minutes / 60, weather,
+            laps: session === "race" && track!.kind === "circuit" ? laps : undefined, slots: Math.min(slots, places),
             lobby_password: password || undefined})}>{working ? "Opening …" : "Open lobby"}</button>
       </div>
     </>}
