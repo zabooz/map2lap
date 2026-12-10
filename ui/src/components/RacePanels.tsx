@@ -1,5 +1,5 @@
 import {fmtBytes, fmtLap, fmtSize} from "../format";
-import {gapLabel, resultLabel, type LiveRace, type RaceResult} from "./liveRace";
+import {gapLabel, raceTimeLabel, resultLabel, type LiveRace, type RaceResult} from "./liveRace";
 import type {Mode, Track} from "../types";
 import {DEFAULT_WEATHER, type WeatherOptions} from "../editor/scene/weather";
 import card from "./StatusCard.module.css";
@@ -75,7 +75,7 @@ export function RaceGridPanel({rows, frozen, players, capacity}: {
 export function LiveRacePanel({race}: {race: LiveRace}) {
   return <section className={card.card} aria-label="Live race"><div className={card.content}>
     <div className={card.top}><h2 className={card.title}>Live</h2>
-      <span className={card.time}>{race.state === "waiting" ? "On the grid" : `${race.cars.length} cars`}</span></div>
+      <span className={card.time}>{raceTimeLabel(race)}</span></div>
     <ol className={styles.list}>{race.cars.map(car => <li key={car.slot} value={car.place}>
       <span className={styles.place}>{car.place}</span><span>{car.name}{car.kind === "ai" && <small> AI</small>}</span>
       <span className={styles.gap}>{gapLabel(car)}</span>

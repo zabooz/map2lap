@@ -52,8 +52,9 @@ test("spectators see the running race live: cars on the map and places with thei
     await route.fulfill({response, json:{...await response.json(), current}});
   });
   // the stream as the local server sends it: one view, then the stream ends and the page's EventSource asks again
+  let state = "waiting", elapsed = -1000;
   await page.route("**/api/multiplayer/live", r => r.fulfill({contentType:"text/event-stream", body:`retry: 1000\n\ndata: ${
-    JSON.stringify({...current, state:"racing", server_time_ms:Date.now(), cars:[
+    JSON.stringify({...current, state, server_time_ms:current.start_at_ms + elapsed, cars:[
       {...car, slot:4, place:1, name:"Lea", kind:"player", at:[47.001, 11.001], gap_ahead_ms:null},
       {...car, slot:0, place:2, name:"AI 0", at:[47.0, 11.0], gap_ahead_ms:1849, gap_leader_ms:1849},
       {...car, slot:1, place:3, name:"AI 1", at:null, gap_ahead_ms:null, gap_leader_ms:null}]})}\n\n`}));
@@ -62,6 +63,12 @@ test("spectators see the running race live: cars on the map and places with thei
   await expect(page.getByRole("button", {name: "Refresh", exact: true})).toHaveCount(0);
   const right = page.getByRole("complementary", {name:"Race details"});
   const live = right.getByRole("region", {name:"Live race"});
+  await expect(live.getByText("On the grid")).toBeVisible();
+  state = "racing";
+  elapsed = 61999;
+  await expect(live.getByText("Race time 1:01")).toBeVisible();
+  elapsed = 62000;
+  await expect(live.getByText("Race time 1:02")).toBeVisible();
   await expect(live.getByRole("listitem")).toHaveText([/1\s*Lea\s*Leader/, /2\s*AI 0\s*AI\s*\+1\.8 s/, /3\s*AI 1\s*AI\s*—/]);
   await expect(page.locator(".leaflet-marker-pane").getByText("1", {exact:true})).toBeVisible();
   await expect(page.locator(".leaflet-marker-pane").getByText("2", {exact:true})).toBeVisible();

@@ -1,5 +1,5 @@
 // The race that runs now, as spectators see it (the stream of GET /api/multiplayer/live: the race server's view via the site).
-import {fmtLap} from "../format";
+import {fmtLap, fmtTime} from "../format";
 import type {LatLon} from "../types";
 
 export interface LiveCar {
@@ -16,6 +16,14 @@ export interface LiveCar {
 export interface LiveRace {
   state?: string; race_id?: string | null; track?: string; start_at_ms?: number | null; server_time_ms?: number;
   cars: LiveCar[];
+}
+
+/** Elapsed whole seconds since the start, using the race server's clock. Pure. */
+export function raceTimeLabel(race: LiveRace) {
+  if (race.state === "waiting") return "On the grid";
+  if (race.start_at_ms == null || race.server_time_ms == null) return "Race time —";
+  const elapsed = race.server_time_ms - race.start_at_ms;
+  return elapsed < 0 ? "On the grid" : `Race time ${fmtTime(Math.floor(elapsed / 1000))}`;
 }
 
 /** A gap as "+1.8 s", past a minute "+1:02.3"; "—" when not known. Pure. */
