@@ -274,13 +274,17 @@ def start_ac(ac, *, weather_effects=True):
     helper = Path(SRC) / 'bin/snow-worker.exe'
     accelerated = weather_effects and helper.is_file() and patch['status'] == 'installed' and patch['enabled']
     if WIN:
+        # SteamAppId tells Steam which game acs.exe is (AC's store id, the same for everyone): without it, or a
+        # steam_appid.txt that only Content Manager writes, Steam restarts acs.exe through the launcher's main menu.
+        # The helper starts acs.exe as its child, which inherits it.
+        env = {**os.environ, "SteamAppId": AC_APPID}
         if accelerated:
             try:
-                _detached([str(helper), '--launch-ac', exe], cwd=ac)
+                _detached([str(helper), '--launch-ac', exe], cwd=ac, env=env)
                 return
             except OSError:
                 pass  # A blocked/missing helper must not prevent playing with the Lua fallback.
-        _detached([exe], cwd=ac)
+        _detached([exe], cwd=ac, env=env)
         return
     script = proton(ac)
     if script is None:

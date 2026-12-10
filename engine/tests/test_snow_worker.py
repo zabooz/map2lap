@@ -41,6 +41,14 @@ class SnowLaunchTest(unittest.TestCase):
         self.assertTrue(command[2].endswith('acs.exe'))
         self.assertEqual(start.call_args.kwargs['cwd'], '/games/assettocorsa')
 
+    def test_windows_names_the_game_to_steam_with_and_without_the_helper(self):
+        # Without SteamAppId (or a steam_appid.txt only Content Manager writes) Steam restarts acs.exe through the
+        # launcher: Play ended in AC's main menu on a Windows PC without Content Manager.
+        for options in ({}, {'weather_effects': False}):
+            start = self.launch(**options)
+            self.assertEqual(start.call_args.kwargs['env']['SteamAppId'], '244210')
+            self.assertIn('PATH', start.call_args.kwargs['env'])
+
     def test_disabling_weather_effects_bypasses_the_helper_on_windows_and_proton(self):
         for windows in (True, False):
             command = self.launch(windows=windows, weather_effects=False).call_args.args[0]
