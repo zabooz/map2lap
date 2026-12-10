@@ -98,7 +98,11 @@ function registrationClock(grid: Grid, now: number): {label: string; value: stri
 /** Whether a race is still to come or on the road (its track is the one on the map). Pure. */
 const running = (race: Current | null | undefined) => !!race && race.phase !== "finished" && race.phase !== "failed";
 
-export interface MapCourse {name: string; version?: number | null}
+export interface MapCourse {name: string; version?: number | null; raceId?: string; conditions?: RaceFacts["conditions"]}
+
+function course(race: RaceFacts & {race_id?: string; round_id?: string}): MapCourse {
+  return {name: race.track, version: race.track_version, raceId: race.race_id ?? race.round_id, conditions: race.conditions};
+}
 export interface RaceMapCourses {scheduled: MapCourse; finished?: MapCourse}
 
 export type MultiplayerKind = "official" | "hosted";
@@ -189,14 +193,13 @@ function OfficialRaces({acOk, settings, details, onTrack, localTrack, live, visi
   }, [refresh]);
 
   const mapRace = grid?.join ?? grid?.preparing ?? (running(grid?.current) ? grid?.current : grid);
-  const mapTrack = mapRace?.track, mapVersion = mapRace?.track_version;
   const mapInstalled = grid?.join?.installed ?? grid?.installed;
   const finished = grid?.current?.phase === "finished" ? grid.current : null;
-  const lastTrack = finished?.track, lastVersion = finished?.track_version;
+  // Polls allocate fresh objects each second. Notify the map only when its course or setup changes.
+  const courses = mapRace && JSON.stringify({scheduled: course(mapRace), finished: finished ? course(finished) : undefined});
   useEffect(() => {
-    if (visible && mapTrack) onTrack({scheduled: {name: mapTrack, version: mapVersion},
-      finished: lastTrack ? {name: lastTrack, version: lastVersion} : undefined});
-  }, [visible, mapTrack, mapVersion, mapInstalled, lastTrack, lastVersion, onTrack]);
+    if (visible && courses) onTrack(JSON.parse(courses));
+  }, [visible, courses, mapInstalled, onTrack]);
 
   const action = async (kind: "join" | "leave" | "install" | "car", body: object) => {
     setWorking(true);

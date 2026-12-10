@@ -115,7 +115,11 @@ export function App() {
     : liveRace?.cars.some(car => car.slot === cameraChoice.target) ? cameraChoice.target : "free";
   const viewedTrack = liveRace?.track ? tracks.find(t => t.name === liveRace.track) : raceTrack;
   const raceCourse = liveRace?.track ? {name: liveRace.track, version: liveRace.track_version} : mapRace.scheduled;
-  const sceneTrack = installedCourse(tracks, raceCourse) ?? (!liveRace ? installedCourse(tracks, mapRace.finished) : undefined);
+  const scheduledTrack = installedCourse(tracks, raceCourse);
+  const sceneTrack = scheduledTrack ?? (!liveRace ? installedCourse(tracks, mapRace.finished) : undefined);
+  const sceneCourse = liveRace
+    ? [mapRace.scheduled, mapRace.finished].find(course => course && course.raceId === liveRace.race_id && course.name === liveRace.track)
+    : scheduledTrack ? mapRace.scheduled : mapRace.finished;
   const show3D = officialMap && raceMode === "3d" && !!sceneTrack;
   const showRaceTrack = useCallback((courses: RaceMapCourses) => { setMapRace(courses); void reload(); }, [reload]);
   const own = tracks.filter(t => !t.official);      // (official ones stand under Official only, never in the Editor)
@@ -374,7 +378,7 @@ export function App() {
           </div>
           {show3D && <ErrorBoundary key={sceneTrack.name} message="The 3D race view could not start">
             <Suspense fallback={<div className={styles.hint}>Loading 3D view …</div>}>
-              <RaceScene key={sceneTrack.official?.version ?? sceneTrack.built} name={sceneTrack.name} live={liveRace}
+              <RaceScene key={sceneTrack.official?.version ?? sceneTrack.built} name={sceneTrack.name} live={liveRace} course={sceneCourse}
                          visible={watchingRace} controls={controls} trail={trail} follow={follow} />
             </Suspense>
           </ErrorBoundary>}

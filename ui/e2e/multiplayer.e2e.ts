@@ -384,3 +384,64 @@ test("3D keeps the finished course when the next track is missing", async ({page
   await expect(bar.getByRole("button", {name: "3D view"})).toHaveAttribute("aria-pressed", "true");
   expect(await canvas!.evaluate(el => el.isConnected)).toBe(true);
 });
+
+/** Read the sky colour the race renderer used to clear its WebGL canvas. */
+function raceSky(page: Page) {
+  return page.getByRole("region", {name: "3D race view"}).locator("canvas").evaluate((el: HTMLCanvasElement) => {
+    const gl = el.getContext("webgl2")!;
+    return [...gl.getParameter(gl.COLOR_CLEAR_VALUE) as Float32Array].slice(0, 3);
+  });
+}
+
+test("the 3D sky follows the active grid's weather and AC sun angle", async ({page}) => {
+  let round = 0;
+  const setups = [{kind: "dry", angle: 0}, {kind: "rain", angle: 0}, {kind: "dry", angle: -192}];
+  await page.route("**/api/multiplayer/appearance", route => {
+    const {kind, angle} = setups[round];
+    return route.fulfill({json: {race_id: String(round), cars: [], sun_angle: angle,
+      conditions: {kind, intensity: kind === "dry" ? "light" : "heavy", season: "summer", fog: false,
+        airTemperature: 20, roadTemperature: 26, windSpeed: 0, windDirection: 0}}});
+  });
+  await page.route("**/api/multiplayer/live", route => route.fulfill({contentType: "text/event-stream",
+    body: `retry: 200\n\ndata: ${JSON.stringify({race_id: String(round), state: "waiting", track: "m2l_delta",
+      track_version: 1, server_time_ms: Date.now(), cars: [{slot: 0, place: 1, name: "AI", position: null}]})}\n\n`}));
+  await page.goto("/");
+  await page.getByTestId("nav-multiplayer").click();
+  await card(page).hover();
+  await card(page).getByRole("button", {name: "Install race track"}).click();
+  await page.getByRole("button", {name: "3D view"}).click();
+  const scene = page.getByRole("region", {name: "3D race view"});
+  const canvas = scene.locator("canvas");
+  await expect(canvas).toBeVisible();
+  await expect(scene.getByRole("status")).toHaveCount(0);
+  const clear = await raceSky(page);
+  round = 1;
+  await expect.poll(() => raceSky(page)).not.toEqual(clear);
+  round = 2;
+  await expect.poll(async () => Math.max(...await raceSky(page))).toBeLessThan(.25);
+});
+
+test("the scheduled course previews its weather before a grid exists", async ({page}) => {
+  let raining = false, appearanceReads = 0;
+  await page.route("**/api/multiplayer", async route => {
+    const response = await route.fetch();
+    const grid = await response.json();
+    await route.fulfill({response, json: {...grid, conditions: {kind: raining ? "rain" : "dry",
+      intensity: raining ? "heavy" : "light", season: "summer", fog: false, airTemperature: 20,
+      roadTemperature: 26, windSpeed: 0, windDirection: 0}}});
+  });
+  page.on("request", r => { if (r.url().endsWith("/api/multiplayer/appearance")) appearanceReads++; });
+  await page.goto("/");
+  await page.getByTestId("nav-multiplayer").click();
+  await card(page).hover();
+  await card(page).getByRole("button", {name: "Install race track"}).click();
+  await page.getByRole("button", {name: "3D view"}).click();
+  const scene = page.getByRole("region", {name: "3D race view"});
+  const canvas = scene.locator("canvas");
+  await expect(canvas).toBeVisible();
+  await expect(scene.getByRole("status")).toHaveCount(0);
+  const clear = await raceSky(page);
+  raining = true;
+  await expect.poll(() => raceSky(page)).not.toEqual(clear);
+  expect(appearanceReads).toBe(0);
+});

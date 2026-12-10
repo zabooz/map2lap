@@ -41,7 +41,9 @@ background check for the repair notice. Rebuild checks that track's current draf
 The official Multiplayer map opens in 2D. Its 3D view reuses the Editor renderer and camera controls.
 The read-only track endpoint (`app/raceview.py`) reads the installed KN5 and TreeFX placements used by AC.
 During grid countdown or a late join, the 3D view fetches the race's slot/model/skin list once from the race server via
-the site. The generator reads exterior LOD B and the assigned diffuse skin from local AC content. It bakes the KN5
+the site. The same response supplies the loaded race weather and the AC join packet's sun angle.
+The spectator uses the Editor's weather and daylight rendering. Before the grid freezes it uses the scheduled conditions;
+older servers use a fixed 48° sun angle (16:00 local track time). The generator reads exterior LOD B and the assigned diffuse skin from local AC content. It bakes the KN5
 node transforms, batches solid parts by material and shares geometry and texture URLs across slots. A player with an
 empty skin uses AC's first installed skin. A missing model keeps its compact marker. The position stream is independent
 of these local assets. Changing races releases the scene's GPU resources.

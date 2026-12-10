@@ -3,11 +3,17 @@ import {TrackView} from "../editor/scene/view";
 import {RaceCars, type SlotAppearance} from "../editor/scene/raceCars";
 import {fetchJson, MeshFetchError} from "../editor/scene/requests";
 import type {Controls} from "../editor/scene/controls";
+import {DEFAULT_WEATHER} from "../editor/scene/weather";
+import type {MapCourse} from "./Multiplayer";
 import type {FollowTarget, LiveRace, LiveTrail} from "./liveRace";
 import styles from "./RaceScene.module.css";
 
-export default function RaceScene({name, live, trail, controls, visible, follow}: {
-  name: string; live: LiveRace | null; trail: LiveTrail; controls: Controls; visible: boolean; follow: FollowTarget;
+interface GridAppearance {
+  race_id: string; cars: SlotAppearance[]; conditions?: MapCourse["conditions"]; sun_angle?: number;
+}
+
+export default function RaceScene({name, live, course, trail, controls, visible, follow}: {
+  name: string; live: LiveRace | null; course?: MapCourse; trail: LiveTrail; controls: Controls; visible: boolean; follow: FollowTarget;
 }) {
   const host = useRef<HTMLDivElement>(null), labels = useRef<HTMLDivElement>(null);
   const view = useRef<TrackView | null>(null), cars = useRef<RaceCars | null>(null);
@@ -28,6 +34,14 @@ export default function RaceScene({name, live, trail, controls, visible, follow}
   useEffect(() => view.current?.show(visible), [visible, name, trail]);
   useEffect(() => cars.current?.follow(follow), [follow, name, trail]);
   const raceId = live?.race_id;
+  const [gridSetup, setGridSetup] = useState<Pick<GridAppearance, "race_id" | "conditions" | "sun_angle"> | null>(null);
+  const activeSetup = gridSetup?.race_id === (raceId ?? course?.raceId) ? gridSetup : null;
+  const conditions = activeSetup?.conditions ?? course?.conditions;
+  // Older official servers use the fixed AC join angle of 48 degrees, also before the grid freezes.
+  const sunAngle = activeSetup?.sun_angle ?? 48;
+  useEffect(() => view.current?.setWeather({...DEFAULT_WEATHER, ...conditions}), [conditions, name, trail]);
+  // AC's SUN_ANGLE advances 16 degrees per local hour from 13:00, as in server.sun_angle.
+  useEffect(() => view.current?.setClock(13 + sunAngle / 16), [sunAngle, name, trail]);
   useEffect(() => {
     const markers = cars.current;
     if (!markers || !raceId) return;
@@ -35,9 +49,12 @@ export default function RaceScene({name, live, trail, controls, visible, follow}
     let retry: ReturnType<typeof setTimeout>;
     const readGrid = async () => {
       try {
-        const grid = await fetchJson<{race_id: string; cars: SlotAppearance[]}>("/api/multiplayer/appearance", abort.signal);
+        const grid = await fetchJson<GridAppearance>("/api/multiplayer/appearance", abort.signal);
         if (grid.race_id !== raceId) throw new Error("Race grid changed");
-        if (!abort.signal.aborted) markers.setGrid(grid.cars);
+        if (!abort.signal.aborted) {
+          setGridSetup({race_id: grid.race_id, conditions: grid.conditions, sun_angle: grid.sun_angle});
+          markers.setGrid(grid.cars);
+        }
       } catch (error) {
         if (error instanceof MeshFetchError && error.status === 404) return;
         if (!abort.signal.aborted) retry = setTimeout(readGrid, 5000);
