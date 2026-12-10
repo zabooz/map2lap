@@ -66,9 +66,9 @@ content-addressed cache entries (`app/tracknative.py`). It still writes and vali
 Painted ground samples the build's tile image itself, with no copy of it. The source and portable paint bundle remain
 necessary for subsequent edits and transfer.
 
-### Official tracks
+### Map2Lap tracks
 
-My tracks → Official installs finished tracks the author published ([GLOSSARY](../GLOSSARY.md), the design:
+My tracks → Map2Lap installs finished tracks the author published ([GLOSSARY](../GLOSSARY.md), the design:
 [superpowers/specs/2026-12-07-official-tracks-design.md](superpowers/specs/2026-12-07-official-tracks-design.md)).
 Each version is a release of `zabooz/map2lap-tracks` (the zipped folder `m2l_<id>` and a `track.json`); the list comes
 from the Map2Lap site's `GET /api/tracks`, which lists only what the admin activated and released.
@@ -86,8 +86,12 @@ from the Map2Lap site's `GET /api/tracks`, which lists only what the admin activ
   ours (so every Editor route refuses it; it ships without the Editor's files) and `/api/rebuild` refuses it.
 - Publishing is a developer step: `tools/publish_track.py` packs an installed track as `m2l_<id>`, refuses what may not
   be given away and uploads the release only after a yes (the design's Publishing).
-- Page: `ui/src/hooks/useOfficial.ts` reads the list each time the Official tab is shown; `StatusCard`'s
+- Page: `ui/src/hooks/useOfficial.ts` reads the list each time the Map2Lap tab is shown; `StatusCard`'s
   `OfficialTrack` shows install state and progress. `ui/e2e/server.py` serves a small official track from memory.
+
+My tracks → Kunos lists the locally installed base-game and DLC layouts through `kunostracks.listing`.
+Play opens a practice session for that layout. The session backup restores the previous AC settings and removes
+any temporary precipitation script when AC closes.
 
 ## Parallel (`track/parallel.py`)
 

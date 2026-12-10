@@ -46,7 +46,7 @@ function installedCourse(tracks: Track[], course: MapCourse | undefined) {
 const EditorScene = lazy(() => import("./editor/EditorScene"));
 
 const TABS: readonly Tab[] = ["new", "mine", "edit", "multiplayer"];
-const GROUPS: readonly TrackGroup[] = ["built", "official"];
+const GROUPS: readonly TrackGroup[] = ["built", "official", "kunos"];
 
 const NO_AC = "Assetto Corsa not found: choose its folder under Settings";
 const timedMode = (kind?: Mode, abTiming?: boolean): TimedMode | undefined =>
@@ -148,7 +148,8 @@ export function App() {
   const acOk = settings.settings?.ac_ok ?? true;       // (an AC folder to install into: without it nothing can be built)
 
   const mine = tab === "mine", {busy, status} = build;
-  const groupTracks = group === "built" ? own : official.tracks;
+  const kunos = mine && group === "kunos";
+  const groupTracks = group === "built" ? own : group === "official" ? official.tracks : [];
   const query = trackSearch.trim().toLowerCase();
   const shownTracks = groupTracks.filter(t => (trackFilter === "all" || trackMode(t) === trackFilter)
     && (t.title.toLowerCase().includes(query) || t.name.toLowerCase().includes(query)));
@@ -270,7 +271,7 @@ export function App() {
   const feedback = useFeedback();
   const unread = feedback.reports.some(feedback.unread);
   const openFeedback = () => { setFeedbackOpen(true); void feedback.reload(true); };
-  const hint = HINTS[tab === "new" ? track.mode : tab];
+  const hint = !kunos && HINTS[tab === "new" ? track.mode : tab];
 
   return (
     <>
@@ -322,6 +323,7 @@ export function App() {
             <div className={`${styles.panes}${mine ? ` ${styles.mine}` : ""}`}>
               <NewTrackPane track={track} off={tab !== "new"} busy={busy} onMove={setMove} />
               {mine && <MyTracksPane tracks={shownTracks} group={group} pick={pick} search={trackSearch} filter={trackFilter} note={official.note}
+                playDisabled={busy || starting || !acOk} onKunosPlay={({name, layout}) => choose({name, layout})}
                 onFilter={value => { setTrackFilter(value); setShowResult(false); }}
                 onSearch={value => { setTrackSearch(value); setShowResult(false); }}
                 onGroup={value => { setGroup(value); setShowResult(false); }} onPick={pickTrack} />}
@@ -351,7 +353,7 @@ export function App() {
               )}
               {mine && group === "official" && pickedOfficial && (!picked?.kn5_bytes || pickedOfficial.update) && (
                 <button type="button" className={styles.primary} disabled={!!official.installing || busy || !acOk}
-                        title={acOk ? "Download it from Map2Lap's official tracks and put it into Assetto Corsa" : NO_AC}
+                        title={acOk ? "Install this Map2Lap track in Assetto Corsa" : NO_AC}
                         onClick={() => void official.install(pickedOfficial.id)}>
                   {installingPicked ? "Installing …" : picked?.kn5_bytes ? `Update to v${pickedOfficial.version}`
                     : `Install${pickedOfficial.download_bytes ? ` (${fmtBytes(pickedOfficial.download_bytes)})` : ""}`}
@@ -369,7 +371,7 @@ export function App() {
         </div>
       </aside>
 
-      <main className={`${styles.main} ${tab !== "edit" ? styles.withDetails : ""}`} inert={settingsOpen}>
+      <main className={`${styles.main} ${tab !== "edit" && (!kunos || busy || result) ? styles.withDetails : ""}`} inert={settingsOpen}>
         <div ref={setSessionHost} className={styles.sessionHost} />
         <div ref={mapSpace} className={styles.mapSpace}>
           <div hidden={show3D}>
@@ -402,7 +404,7 @@ export function App() {
             <div ref={setLobbyList} className={styles.lobbies} aria-label="Open lobbies" role="region" />}
         </div>
         {tab === "multiplayer" && <aside ref={setRaceDetails} className={styles.details} aria-label="Race details" />}
-        {tab !== "edit" && tab !== "multiplayer" && <aside data-testid="track-details" className={styles.details} aria-label="Track details">
+        {tab !== "edit" && tab !== "multiplayer" && (!kunos || busy || result) && <aside data-testid="track-details" className={styles.details} aria-label="Track details">
           <StatusCard status={status} showResult={showResult} tab={tab} mode={track.mode} group={group} picked={picked} repair={pickedEditor?.repair}
                       installed={installed} title={track.title.trim()} selection={track.selection} width={width}
                       options={options} hasTracks={groupTracks.length > 0} version={version}

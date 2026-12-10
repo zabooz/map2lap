@@ -173,7 +173,7 @@ test("the session card follows a host into Official and back to a joined lobby",
   await expect(host.getByRole("button", {name: "Open lobby"})).toBeVisible();
   await page.getByRole("table", {name: "Lobbies"}).getByText("Remote Ring").click();
   await page.getByRole("button", {name: "Join lobby"}).click();
-  await expect(warning).toContainText("Official");
+  await expect(warning).toContainText("Map2Lap");
   await expect(session).toContainText("In lobby · Remote Ring");
   await page.reload();
   await expect(session).toContainText("In lobby · Remote Ring");

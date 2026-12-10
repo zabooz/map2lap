@@ -5,12 +5,12 @@ export type Box = [number, number, number, number];
 export type Tab = "new" | "mine" | "edit" | "multiplayer";
 export type Mode = "route" | "area" | "circuit";
 export type TimedMode = "circuit" | "route";
-export type TrackGroup = "built" | "official";
+export type TrackGroup = "built" | "official" | "kunos";
 export type TerrainCell = 1 | 2;
 export interface BuildOptions {terrain_cell_m: TerrainCell; parked_cars: boolean; tree_spacing_m: number; ground_quality: "sd" | "hd"; auto_stitch: boolean;}
 export interface BestLap {car: string; time_ms: number;}
 export interface TrackEditorState {draft: number; repair: boolean;}
-/** An official track (My tracks → Official): the catalog's version, the installed one (null: not installed). */
+/** An official track (My tracks → Map2Lap): the catalog's version, the installed one (null: not installed). */
 export interface OfficialInfo {
   id: string;
   version: number;

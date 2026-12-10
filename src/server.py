@@ -367,7 +367,7 @@ def official_catalog():
                 entries = official.parse_catalog(json.load(f))
         except (OSError, ValueError):
             entries = []
-        why = str(e) if isinstance(e, ValueError) else "The official track list could not be reached"
+        why = str(e) if isinstance(e, ValueError) else "The Map2Lap track list could not be reached"
         return entries, why + ("; showing the last one read" if entries else "")
     os.makedirs(os.path.dirname(OFFICIAL_CATALOG), exist_ok=True)
     with open(OFFICIAL_CATALOG, "w", encoding="utf-8") as f:
@@ -376,7 +376,7 @@ def official_catalog():
 
 
 def official_tracks():
-    """My tracks → Official: (200, {tracks, error}); the installed ones with the same facts as My tracks → Built."""
+    """My tracks → Map2Lap: (200, {tracks, error}); the installed ones with the same facts as My tracks → Built."""
     entries, error = official_catalog()
     ac = settings.ac_path()
     mine = [t for t in mytracks.listing(ac) if t.get("official")]
@@ -389,7 +389,7 @@ def official_install(track_id):
     Returns (HTTP code, response)."""
     entry = next((e for e in official_catalog()[0] if e["id"] == track_id), None)
     if entry is None:
-        return 404, {"error": "That track is not in the official list"}
+        return 404, {"error": "That track is not in the Map2Lap catalog"}
     return install_official_entry(entry)
 
 
@@ -626,7 +626,7 @@ def _play_blocker():
     if system.running("acs.exe"):
         return "Assetto Corsa is already running"
     if settings.ac_path() and multiplayer.pending(Path(race_ini())):
-        return "A multiplayer drive is already being prepared"
+        return "A drive is already being prepared"
     return None
 
 
@@ -707,12 +707,17 @@ def _launch_remote(ac, ticket, still_open=lambda: None):
         except (OSError, UnicodeError) as error:
             print(f"AC timing plugin could not be installed: {error}", flush=True)
         multiplayer.prepare(path, ticket, skins[0] if skins else "", effects=effects, ac=ac)
-        try:
-            multiplayer.watch(path)
-            system.start_ac(str(ac), weather_effects=effects)
-        except Exception:
-            multiplayer.restore(path)
-            raise
+        _start_temporary_session(ac, path, effects)
+
+
+def _start_temporary_session(ac, path, effects):
+    """Start AC with the prepared race.ini at path and restore the session if launch fails."""
+    try:
+        multiplayer.watch(path)
+        system.start_ac(str(ac), weather_effects=effects)
+    except Exception:
+        multiplayer.restore(path)
+        raise
 
 
 # Self-hosted lobbies (app/lobby.py): this installation hosts at most one and is a member of at most one.
@@ -725,7 +730,7 @@ def _feed_busy():
         member = snapshot["lobby"] or snapshot.get("member_lobby")
     else:
         member = lobby_member["id"] or snapshot["lobby"] or snapshot.get("member_lobby")
-    return bool(member or (settings.ac_path() and multiplayer.pending(Path(race_ini()))))
+    return bool(member or (settings.ac_path() and multiplayer.pending(Path(race_ini()), online_only=True)))
 
 
 feed = sitefeed.SiteFeed(busy=_feed_busy)
@@ -1048,7 +1053,7 @@ def shutdown():
     hosting.close()
 
 
-def _launch_play(ac, track_file, race_file, ini, selected_weather, effects, *, timed, record=False):
+def _launch_play(ac, track_file, race_file, ini, selected_weather, effects, *, timed, record=False, stock=False):
     """Prepare the track and launch one AC session while status requests remain independent."""
     name = ini.get("RACE", "TRACK")
     if not play_lock.acquire(blocking=False):
@@ -1059,7 +1064,8 @@ def _launch_play(ac, track_file, race_file, ini, selected_weather, effects, *, t
                 return 409, {"error": error}
         try:
             track_dir = os.path.dirname(track_file)
-            weather.install_track(track_dir, weather.scenery_options(ini, selected_weather), effects=effects)
+            if not stock:
+                weather.install_track(track_dir, weather.scenery_options(ini, selected_weather), effects=effects)
             if ini.get('LIGHTING', '__CM_WEATHER_CONTROLLER', fallback='') == 'map2lap':
                 weather.install_controller(ac)
         except OSError as error:
@@ -1083,6 +1089,12 @@ def _launch_play(ac, track_file, race_file, ini, selected_weather, effects, *, t
                 except (OSError, UnicodeError) as error:
                     print(f"AC timing plugin could not be installed: {error}", flush=True)
             def start():
+                if stock:
+                    path = Path(race_file)
+                    precipitation = Path(track_dir) if effects and selected_weather["kind"] in ("rain", "snow") else None
+                    multiplayer.prepare_session(path, ini, precipitation=precipitation)
+                    _start_temporary_session(ac, path, effects)
+                    return
                 with open(race_file, "w", encoding="utf-8") as f:
                     ini.write(f, space_around_delimiters=False)
                 system.start_ac(ac, weather_effects=effects)
@@ -1103,7 +1115,7 @@ def _launch_play(ac, track_file, race_file, ini, selected_weather, effects, *, t
     return 200, {"ok": True}
 
 
-def play(name, clock=None, weather_options=None, car=None, *, session=None, laps=None, ai=None, grip=None, record=False):
+def play(name, clock=None, weather_options=None, car=None, *, session=None, laps=None, ai=None, grip=None, record=False, stock_layout=None):
     """Drive the track in AC (My tracks and the Editor, "Play"): race.ini the way Content Manager writes it, with the last
     settings (car, skin, weather, assists) but this track and offline; then acs.exe (system.start_ac;
     system.ensure_steam starts Steam if needed). clock: the local hour to start at (the Editor's), else the last one stays.
@@ -1125,10 +1137,17 @@ def play(name, clock=None, weather_options=None, car=None, *, session=None, laps
     ac = settings.ac_path()
     track_dir = os.path.join(ac, "content", "tracks", name)
     track_file = os.path.join(track_dir, name + ".kn5")
-    if not os.path.exists(track_file):
+    stock = stock_layout is not None or (name in kunostracks.LAYOUTS and not Path(track_dir, mytracks.FILE).is_file())
+    if stock:
+        if not kunostracks.entry(ac, name, stock_layout or ""):
+            return 404, {"error": "This Kunos track or layout is not installed"}
+        if session not in (None, "practice") or laps is not None or ai is not None or record:
+            return 400, {"error": "Choose Practice for this Kunos track"}
+        selected_weather = selected_weather or weather.parse({})
+    elif not os.path.exists(track_file):
         return 404, {"error": "This track has no track file (build it again)"}
-    circuit = mytracks.is_circuit(track_dir)
-    timed_route = not circuit and _has_ab_timing(track_file)
+    circuit = not stock and mytracks.is_circuit(track_dir)
+    timed_route = not stock and not circuit and _has_ab_timing(track_file)
     if session is None:
         session = "practice" if laps is None else "race"
     if session not in ("practice", "hotlap", "race"):
@@ -1182,7 +1201,7 @@ def play(name, clock=None, weather_options=None, car=None, *, session=None, laps
     if not any(ini[player][key].strip() for key in driver_keys):
         ini[player][driver_keys[-1] if driver_keys else "DRIVER_NAME"] = drivername.get(os.path.dirname(os.path.dirname(race_file)))
     ini.set("RACE", "TRACK", name)
-    ini.set("RACE", "CONFIG_TRACK", "")
+    ini.set("RACE", "CONFIG_TRACK", stock_layout or "")
     ini.set("RACE", "CARS", "1")
     for sec in ini.sections():
         if (sec.upper().startswith("CAR_") and sec != player) or (sec.startswith("SESSION_") and sec != "SESSION_0"):
@@ -1221,13 +1240,16 @@ def play(name, clock=None, weather_options=None, car=None, *, session=None, laps
         weather.apply_grip(ini, grip)
     if selected_weather is not None:
         weather.apply_session(ini, selected_weather)
+    if stock:
+        weather.apply_kunos_date(ini, selected_weather)
     effects = settings.load()['weather_effects']
     if not ini.has_section('LIGHTING'):
         ini.add_section('LIGHTING')
     ini['LIGHTING']['__MAP2LAP_WEATHER_EFFECTS'] = str(int(effects))
 
     def launch():
-        return _launch_play(ac, track_file, race_file, ini, selected_weather, effects, timed=circuit or timed_route, **({"record": True} if record else {}))
+        return _launch_play(ac, track_file, race_file, ini, selected_weather, effects, timed=circuit or timed_route,
+                            record=record, stock=stock)
 
     if session == "race" and ai[0]:
         return ailanejobs.race(Path(track_file), circuit, lane_choice, launch)
@@ -1585,7 +1607,7 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                     raise multiplayer.Refused("Choose your Assetto Corsa installation in Settings.")
                 track_id = target["track"].removeprefix("m2l_")
                 if not official.ID.fullmatch(track_id):
-                    raise multiplayer.Refused("No official download for this track.")
+                    raise multiplayer.Refused("No Map2Lap download for this track.")
                 if target["track_version"] is None:
                     return self._send(*official_install(track_id), headers=headers)
                 candidate = multiplayer.request(f"track/{track_id}/{target['track_version']}")
@@ -1606,7 +1628,7 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             elif value.get("warning"):
                 view["warning"] = value["warning"]
             view["install_progress"] = dict(official_state)
-            view["launch_pending"] = multiplayer.pending(Path(race_ini()))
+            view["launch_pending"] = multiplayer.pending(Path(race_ini()), online_only=True)
             return self._send(200, view, headers=headers)
         except multiplayer.Refused as exc:
             return self._send(exc.status, {"error": str(exc)}, headers=headers)
@@ -1753,6 +1775,8 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
         elif self.path == "/api/tracks":
             self._send(200, {"tracks": track_facts(settings.ac_path(), mytracks.listing(settings.ac_path())),
                              "car": play_car()[1]})
+        elif self.path == "/api/kunos":
+            self._send(200, {"tracks": kunostracks.listing(settings.ac_path())})
         elif self.path == "/api/official":
             self._send(*official_tracks())
         elif self.path == "/api/official/progress":
@@ -2061,7 +2085,7 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                 if info is None:
                     return self._send(404, {"error": "No saved build settings for this track"})
                 if info.get("official"):            # (finished as published: app/official.py)
-                    return self._send(409, {"error": "An official track is not rebuilt"})
+                    return self._send(409, {"error": "Published Map2Lap tracks cannot be rebuilt"})
                 title = info["title"]
                 mode = {"kind": "circuit", "circuit_source": name} if info.get("kind") == "circuit" else {}
                 edits = info.get("edits") or {}
@@ -2075,6 +2099,12 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                                         body.get("tree_spacing_m", info.get("tree_spacing_m", 0)),
                                         body.get("ground_quality", info.get("ground_quality", "sd")),
                                         auto_stitch=body.get("auto_stitch", info.get("auto_stitch", False)), **mode))
+            elif self.path == "/api/kunos/play":
+                name, layout = body.get("name"), body.get("layout")
+                if not isinstance(name, str) or name not in kunostracks.LAYOUTS or not isinstance(layout, str):
+                    return self._send(400, {"error": "Choose an installed Kunos track and layout"})
+                self._send(*play(name, body.get("clock"), body.get("weather"), body.get("car"),
+                                 session="practice", grip=body.get("grip"), stock_layout=layout))
             elif self.path == "/api/play":
                 if body.get("hotlap", False) is not False:
                     self._send(400, {"error": "Choose the session with the session field"})

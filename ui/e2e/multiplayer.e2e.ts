@@ -156,7 +156,7 @@ test("only a visible official race map subscribes to live positions", async ({pa
   await expect.poll(active).toBe(1);
   await page.getByRole("button", {name: "Lobbies"}).click();
   await expect.poll(active, {timeout: 3000}).toBe(0);
-  await page.getByRole("button", {name: "Official", exact: true}).click();
+  await page.getByRole("button", {name: "Map2Lap", exact: true}).click();
   await expect.poll(active).toBe(1);
   const visibility = (value: DocumentVisibilityState) => page.evaluate(state => {
     Object.defineProperty(document, "visibilityState", {configurable: true, value: state});

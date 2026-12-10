@@ -1,6 +1,6 @@
-"""Official tracks: finished track folders the author published, installed from My tracks → Official.
+"""Published Map2Lap tracks: finished track folders the author published, installed from My tracks → Map2Lap.
 
-The catalog comes from the Map2Lap site (CATALOG_URL, its docs/api.md "Official tracks"): the active tracks, each in
+The catalog comes from the Map2Lap site (CATALOG_URL, its docs/api.md "Map2Lap tracks"): the active tracks, each in
 its released version, with the zip's downloads on GitHub (DOWNLOADS) and each part's size and SHA-256. Install
 downloads the parts into a work folder, checks every byte against the catalog and every path in the zip, unpacks into
 a hidden folder beside the tracks (trackcopy's TEMPORARY prefix: AC doesn't list it) and only then swaps it into
@@ -59,7 +59,7 @@ def fetch_catalog(timeout=10):
 
 
 def listing(catalog, tracks):
-    """My tracks → Official: every catalog entry, as the installed track (mytracks.listing's dict, with its best lap and
+    """My tracks → Map2Lap: every catalog entry, as the installed track (mytracks.listing's dict, with its best lap and
     file) when it is installed, else as a track without a file (kn5_bytes None); then the installed official tracks the
     catalog no longer lists. Each gets "official": {id, version (the catalog's, else the installed), installed_version,
     update, download_bytes, description, published}. Pure."""

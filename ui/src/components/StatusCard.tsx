@@ -180,7 +180,7 @@ function shownOf(a: {status: BuildStatus; showResult: boolean; tab: Tab; mode: M
   }
   if (t?.official) {
     const o = t.official;
-    const badge: Shown["badge"] = o.installed_version == null ? ["Not installed", ""] : o.update ? ["Update available", "warn"] : ["Official", "ok"];
+    const badge: Shown["badge"] = o.installed_version == null ? ["Not installed", ""] : o.update ? ["Update available", "warn"] : ["Map2Lap", "ok"];
     return {badge, time: o.published ?? "", body: <OfficialTrack track={t} installing={a.officialInstalling} failed={a.officialFailed} />};
   }
   if (t) {
@@ -190,7 +190,7 @@ function shownOf(a: {status: BuildStatus; showResult: boolean; tab: Tab; mode: M
   }
   if (a.tab === "mine") {
     return {badge: ["Ready", ""], body: a.hasTracks ? big("Pick a track", "Choose one from the list.")
-      : a.group === "official" ? big("No official tracks yet", "")
+      : a.group === "official" ? big("No Map2Lap tracks yet", "")
       : big("No tracks yet", "Tracks you build show up here.")};
   }
   if (sel?.kind === "route") {

@@ -42,7 +42,7 @@ def hostable(info, ui, now, current):
     if info.get("edited"):
         return "Saved in the Editor: only fresh builds can be hosted"
     if info.get("official"):
-        return "Official tracks are raced in Official races"
+        return "Choose Multiplayer → Map2Lap to race this track"
     if not info.get("kn5_bytes"):
         return "Not built"
     if info.get("version") != current["version"]:

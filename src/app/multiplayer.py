@@ -176,15 +176,17 @@ def _backup(path):
     return path.with_name(path.name + ".map2lap-join")
 
 
-def pending(path, *, password=None):
+def pending(path, *, password=None, online_only=False):
     """Whether AC's launch is being prepared or played, optionally for this lobby session's password."""
     backup = _backup(path)
-    if password is None:
+    if password is None and not online_only:
         return backup.is_file()
     try:
         saved = json.loads(backup.read_bytes())
     except FileNotFoundError:
         return False
+    if password is None:
+        return bool(saved["secret"])
     return saved["secret"] == hashlib.sha256(password.encode()).hexdigest()
 
 
@@ -269,8 +271,7 @@ def prepare(path, ticket, skin, *, effects=True, ac=None):
         weather.apply_session(ini, conditions)
         if ticket.get("source") == "kunos":
             # Online CSP uses the local session date even when acServer includes the date in its weather name.
-            ini["LIGHTING"]["__CM_DATE"] = str(weather.kunos_date(conditions))
-            ini["LIGHTING"]["__CM_DATE_USE_TIME"] = "0"
+            weather.apply_kunos_date(ini, conditions)
         ini["LIGHTING"]["__MAP2LAP_WEATHER_EFFECTS"] = str(int(effects))
         ini["REMOTE"] = dict(ACTIVE="1", SERVER_IP=ticket["host"], SERVER_PORT=str(ticket["port"]),
                              NAME=ticket["name"], TEAM="", GUID="", REQUESTED_CAR=ticket["car"], PASSWORD=ticket["password"])
@@ -279,13 +280,25 @@ def prepare(path, ticket, skin, *, effects=True, ac=None):
         for section in ("REPLAY", "BENCHMARK", "RESTART", "__PREVIEW_GENERATION"):
             if ini.has_section(section):
                 ini[section]["ACTIVE"] = "0"
+        precipitation = (Path(ac, "content/tracks", ticket["track"]) if ac and ticket.get("source") == "kunos"
+                         and effects and conditions["kind"] in ("rain", "snow") else None)
+        prepare_session(path, ini, password=ticket["password"], precipitation=precipitation)
+
+
+def prepare_session(path, ini, *, password=None, precipitation=None):
+    """Back up race.ini and install a temporary AC session, optionally with track-local precipitation."""
+    from app import weather
+    with _files:
+        if pending(path):
+            raise Refused("A drive is already being prepared.")
+        original = path.read_bytes() if path.exists() else None
         stream = io.StringIO()
         ini.write(stream, space_around_delimiters=False)
         data = stream.getvalue().encode()
         saved = dict(original=base64.b64encode(original).decode() if original is not None else None, started=time.time(),
-                     digest=hashlib.sha256(data).hexdigest(), secret=hashlib.sha256(ticket["password"].encode()).hexdigest())
-        if ac is not None and ticket.get("source") == "kunos" and effects and conditions["kind"] in ("rain", "snow"):
-            ext = Path(ac, "content/tracks", ticket["track"], "extension")
+                     digest=hashlib.sha256(data).hexdigest(), secret=hashlib.sha256(password.encode()).hexdigest() if password else None)
+        if precipitation is not None:
+            ext = precipitation / "extension"
             script = f"map2lap_lobby_{uuid.uuid4().hex}.lua"
             source = weather.SCRIPT.read_bytes()
             config = ext / "ext_config.ini"

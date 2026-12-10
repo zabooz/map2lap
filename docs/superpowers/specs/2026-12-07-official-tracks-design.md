@@ -153,5 +153,5 @@ activate or release it on the site's admin page.
 - A track not installed has no line on the map: `track.json` carries no points.
 - Untested on a real install: the 544 MB Heiligenblut Short download into AC on Windows, and driving it afterwards.
 
-How it is built: [architecture.md](../../architecture.md#official-tracks). Tests: `engine/tests/test_official.py`,
+How it is built: [architecture.md](../../architecture.md#map2lap-tracks). Tests: `engine/tests/test_official.py`,
 `engine/tests/test_server_official.py`, `ui/e2e/official.e2e.ts`, `engine/tests/test_publish_track.py`.

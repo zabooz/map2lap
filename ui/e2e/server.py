@@ -584,7 +584,7 @@ def stand_ins():
         if path == "roll":
             assert fields["round_id"] == "round-1" and fields["track_version"] == 1
             if lobby_site["mine"] or lobby_site["remote_members"]:
-                notice = {"warning": "Your lobby closed or was left when you entered the Official race."}
+                notice = {"warning": "Your lobby closed or was left when you entered the Map2Lap race."}
                 lobby_site.update(mine=None, remote_members={})
             mp_grid["entry"] = {"name": fields["name"], "car": fields["car"], "roll": 63}
         if path == "car":
@@ -620,7 +620,7 @@ def stand_ins():
         notice = {}
         if fields is not None and (not path or path.endswith("/join")) and mp_grid.pop("entry", None):
             mp_grid["removed"] = True
-            notice = {"warning": "Left your Official race entry to enter the lobby."}
+            notice = {"warning": "Left your Map2Lap race entry to enter the lobby."}
         mine = lobby_site["mine"]
         listed = [{**remote_view, "members": 1 + len(lobby_site["remote_members"])}]
         if mine and mine.get("listed"):
@@ -756,7 +756,13 @@ def stand_ins():
     mapcache.usage = lambda: (5000000, 3)
     mapcache.clear = lambda: (calls.append(["map data cleared"]), 5000000)[1]
     real_play = server.play
-    def play(name, clock=None, weather_options=None, car=None, *, session=None, laps=None, ai=None, grip=None, record=False):
+    def play(name, clock=None, weather_options=None, car=None, *, session=None, laps=None, ai=None, grip=None, record=False, stock_layout=None):
+        if stock_layout is not None:
+            race = Path(server.race_ini())
+            if not race.exists():
+                race.parent.mkdir(exist_ok=True)
+                race.write_text("[RACE]\nMODEL=car_a\n")
+            return real_play(name, clock, weather_options, car, session=session, grip=grip, stock_layout=stock_layout)
         calls.append(["play", name] if laps is None else ["play", name, laps])
         if record:
             return real_play(name, clock, weather_options, car, session=session, record=True)
@@ -773,6 +779,8 @@ def stand_ins():
             calls.append(["online",ini.get("REMOTE","SERVER_IP"),ini.get("RACE","TRACK"),ini.get("REMOTE","REQUESTED_CAR")])
             calls.append(["race weather",ini["LIGHTING"]["__CM_WEATHER_TYPE"],ini["LIGHTING"]["__MAP2LAP_SEASON"],
                           Path(AC, "extension/weather-controllers/map2lap/controller.lua").is_file()])
+        else:
+            calls.append(["offline layout", ini["RACE"]["TRACK"], ini["RACE"]["CONFIG_TRACK"]])
     system.start_ac = start_ac
     calculate = server.ailanejobs.compute
     def lane_worker(*args):

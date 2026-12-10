@@ -97,8 +97,8 @@ A notice in the page’s top-centre stack, including Editor progress/errors (`co
 build status own their errors separately.
 
 **Multiplayer session card**:
-The control at the top left of every workspace for Official qualifying, the queue countdown, race entry and lobby membership.
-It shows lobby occupancy and readiness, expands to list the drivers, and opens automatically when the Official grid closes.
+The control at the top left of every workspace for Map2Lap qualifying, the queue countdown, race entry and lobby membership.
+It shows lobby occupancy and readiness, expands to list the drivers, and opens automatically when the Map2Lap grid closes.
 
 **Inspector**:
 The fixed-width right panel with Selection, Properties and Details tabs. Selection stays pinned; separate Under pointer
@@ -458,8 +458,8 @@ Map2Lap's CSP app in AC: shows the route metre, marks spots, records drives.
 **Mark**:
 A spot saved from AC by the Track Debug app, with the focused car's telemetry around it and a screenshot (`tools/mark.py` reads it).
 
-**Official track**:
-A finished track the author published, installed from My tracks → Official (`app/official.py`): the folder `m2l_<id>`
+**Map2Lap track**:
+A finished track the author published, installed from My tracks → Map2Lap (`app/official.py`): the folder `m2l_<id>`
 with `"official": {"id", "version"}` in `data/map2lap.json`, the same for every user. Never edited or rebuilt; a newer
 version replaces it whole.
 

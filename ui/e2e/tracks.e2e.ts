@@ -41,6 +41,25 @@ test("My tracks Play asks for this drive's car and weather before starting", asy
   expect(((await (await page.request.get("/api/settings")).json()) as {car: string | null}).car).toBe(defaultCar);
 });
 
+test("My tracks has a Kunos tab with Play for each installed layout", async ({page, backend}) => {
+  await page.goto("/");
+  await page.getByTestId("nav-my-tracks").click();
+  const panel = page.getByTestId("workspace-panel");
+  await expect(panel.getByRole("button", {name: "Map2Lap", exact: true})).toBeVisible({timeout: 2000});
+  await panel.getByRole("button", {name: "Kunos", exact: true}).click();
+  const list = page.getByTestId("my-tracks-list");
+  await expect(list.getByRole("button")).toHaveCount(2);
+  await panel.getByLabel("Search tracks").fill("indy");
+  await expect(list.getByRole("button")).toHaveCount(1);
+  await expect(panel.getByTestId("build-options")).toHaveCount(0);
+  await expect(panel.getByRole("button", {name: /delete track|rebuild|^edit$/i})).toHaveCount(0);
+  await list.getByRole("button", {name: "Play Brands Hatch - Indy"}).click();
+  await startDriving(page);
+  await expect.poll(backend.calls).toContainEqual(["offline layout", "ks_brands_hatch", "indy"]);
+  await page.getByTestId("nav-multiplayer").click();
+  await expect(panel.getByRole("button", {name: "Map2Lap", exact: true})).toBeVisible();
+});
+
 test("a build stopped", async ({page}) => {
   await route(page, "Stopped one");
   await page.locator("#go").click();
@@ -205,7 +224,7 @@ test("My tracks automatically picks the first track on entry and refresh, retain
   await expect(card(page)).toContainText('Alpha Test');
   await expect(page.getByRole('slider', {name: 'Corridor each side', exact: true})).toBeEnabled();
   await list.filter({hasText: 'Beta Test'}).click();
-  await page.getByRole('button', {name: 'Official', exact: true}).click();
+  await page.getByRole('button', {name: 'Map2Lap', exact: true}).click();
   await expect(page.getByTestId('build-options')).toHaveCount(0);
   await page.getByRole('button', {name: 'Built', exact: true}).click();
   await expect(card(page)).toContainText('Beta Test');

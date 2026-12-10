@@ -35,7 +35,7 @@ class PlayAtAnHourTest(unittest.TestCase):
         self.race = Path(self.tmp.name, "race.ini")
         self.race.write_text(RACE)
 
-    def started(self, *args, weather_effects=True, **options):
+    def started(self, *args, weather_effects=True, name="one", **options):
         with mock.patch.object(server.settings, "ac_path", return_value=str(self.ac)), \
              mock.patch.object(server.settings, "load", return_value={**server.settings.DEFAULTS, 'weather_effects': weather_effects}), \
              mock.patch.object(csp, "busy", return_value=False), \
@@ -45,10 +45,35 @@ class PlayAtAnHourTest(unittest.TestCase):
              mock.patch.object(server, "play_car", return_value=(None, None)), \
              mock.patch.object(server, "_watch_best") as watch, \
              mock.patch.object(system, "start_ac") as launch:
-            code, self.answer = server.play("one", *args, **options)
+            code, self.answer = server.play(name, *args, **options)
             self.launch_args = launch.call_args
             self.watch_args = watch.call_args
         return code, launch.called
+
+    def test_play_kunos_layout_in_practice_and_restore_the_previous_session(self):
+        track = self.ac / "content/tracks/ks_brands_hatch"
+        (track / "indy/data").mkdir(parents=True)
+        (track / "indy/data/surfaces.ini").touch()
+        (track / "ui/indy").mkdir(parents=True)
+        (track / "ui/indy/ui_track.json").write_text('{"name":"Brands Hatch - Indy"}')
+        (track / "geometry.kn5").touch()
+        (track / "models_indy.ini").write_text("[MODEL_0]\nFILE=geometry.kn5")
+        before = self.race.read_bytes()
+        with mock.patch.object(server.multiplayer, "watch"):
+            self.assertEqual((404, False), self.started(name="ks_brands_hatch", stock_layout="gp"))
+            self.assertEqual((200, True), self.started(name="ks_brands_hatch", stock_layout="indy", weather_options={"kind": "snow"}))
+        ini = self.ini()
+        self.assertEqual((ini["RACE"]["TRACK"], ini["RACE"]["CONFIG_TRACK"]), ("ks_brands_hatch", "indy"))
+        self.assertEqual((ini["SESSION_0"]["TYPE"], ini["REMOTE"]["ACTIVE"]), ("1", "0"))
+        self.assertEqual(ini["LIGHTING"]["__MAP2LAP_SEASON"], "winter")
+        self.assertTrue(list((track / "extension").glob("*.lua")))
+        self.assertFalse(server.multiplayer.pending(self.race, online_only=True))
+        server.multiplayer.restore(self.race)
+        self.assertEqual(self.race.read_bytes(), before)
+        self.assertFalse((track / "extension").exists())
+        (track / "data").mkdir()
+        mytracks.save(track, {"kind": "circuit", "title": "My Brands Hatch"})
+        self.assertFalse(server.kunostracks.listing(self.ac))
 
     def test_global_effects_switch_disables_script_and_helper_but_keeps_native_weather(self):
         for enabled in (True, False, True):

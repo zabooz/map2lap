@@ -14,11 +14,11 @@ export type PlaySession = {car: string; clock?: number; grip?: string | GripEdit
 /** Start AC with the chosen session, car and conditions. */
 export function usePlay() {
   const [starting, setStarting] = useState(false);
-  const [asking, setAsking] = useState<{name: string; timedMode?: TimedMode; clock?: number; weather: WeatherOptions; saving: boolean; saveFailed: boolean} | null>(null);
+  const [asking, setAsking] = useState<{name: string; layout?: string; timedMode?: TimedMode; clock?: number; weather: WeatherOptions; saving: boolean; saveFailed: boolean} | null>(null);
 
-  const choose = (name: string, timedMode?: TimedMode, clock?: number, weather: WeatherOptions = DEFAULT_WEATHER,
+  const choose = (track: string | {name: string; layout: string}, timedMode?: TimedMode, clock?: number, weather: WeatherOptions = DEFAULT_WEATHER,
     saving?: Promise<string | null>) => {
-    const request = {name, timedMode, clock, weather: {...weather}, saving: !!saving, saveFailed: false};
+    const request = {...(typeof track === "string" ? {name: track} : track), timedMode, clock, weather: {...weather}, saving: !!saving, saveFailed: false};
     setAsking(request);
     if (saving) void saving.then(saved => setAsking(current => current === request
       ? {...current, name: saved ?? current.name, saving: false, saveFailed: saved === null} : current),
@@ -26,7 +26,8 @@ export function usePlay() {
   };
 
   const start = async (session: PlaySession) => {
-    const result = await post<{ok: boolean; lane: "manual" | "failed"; token: string}>("/api/play", {name: asking?.name, ...session});
+    const result = await post<{ok: boolean; lane: "manual" | "failed"; token: string}>(
+      asking?.layout === undefined ? "/api/play" : "/api/kunos/play", {name: asking?.name, layout: asking?.layout, ...session});
     if (result.ok) {
       setAsking(null);
       setStarting(true);

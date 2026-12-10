@@ -135,6 +135,12 @@ def kunos_date(options):
     return int(datetime(2024, month, 15, tzinfo=UTC).timestamp())
 
 
+def apply_kunos_date(ini, options):
+    """Select the track's native seasonal materials while keeping the session's time of day."""
+    ini["LIGHTING"]["__CM_DATE"] = str(kunos_date(options))
+    ini["LIGHTING"]["__CM_DATE_USE_TIME"] = "0"
+
+
 def kunos_graphics(options):
     """CSP WeatherFX type and seasonal date in an acServer weather name for stock Kunos layouts. Pure."""
     native = weather_type(options)

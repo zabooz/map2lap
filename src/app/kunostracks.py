@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import shutil
 
-from app import lobbyfresh
+from app import lobbyfresh, mytracks
 
 # AC also loads mods from content/tracks, including extra layouts inside original track folders.
 # The stock folder and layout pair identifies the base-game or DLC content on both PCs.
@@ -57,6 +57,8 @@ def entry(ac, name, layout):
     if not ac or not isinstance(name, str) or layout not in LAYOUTS.get(name, ()):
         return None
     folder = Path(ac, "content/tracks", name)
+    if (folder / mytracks.FILE).is_file():
+        return None  # A locally built track can share a stock folder name.
     if not (folder / layout / "data/surfaces.ini").is_file() or not _installed_models(folder, layout):
         return None
     try:

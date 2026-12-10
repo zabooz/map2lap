@@ -30,7 +30,7 @@ class Hostable(unittest.TestCase):
     def test_refusals(self):
         cases = {
             "Saved in the Editor: only fresh builds can be hosted": fresh(edited=True),
-            "Official tracks are raced in Official races": fresh(official={"id": "x", "version": 1}),
+            "Choose Multiplayer → Map2Lap to race this track": fresh(official={"id": "x", "version": 1}),
             "Not built": fresh(kn5_bytes=None),
             "Built with another Map2Lap version": fresh(version="0.8.9"),
             "Map data changed since this build": fresh(data={"overture": "2026-10-01.0", "osm": "etag-2"}),

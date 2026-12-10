@@ -5,7 +5,7 @@ import type {Page} from "@playwright/test";
 async function openOfficial(page: Page) {
   await page.goto("/");
   await page.getByTestId("nav-my-tracks").click();
-  await button(page, "Official").click();
+  await button(page, "Map2Lap").click();
 }
 
 const list = (page: Page) => page.locator("#pane-mine button");
@@ -19,7 +19,7 @@ test("an official track installs from the list and then plays, without build or 
   await expect(actions(page).getByRole("button", {name: /▶ Play/})).toHaveCount(0);
   await actions(page).getByRole("button", {name: /^Install/}).click();
   await expect(list(page)).toHaveText([/Delta Official.*v1/]);
-  await expect(card(page)).toContainText("Official");
+  await expect(card(page)).toContainText("Map2Lap");
   for (const name of ["Edit", "Rebuild", "Build as copy"]) await expect(actions(page).getByRole("button", {name, exact: true})).toHaveCount(0);
   await expect(page.getByTestId("build-options")).toHaveCount(0);
   await expect(card(page).getByRole("textbox", {name: "Track code"})).toHaveCount(0);

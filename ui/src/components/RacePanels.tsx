@@ -31,7 +31,7 @@ export function RaceTrackPanel({race, local, stage, clockLabel, clock, clockColo
   return <section className={card.card} aria-label="Race track">
     <div className={card.content}>
       <div className={card.top}><span className={`${card.badge} ${card.run}`}>{stage}</span>
-        <span className={card.time}>Official{race.track_version ? ` · v${race.track_version}` : ""}</span></div>
+        <span className={card.time}>Map2Lap{race.track_version ? ` · v${race.track_version}` : ""}</span></div>
       <h2 className={card.title}>{title}</h2>
       <dl className={card.stats}>
         {kind && <div><dt>Course</dt><dd>{cap(kind)}</dd></div>}

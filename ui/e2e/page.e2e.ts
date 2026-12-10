@@ -161,7 +161,7 @@ test("the shared highlight follows the selected mode in New track, My tracks and
   await page.emulateMedia({reducedMotion: "no-preference"});
   await page.goto("/");
   const panel = page.getByTestId("workspace-panel");
-  for (const [tab, choice] of [["nav-new-track", "Area"], ["nav-my-tracks", "Official"], ["nav-multiplayer", "Lobbies"]]) {
+  for (const [tab, choice] of [["nav-new-track", "Area"], ["nav-my-tracks", "Map2Lap"], ["nav-multiplayer", "Lobbies"]]) {
     await page.getByTestId(tab).click();
     const button = panel.getByRole("button", {name: choice, exact: true});
     await button.click();

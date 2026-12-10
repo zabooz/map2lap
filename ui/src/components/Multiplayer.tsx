@@ -106,7 +106,7 @@ function course(race: RaceFacts & {race_id?: string; round_id?: string}): MapCou
 export interface RaceMapCourses {scheduled: MapCourse; finished?: MapCourse}
 
 export type MultiplayerKind = "official" | "hosted";
-export const MULTIPLAYER_KINDS: readonly (readonly [MultiplayerKind, string])[] = [["official", "Official"], ["hosted", "Lobbies"]];
+export const MULTIPLAYER_KINDS: readonly (readonly [MultiplayerKind, string])[] = [["official", "Map2Lap"], ["hosted", "Lobbies"]];
 
 type Props = {
   acOk: boolean; settings: () => void; details: HTMLElement | null; onTrack: (courses: RaceMapCourses) => void; localTrack?: InstalledTrack;
@@ -241,7 +241,7 @@ function OfficialRaces({acOk, settings, details, onTrack, localTrack, live, visi
 
   useMultiplayerNotice("lobby-build", "Lobby track build failed", lobbies.find(lobby => lobby.build_error)?.build_error);
   useMultiplayerNotice("lobby-host", "Hosting failed", hostError);
-  useMultiplayerNotice("race-offline", "Official races", offline);
+  useMultiplayerNotice("race-offline", "Map2Lap races", offline);
   useMultiplayerNotice("race-install", "Track installation failed", installError);
   const frozen = ticket ?? grid?.preparing;
   const queued = !!grid?.entry;

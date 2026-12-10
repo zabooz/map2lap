@@ -163,7 +163,7 @@ test("My tracks shares space between the list and build controls; Official has n
   const panel = (await page.getByTestId('build-options').boundingBox())!;
   expect(list.height).toBeGreaterThan(panel.height);
   expect(panel.y).toBeGreaterThanOrEqual(list.y + list.height);
-   await page.getByRole('button', {name: 'Official', exact: true}).click();
+   await page.getByRole('button', {name: 'Map2Lap', exact: true}).click();
   await expect(page.getByTestId('build-options')).toHaveCount(0);
   await expect(page.getByTestId('build-log')).toHaveCount(0);
   await expect(page.getByRole('button', {name: 'Build as copy', exact: true})).toHaveCount(0);

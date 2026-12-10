@@ -12,7 +12,7 @@ export interface OfficialInstall {
 
 interface Progress {state: "idle" | "downloading" | "done" | "error"; id: string | null; done: number; total: number; error: string | null}
 
-/** My tracks → Official: the site's catalog with the installed ones (read when shown), and Install / Update with its
+/** My tracks → Map2Lap: the site's catalog with the installed ones (read when shown), and Install / Update with its
     progress. active: the Official list is on screen. onInstalled: a track was put into AC (the Built list reads it too). */
 export function useOfficial(active: boolean, onInstalled: () => void) {
   const [tracks, setTracks] = useState<Track[]>([]);
@@ -22,7 +22,7 @@ export function useOfficial(active: boolean, onInstalled: () => void) {
   const asked = useRef(0);
 
   const show = useCallback((r: {tracks?: Track[]; error?: string | null} | null) => {
-    if (!r?.tracks) return setNote("Map2Lap could not read the official track list");
+    if (!r?.tracks) return setNote("Could not read the Map2Lap track list");
     setTracks(r.tracks);
     setNote(r.error ?? null);
   }, []);
