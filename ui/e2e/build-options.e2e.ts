@@ -30,14 +30,16 @@ test("Auto-Stitch starts off, joins the track code and the build, and a rebuild 
   const row = card(page).locator("dl > div").filter({has: page.getByText("Auto-Stitch", {exact: true})});
   await expect(row.locator("dd")).toHaveText("On");
   const steps = card(page).getByRole("list", {name: "Build steps"});
-  await expect(steps.getByRole("listitem", {name: /Waiting/})).toHaveCount(7);
+  const routeSteps = ["Calculating route", "Downloading map data", "Building road tiles", "Terrain, trees & buildings",
+    "Distant terrain", "Writing track file", "Generating AI line", "Cleaning up"];
+  await expect(steps.getByRole("listitem", {name: /Waiting/})).toHaveText(routeSteps);
   await expect(page.getByRole("textbox", {name: "Track code"})).toHaveValue(/^M2L4-/);
   const requested = page.waitForRequest(r => r.url().endsWith("/api/build"));
   await page.locator("#go").click();
   expect((await requested).postDataJSON()).toMatchObject({auto_stitch: true});
   await expect.poll(backend.calls).toContainEqual(["auto_stitch", "stitched", true]);
   await expect(card(page)).toContainText("Installed in Assetto Corsa.");
-  await expect(steps.getByRole("listitem", {name: /Complete/})).toHaveCount(7);
+  await expect(steps.getByRole("listitem", {name: /Complete/})).toHaveText(routeSteps);
   await expect(row.locator("dd")).toHaveText("On");
 
   await page.getByTestId("nav-my-tracks").click();
