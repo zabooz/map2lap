@@ -130,7 +130,10 @@ def driver(path):
         name = _ini(path.read_bytes()).get("CAR_0", "DRIVER_NAME", fallback="")
     except (Refused, OSError):
         name = ""
-    name = (name.strip() or drivername.get(path.parents[1])).strip()
+    # "Player" is AC's placeholder in race.ini when no name was set: the AC profile or Steam name comes first.
+    if name.strip() in ("", "Player"):
+        name = drivername.get(path.parents[1])
+    name = name.strip()
     if name in ("", "Player"):
         suffix = hashlib.sha256(feedback.installation_key().encode()).hexdigest()[:6]
         name = f"Driver {suffix}"

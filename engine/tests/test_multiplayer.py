@@ -3,6 +3,7 @@ import json
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -119,3 +120,12 @@ class MultiplayerTest(unittest.TestCase):
             view = multiplayer.player_view(value, Path(root), "Player")
             self.assertNotIn("never-in-http-response", repr(view))
             self.assertFalse(view["join"]["installed"])
+
+    def test_ac_placeholder_driver_name_falls_back_to_the_profile_name(self):
+        """AC writes DRIVER_NAME=Player when no name was set: the AC profile or Steam name comes before "Driver xxxxxx"."""
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "Assetto Corsa" / "cfg" / "race.ini"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"[CAR_0]\nDRIVER_NAME=Player\n")
+            with unittest.mock.patch.object(multiplayer.drivername, "get", return_value="Zaboo"):
+                self.assertEqual(multiplayer.driver(path), "Zaboo")
