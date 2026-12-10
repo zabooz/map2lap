@@ -142,16 +142,18 @@ def kill_tree(pid):
         pass
 
 
-def _logged_on(log):
+def _logged_on(log, offline=False):
     """The account a Steam connection log (logs/connection_log.txt) ends signed in with, else 0: its last state line,
-    e.g. "[Logged On, 4, 7] [U:1:155752522] ...", is "Logged On". Pure."""
+    e.g. "[Logged On, 4, 7] [U:1:155752522] ...", is "Logged On". offline: the last line's account in any state
+    (Steam in offline mode, or signed out because the account went online on another machine). Pure."""
     states = re.findall(r"\] \[([A-Za-z ]+), [^\]]*\] \[U:1:(\d+)\]", log)
-    return int(states[-1][1]) if states and states[-1][0] == "Logged On" else 0
+    return int(states[-1][1]) if states and (offline or states[-1][0] == "Logged On") else 0
 
 
-def steam_user():
+def steam_user(offline=False):
     """Signed-in Steam user (ActiveProcess/ActiveUser in the registry); 0: Steam isn't running or is still signing in.
-    Linux' Steam writes no ActiveUser into registry.vdf (only SteamPID): there its connection log says it (_logged_on)."""
+    Linux' Steam writes no ActiveUser into registry.vdf (only SteamPID): there its connection log says it (_logged_on).
+    offline: also the account of a Steam that runs offline (one account on two machines is online on one only)."""
     if not WIN:
         for p in LINUX_REGISTRY:
             try:
@@ -165,7 +167,7 @@ def steam_user():
             try:
                 with open(os.path.join(steam, "logs", "connection_log.txt"), encoding="utf-8", errors="replace") as f:
                     f.seek(max(0, os.fstat(f.fileno()).st_size - 65536))     # (the end: the log grows for weeks)
-                    user = _logged_on(f.read())
+                    user = _logged_on(f.read(), offline)
             except OSError:
                 continue
             if user:
@@ -204,8 +206,9 @@ def _detached(cmd, **kw):
 
 def ensure_steam(wait_s=90.0):
     """Start Steam if it isn't running and wait until it is signed in (acs.exe without the launcher needs it and
-    doesn't start Steam itself); returns True when ready."""
-    if running("steam.exe") and steam_user():
+    doesn't start Steam itself); returns True when ready. A Steam that already runs is ready offline too: one account
+    on two machines is online on one only, and AC runs on the other with Steam offline."""
+    if running("steam.exe") and steam_user(offline=True):
         return True
     if not running("steam.exe"):
         cmd = _steam_command()
