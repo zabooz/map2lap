@@ -23,6 +23,7 @@ import {fmtBytes} from "./format";
 import {NewTrackPane} from "./components/NewTrackPane";
 import {SettingsDialog} from "./components/SettingsDialog";
 import {CardCode, PlayButton, StatusCard} from "./components/StatusCard";
+import {KunosMap} from "./components/KunosMap";
 import {TrackMap} from "./components/TrackMap";
 import {ThemeSwitch} from "./components/ThemeSwitch";
 import {useBuild} from "./hooks/useBuild";
@@ -34,7 +35,7 @@ import {usePlay} from "./hooks/usePlay";
 import {useRelease} from "./hooks/useRelease";
 import {useSettings} from "./hooks/useSettings";
 import {useStored} from "./hooks/useStored";
-import {fetchTrackEditorState, useTrackEditorState, useTracks} from "./hooks/useTracks";
+import {fetchTrackEditorState, useTrackEditorState, kunosKey, useKunosTracks, useTracks} from "./hooks/useTracks";
 import type {BuildOptions, EditorLoadStatus, Mode, Tab, TimedMode, Track, TrackGroup} from "./types";
 
 const RaceScene = lazy(() => import("./components/RaceScene"));
@@ -151,6 +152,8 @@ export function App() {
   const kunos = mine && group === "kunos";
   const groupTracks = group === "built" ? own : group === "official" ? official.tracks : [];
   const query = trackSearch.trim().toLowerCase();
+  const kunosTracks = useKunosTracks(kunos, query, trackFilter);
+  const layout = kunosTracks.picked;
   const shownTracks = groupTracks.filter(t => (trackFilter === "all" || trackMode(t) === trackFilter)
     && (t.title.toLowerCase().includes(query) || t.name.toLowerCase().includes(query)));
   const picked = mine ? shownTracks.find(t => t.name === pickedName) ?? shownTracks[0] : undefined;
@@ -323,7 +326,7 @@ export function App() {
             <div className={`${styles.panes}${mine ? ` ${styles.mine}` : ""}`}>
               <NewTrackPane track={track} off={tab !== "new"} busy={busy} onMove={setMove} />
               {mine && <MyTracksPane tracks={shownTracks} group={group} pick={pick} search={trackSearch} filter={trackFilter} note={official.note}
-                playDisabled={busy || starting || !acOk} onKunosPlay={({name, layout}) => choose({name, layout})}
+                kunos={kunosTracks}
                 onFilter={value => { setTrackFilter(value); setShowResult(false); }}
                 onSearch={value => { setTrackSearch(value); setShowResult(false); }}
                 onGroup={value => { setGroup(value); setShowResult(false); }} onPick={pickTrack} />}
@@ -347,6 +350,9 @@ export function App() {
                 <button type="button" data-testid="my-tracks-edit" title="Open this track in the Editor"
                         disabled={busy || !acOk || !picked?.kn5_bytes} onClick={editPickedTrack}>Edit</button>
               )}
+              {kunos && <button type="button" className={styles.playAct} title={playTitle(layout?.kind)}
+                disabled={busy || starting || !acOk || !layout} onClick={() => { if (layout) choose(layout); }}>
+                {starting ? "Starting …" : "▶ Play"}</button>}
               {mine && group === "built" && (
                 <button className={styles.playAct} title={playTitle(picked?.kind)} onClick={() => { if (picked) void startPlay(picked.name, picked.kind, picked.ab_timing); }}
                         disabled={busy || !picked?.kn5_bytes || starting || !acOk}>{starting ? "Starting …" : "▶ Play"}</button>
@@ -371,13 +377,14 @@ export function App() {
         </div>
       </aside>
 
-      <main className={`${styles.main} ${tab !== "edit" && (!kunos || busy || result) ? styles.withDetails : ""}`} inert={settingsOpen}>
+      <main className={`${styles.main} ${tab !== "edit" ? styles.withDetails : ""}`} inert={settingsOpen}>
         <div ref={setSessionHost} className={styles.sessionHost} />
         <div ref={mapSpace} className={styles.mapSpace}>
-          <div hidden={show3D}>
+          <div hidden={show3D || kunos}>
             <TrackMap tab={tab} track={track} picked={tab === "multiplayer" ? viewedTrack : picked} move={move}
                       cars={show3D ? undefined : liveRace?.cars} trail={trail} />
           </div>
+          {layout && <KunosMap key={kunosKey(layout)} track={layout} />}
           {show3D && <ErrorBoundary key={sceneTrack.name} message="The 3D race view could not start">
             <Suspense fallback={<div className={styles.hint}>Loading 3D view …</div>}>
               <RaceScene key={sceneTrack.official?.version ?? sceneTrack.built} name={sceneTrack.name} live={liveRace} course={sceneCourse}
@@ -404,8 +411,8 @@ export function App() {
             <div ref={setLobbyList} className={styles.lobbies} aria-label="Open lobbies" role="region" />}
         </div>
         {tab === "multiplayer" && <aside ref={setRaceDetails} className={styles.details} aria-label="Race details" />}
-        {tab !== "edit" && tab !== "multiplayer" && (!kunos || busy || result) && <aside data-testid="track-details" className={styles.details} aria-label="Track details">
-          <StatusCard status={status} showResult={showResult} tab={tab} mode={track.mode} group={group} picked={picked} repair={pickedEditor?.repair}
+        {tab !== "edit" && tab !== "multiplayer" && <aside data-testid="track-details" className={styles.details} aria-label="Track details">
+          <StatusCard status={status} showResult={showResult} tab={tab} mode={track.mode} group={group} picked={picked} kunos={layout} repair={pickedEditor?.repair}
                       installed={installed} title={track.title.trim()} selection={track.selection} width={width}
                       options={options} hasTracks={groupTracks.length > 0} version={version}
                       officialInstalling={installingPicked ? installingPicked.part : undefined}

@@ -500,8 +500,13 @@ def fill():
         (brands / f"models_{layout}.ini").write_text("[MODEL_0]\nFILE=ks_brands_hatch.kn5\n")
         ui = brands / "ui" / layout
         ui.mkdir(parents=True)
+        if layout == "gp":
+            Image.new("RGBA", (160, 96), "white").save(brands / layout / "map.png")
+        else:
+            Image.new("RGBA", (96, 80), "white").save(ui / "outline.png")
         (ui / "ui_track.json").write_text(json.dumps({"name": f"Brands Hatch - {layout.title()}",
-                                                      "tags": ["original", "circuit"], "pitboxes": 22}))
+                                                      "tags": ["original", "circuit"], "pitboxes": 24, "city": "Fawkham",
+                                                      "country": "Great Britain", "length": 1929 if layout == "indy" else 3908}))
     catalog["offline"] = False
     official_track()
     server.official_state.update(state="idle", id=None, done=0, total=0, error=None)

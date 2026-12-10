@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from "react";
 import {get} from "../api";
-import type {Track, TrackEditorState} from "../types";
+import type {KunosTrack, Mode, Track, TrackEditorState} from "../types";
 
 /** The tracks built before and the car Play would start with. */
 export function useTracks() {
@@ -57,3 +57,33 @@ export function useTrackEditorState(track: Track | undefined) {
 
   return result?.key === key ? result.state : null;
 }
+
+
+/** Installed layouts and the visible selection shared by Play, the preview and track details. */
+export function useKunosTracks(active: boolean, query: string, filter: Mode | "all") {
+  const [key, setKey] = useState("");
+  const [tracks, setTracks] = useState<KunosTrack[]>([]);
+  const [status, setStatus] = useState("Reading installed tracks…");
+  useEffect(() => {
+    if (!active) return;
+    let request: AbortController;
+    const refresh = async () => {
+      request?.abort();
+      const controller = request = new AbortController();
+      const data = await get<{tracks: KunosTrack[]}>("/api/kunos", controller.signal);
+      if (controller.signal.aborted) return;
+      setTracks(data?.tracks ?? []);
+      setStatus(data?.tracks ? "" : "Could not read the installed Kunos tracks.");
+    };
+    void refresh();
+    window.addEventListener("focus", refresh);
+    return () => { request.abort(); window.removeEventListener("focus", refresh); };
+  }, [active]);
+  const shown = tracks.filter(t => (filter === "all" || filter === t.kind)
+    && [t.name, t.layout, t.title].some(value => value.toLowerCase().includes(query)));
+  const picked = active ? shown.find(t => kunosKey(t) === key) ?? shown[0] : undefined;
+  const empty = status || (tracks.length ? "No matching tracks." : "No Kunos tracks installed.");
+  return {shown, picked, empty, select: (track: KunosTrack) => setKey(kunosKey(track))};
+}
+
+export const kunosKey = (track: KunosTrack) => `${track.name}/${track.layout}`;

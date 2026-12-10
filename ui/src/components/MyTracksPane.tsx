@@ -1,5 +1,4 @@
-import {useEffect, useState} from "react";
-import {get} from "../api";
+import {kunosKey, type useKunosTracks} from "../hooks/useTracks";
 import {fmtDate} from "../format";
 import type {Mode, Track, TrackGroup} from "../types";
 import styles from "./MyTracksPane.module.css";
@@ -20,11 +19,24 @@ const officialTag = ({official: o}: Track) => !o ? "" : o.installed_version == n
   : o.update ? `v${o.installed_version} · Update to v${o.version}` : `v${o.installed_version}`;
 
 /** The tracks in the selected My Tracks tab. */
-export function MyTracksPane({tracks, group, pick, search, filter, note, playDisabled, onKunosPlay, onFilter, onSearch, onGroup, onPick}: {
+export function MyTracksPane({tracks, group, pick, search, filter, note, kunos, onFilter, onSearch, onGroup, onPick}: {
   tracks: Track[]; group: TrackGroup; pick: string | null; search: string; filter: TrackFilter; note?: string | null; onFilter: (type: TrackFilter) => void;
-  playDisabled: boolean; onKunosPlay: (track: KunosTrack) => void;
+  kunos: ReturnType<typeof useKunosTracks>;
   onSearch: (value: string) => void; onGroup: (group: TrackGroup) => void; onPick: (t: Track) => void;
 }) {
+  const empty = group === "kunos" ? kunos.empty : group === "official" ? "No Map2Lap tracks yet."
+    : search.trim() || filter !== "all" ? "No matching tracks." : "No tracks yet. Build one under “New track”.";
+  const rows = group === "kunos" ? kunos.shown.map(t => (
+    <button type="button" key={kunosKey(t)} className={`${styles.track}${t === kunos.picked ? ` ${styles.on}` : ""}`}
+      aria-pressed={t === kunos.picked} onClick={() => kunos.select(t)}><b title={t.title}>{t.title}</b></button>
+  )) : tracks.map(t => (
+    <button key={t.name} className={`${styles.track}${t.name === pick ? ` ${styles.on}` : ""}`} aria-pressed={t.name === pick} onClick={() => onPick(t)}>
+      <b title={t.title}>{t.title}</b>
+      <small>{TYPE_LABELS[trackMode(t)]} · {t.official ? officialTag(t) : t.outdated
+         ? <span className={styles.old}>{versionTag(t)} – old</span> : versionTag(t)}{t.edited && " · Edited"}</small>
+      <span className={styles.when}>{t.official ? t.official.published ?? "" : fmtDate(t.saved ?? t.built)}</span>
+    </button>
+  ));
   return (
     <div className={styles.pane}>
       <Seg choices={GROUPS} value={group} onChoose={onGroup} />
@@ -38,51 +50,9 @@ export function MyTracksPane({tracks, group, pick, search, filter, note, playDis
         </select>
       </div>
       {group === "official" && note && <p data-testid="official-note" className={styles.note}>{note}</p>}
-      {group === "kunos" ? <KunosList search={search} filter={filter} disabled={playDisabled} play={onKunosPlay} /> :
       <div id="pane-mine" data-testid="my-tracks-list" className={styles.list}>
-        {tracks.length ? tracks.map(t => (
-          <button key={t.name} className={`${styles.track}${t.name === pick ? ` ${styles.on}` : ""}`} aria-pressed={t.name === pick} onClick={() => onPick(t)}>
-            <b title={t.title}>{t.title}</b>
-            <small>{TYPE_LABELS[trackMode(t)]} · {t.official ? officialTag(t) : t.outdated
-               ? <span className={styles.old}>{versionTag(t)} – old</span> : versionTag(t)}{t.edited && " · Edited"}</small>
-            <span className={styles.when}>{t.official ? t.official.published ?? "" : fmtDate(t.saved ?? t.built)}</span>
-          </button>
-        )) : <p className="empty">{group === "official" ? "No Map2Lap tracks yet." : search.trim() || filter !== "all" ? "No matching tracks." : "No tracks yet. Build one under “New track”."}</p>}
-      </div>}
+        {rows.length ? rows : <p className="empty">{empty}</p>}
+      </div>
     </div>
   );
-}
-
-interface KunosTrack {name: string; layout: string; title: string; kind: Mode}
-
-function KunosList({search, filter, disabled, play}: {
-  search: string; filter: TrackFilter; disabled: boolean; play: (track: KunosTrack) => void;
-}) {
-  const [tracks, setTracks] = useState<KunosTrack[]>([]);
-  const [status, setStatus] = useState("Reading installed tracks…");
-  useEffect(() => {
-    let request: AbortController;
-    const refresh = async () => {
-      request?.abort();
-      const controller = request = new AbortController();
-      const data = await get<{tracks: KunosTrack[]}>("/api/kunos", controller.signal);
-      if (controller.signal.aborted) return;
-      setTracks(data?.tracks ?? []);
-      setStatus(data?.tracks ? "" : "Could not read the installed Kunos tracks.");
-    };
-    void refresh();
-    window.addEventListener("focus", refresh);
-    return () => { request.abort(); window.removeEventListener("focus", refresh); };
-  }, []);
-  const query = search.trim().toLowerCase();
-  const shown = tracks.filter(t => (filter === "all" || filter === t.kind)
-    && [t.name, t.layout, t.title].some(value => value.toLowerCase().includes(query)));
-  return <div id="pane-mine" data-testid="my-tracks-list" className={styles.list}>
-    {shown.map(t => <div key={`${t.name}/${t.layout}`} className={styles.kunosRow}>
-      <span>{t.title}</span>
-      <button type="button" disabled={disabled} aria-label={`Play ${t.title}`}
-        onClick={() => play(t)}>▶ Play</button>
-    </div>)}
-    {!shown.length && <p className="empty">{status || (tracks.length ? "No matching tracks." : "No Kunos tracks installed.")}</p>}
-  </div>;
 }

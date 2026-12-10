@@ -41,7 +41,7 @@ test("My tracks Play asks for this drive's car and weather before starting", asy
   expect(((await (await page.request.get("/api/settings")).json()) as {car: string | null}).car).toBe(defaultCar);
 });
 
-test("My tracks has a Kunos tab with Play for each installed layout", async ({page, backend}) => {
+test("Kunos layouts use the Play button below the list", async ({page, backend}) => {
   await page.goto("/");
   await page.getByTestId("nav-my-tracks").click();
   const panel = page.getByTestId("workspace-panel");
@@ -49,15 +49,60 @@ test("My tracks has a Kunos tab with Play for each installed layout", async ({pa
   await panel.getByRole("button", {name: "Kunos", exact: true}).click();
   const list = page.getByTestId("my-tracks-list");
   await expect(list.getByRole("button")).toHaveCount(2);
-  await panel.getByLabel("Search tracks").fill("indy");
-  await expect(list.getByRole("button")).toHaveCount(1);
+  const play = panel.locator("#actions").getByRole("button", {name: "▶ Play", exact: true});
+  await expect(play).toBeEnabled({timeout: 2000});
+  await expect(list.getByRole("button", {name: /play/i})).toHaveCount(0);
+  await expect(list.getByRole("button").first()).toHaveAttribute("aria-pressed", "true");
+  const indy = list.getByRole("button", {name: "Brands Hatch - Indy", exact: true});
+  await indy.click();
+  await expect(indy).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("dialog", {name: "Play"})).toHaveCount(0);
+  const search = panel.getByLabel("Search tracks");
+  await search.fill("missing track");
+  await expect(play).toBeDisabled();
+  await search.fill("");
+  await expect(indy).toHaveAttribute("aria-pressed", "true");
   await expect(panel.getByTestId("build-options")).toHaveCount(0);
   await expect(panel.getByRole("button", {name: /delete track|rebuild|^edit$/i})).toHaveCount(0);
-  await list.getByRole("button", {name: "Play Brands Hatch - Indy"}).click();
+  await play.click();
   await startDriving(page);
   await expect.poll(backend.calls).toContainEqual(["offline layout", "ks_brands_hatch", "indy"]);
   await page.getByTestId("nav-multiplayer").click();
   await expect(panel.getByRole("button", {name: "Map2Lap", exact: true})).toBeVisible();
+});
+
+test("the selected Kunos layout replaces the road map", async ({page}) => {
+  await page.goto("/");
+  await page.getByTestId("nav-my-tracks").click();
+  await page.getByRole("button", {name: "Kunos", exact: true}).click();
+  const map = page.locator(".leaflet-container");
+  await expect(map).toBeHidden({timeout: 2000});
+  const preview = page.getByRole("region", {name: "Track layout"});
+  const image = preview.getByRole("img");
+  await expect(image).toHaveAttribute("src", "/api/kunos/ks_brands_hatch/gp/map.png");
+  await expect.poll(() => image.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(160);
+  await page.getByRole("button", {name: "Brands Hatch - Indy", exact: true}).click();
+  await expect(image).toHaveAttribute("src", "/api/kunos/ks_brands_hatch/indy/map.png");
+  await expect.poll(() => image.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(96);
+  await page.getByRole("button", {name: "Built", exact: true}).click();
+  await expect(preview).toHaveCount(0);
+  await expect(map).toBeVisible();
+});
+
+test("Kunos track details show the selected layout's installed metadata", async ({page}) => {
+  await page.goto("/");
+  await page.getByTestId("nav-my-tracks").click();
+  await page.getByRole("button", {name: "Kunos", exact: true}).click();
+  const details = page.getByRole("complementary", {name: "Track details"});
+  await expect(details.getByRole("heading", {name: "Brands Hatch - Gp"})).toBeVisible({timeout: 2000});
+  await expect(details).toContainText("3.91 km");
+  await page.getByRole("button", {name: "Brands Hatch - Indy", exact: true}).click();
+  await expect(details.getByRole("heading", {name: "Brands Hatch - Indy"})).toBeVisible();
+  for (const value of ["Circuit", "1.93 km", "Fawkham, Great Britain", "Pit boxes", "24"]) {
+    await expect(details).toContainText(value);
+  }
+  await page.getByLabel("Track type", {exact: true}).selectOption("route");
+  await expect(details).not.toContainText("Brands Hatch");
 });
 
 test("a build stopped", async ({page}) => {

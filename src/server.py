@@ -1775,6 +1775,9 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
         elif self.path == "/api/tracks":
             self._send(200, {"tracks": track_facts(settings.ac_path(), mytracks.listing(settings.ac_path())),
                              "car": play_car()[1]})
+        elif match := re.fullmatch(r"/api/kunos/([a-z0-9_-]+)(?:/([a-z0-9_-]+))?/map\.png", self.path):
+            image = kunostracks.map_image(settings.ac_path(), match[1], match[2] or "")
+            self._send(200 if image else 204, image or b"", "image/png", headers={"Cache-Control": "no-cache"})
         elif self.path == "/api/kunos":
             self._send(200, {"tracks": kunostracks.listing(settings.ac_path())})
         elif self.path == "/api/official":

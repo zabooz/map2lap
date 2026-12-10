@@ -90,8 +90,9 @@ from the Map2Lap site's `GET /api/tracks`, which lists only what the admin activ
   `OfficialTrack` shows install state and progress. `ui/e2e/server.py` serves a small official track from memory.
 
 My tracks → Kunos lists the locally installed base-game and DLC layouts through `kunostracks.listing`.
-Play opens a practice session for that layout. The session backup restores the previous AC settings and removes
-any temporary precipitation script when AC closes.
+The selected layout supplies its length, location and pit count from Kunos metadata. Its map comes from the
+layout’s own `map.png`, with its launcher outline as a fallback. Play opens a practice session for that layout.
+The session backup restores the previous AC settings and removes any temporary precipitation script when AC closes.
 
 ## Parallel (`track/parallel.py`)
 

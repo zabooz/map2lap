@@ -5,6 +5,9 @@ export type Box = [number, number, number, number];
 export type Tab = "new" | "mine" | "edit" | "multiplayer";
 export type Mode = "route" | "area" | "circuit";
 export type TimedMode = "circuit" | "route";
+export interface KunosTrack {
+  name: string; layout: string; title: string; kind: "route" | "circuit"; length_m: number | null; pitboxes: number | null; region: string;
+}
 export type TrackGroup = "built" | "official" | "kunos";
 export type TerrainCell = 1 | 2;
 export interface BuildOptions {terrain_cell_m: TerrainCell; parked_cars: boolean; tree_spacing_m: number; ground_quality: "sd" | "hd"; auto_stitch: boolean;}

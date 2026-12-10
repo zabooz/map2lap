@@ -1,7 +1,7 @@
 import {useId, useLayoutEffect, useRef, type ReactNode} from "react";
 import {buildOptionRows, fmtBytes, fmtDate, fmtLap, fmtSize, fmtTime} from "../format";
 import {MAX_KM, type Selection} from "../hooks/useNewTrack";
-import type {BestLap, BuildOptions, BuildStatus, Mode, Progress as BuildProgress, Tab, Track, TrackGroup} from "../types";
+import type {BestLap, BuildOptions, BuildStatus, KunosTrack, Mode, Progress as BuildProgress, Tab, Track, TrackGroup} from "../types";
 import {CodeField} from "./CodeField";
 import {TickIcon} from "./icons";
 import styles from "./StatusCard.module.css";
@@ -140,7 +140,7 @@ function OfficialTrack({track: t, installing, failed}: {track: Track; installing
 }
 
 /** What the card shows: a build's progress or result, the picked track, or what is selected. Pure. */
-function shownOf(a: {status: BuildStatus; showResult: boolean; tab: Tab; mode: Mode; group: TrackGroup; picked: Track | undefined;
+function shownOf(a: {status: BuildStatus; showResult: boolean; tab: Tab; mode: Mode; group: TrackGroup; picked: Track | undefined; kunos?: KunosTrack;
                      title: string; installed: Track | undefined; selection: Selection | null; width: number;
                      options: BuildOptions; hasTracks: boolean; version: string; repair?: boolean;
                      officialInstalling?: number | null; officialFailed?: string | null;
@@ -177,6 +177,18 @@ function shownOf(a: {status: BuildStatus; showResult: boolean; tab: Tab; mode: M
   if (a.showResult && s.state === "stopped") {
     return {badge: ["Stopped", "bad"], time: fmtTime(s.elapsed),
             body: big("Build stopped", "Nothing half-built was left in Assetto Corsa.")};
+  }
+  if (a.tab === "mine" && a.group === "kunos") {
+    const k = a.kunos;
+    return {badge: ["Kunos", ""], body: k ? <>
+      <h2 className={styles.title}>{k.title}</h2>
+      <dl className={styles.stats}>
+        <Stat label="Type" value={k.kind === "route" ? "Route" : "Circuit"} />
+        {k.length_m != null && <Stat label="Length" value={fmtSize({area_m: null, length_m: k.length_m})} />}
+        {k.region && k.region !== "Unknown region" && <Stat label="Location" value={k.region} />}
+        {k.pitboxes != null && <Stat label="Pit boxes" value={k.pitboxes} />}
+      </dl>
+    </> : big("No layout selected", "")};
   }
   if (t?.official) {
     const o = t.official;

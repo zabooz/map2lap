@@ -78,10 +78,12 @@ def entry(ac, name, layout):
     practice = name == "ks_drag" or layout == "touristenfahrten"
     places = lobbyfresh.lobby_places(ui)
     # Kunos writes metres, sometimes with a thousands separator (Laguna Seca: "3.602").
+    pitboxes = str(ui.get("pitboxes") or "").strip()
     length = str(ui.get("length") or "").replace(".", "")
     return {"source": "kunos", "name": name, "layout": layout, "title": str(ui.get("name") or name)[:120],
             "kind": kind, "sessions": ("practice",) if practice else ("race", "practice"),
             "places": places, "reason": "Too few start places" if places < 2 else None,
+            "pitboxes": int(pitboxes) if pitboxes.isdecimal() and int(pitboxes) > 0 else None,
             "length_m": int(length) if length.isdecimal() and int(length) > 0 else None,
             "region": (", ".join(str(ui[k]) for k in ("city", "country") if ui.get(k)) or "Unknown region")[:80]}
 
@@ -90,6 +92,19 @@ def listing(ac):
     """The installed stock layouts in ac, in the order shown by the lobby track picker."""
     tracks = (entry(ac, name, layout) for name, layouts in LAYOUTS.items() for layout in layouts)
     return sorted((t for t in tracks if t), key=lambda t: t["title"].casefold())
+
+
+def map_image(ac, name, layout):
+    """Read the installed layout's driving map or, when missing, its launcher outline."""
+    if entry(ac, name, layout) is None:
+        return None
+    folder = Path(ac, "content/tracks", name)
+    for path in (folder / layout / "map.png", folder / "ui" / layout / "outline.png"):
+        try:
+            return path.read_bytes()
+        except FileNotFoundError:
+            continue
+    return None
 
 
 def install_server_data(ac, folder, layout):
