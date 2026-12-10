@@ -49,9 +49,14 @@ test("switch between M2L and Kunos and drive the selected Kunos layout", async (
   await openSelfHosted(page);
   const host = page.getByRole("region", {name: "Host a lobby"});
   await host.getByRole("button", {name: "Kunos", exact: true}).click({timeout: 3000});
-  await expect(host.getByLabel("Season")).toHaveCount(0, {timeout: 3000});
+  const season = host.getByRole("combobox", {name: "Season", exact: true});
+  await season.selectOption("autumn", {timeout: 3000});
+  await host.getByRole("combobox", {name: "Weather", exact: true}).selectOption("snow");
+  await expect(season).toBeDisabled();
+  await expect(season).toHaveValue("winter");
   await host.getByRole("combobox", {name: "Weather", exact: true}).selectOption("rain");
   await expect(host.getByRole("checkbox", {name: /fog/i})).toHaveCount(0);
+  await expect(season).toHaveValue("autumn");
   await host.getByRole("combobox", {name: "Weather", exact: true}).selectOption("dry");
   await expect(host.getByLabel("Fog", {exact: true})).toBeVisible();
   const track = host.getByRole("combobox", {name: "Track", exact: true});
@@ -65,7 +70,9 @@ test("switch between M2L and Kunos and drive the selected Kunos layout", async (
   await expect(host.getByText("Brands Hatch - Indy", {exact: false})).toBeVisible();
   await backend.post("/__test/lobby-tick", {});
   await host.getByRole("button", {name: "Start"}).click();
+  await expect(page.getByRole("region", {name: "Lobby", exact: true}).getByText("Autumn", {exact: true})).toBeVisible({timeout: 3000});
   await expect.poll(backend.calls).toContainEqual(["online layout", "ks_brands_hatch", "indy"]);
+  await expect.poll(backend.calls).toContainEqual(["race weather", "15", "autumn", true]);
 });
 
 test("an old track shows its reason and Rebuild", async ({page, backend}) => {

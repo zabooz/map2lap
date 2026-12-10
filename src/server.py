@@ -706,7 +706,7 @@ def _launch_remote(ac, ticket, still_open=lambda: None):
             acplugin.install(ac)  # its green clock times the server's Map2Lap route as offline
         except (OSError, UnicodeError) as error:
             print(f"AC timing plugin could not be installed: {error}", flush=True)
-        multiplayer.prepare(path, ticket, skins[0] if skins else "", effects=effects)
+        multiplayer.prepare(path, ticket, skins[0] if skins else "", effects=effects, ac=ac)
         try:
             multiplayer.watch(path)
             system.start_ac(str(ac), weather_effects=effects)

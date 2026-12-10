@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -44,6 +45,50 @@ class MultiplayerTest(unittest.TestCase):
             multiplayer.restore(path)
             self.assertFalse(multiplayer.pending(path, password=ticket["password"]))
             self.assertEqual(path.read_bytes(), b"[TEMPERATURE]\nAMBIENT=40\n")
+
+    def test_stock_precipitation_is_scoped_to_the_session_and_restores_concurrent_edits(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ac = Path(tmp)
+            path = ac / "race.ini"
+            folder = ac / "content/tracks/spa/extension"
+            folder.mkdir(parents=True)
+            config = folder / "ext_config.ini"
+            original = b"[BASIC]\r\nVALUE=1\r\n"
+            config.write_bytes(original)
+            ticket = dict(source="kunos", track="spa", layout="", name="Driver", car="bmw",
+                          host="localhost", port=9600, password="lobby-test", conditions={"kind": "rain"})
+            for kind, enabled in (("rain", True), ("snow", True), ("rain", False), ("dry", True)):
+                with self.subTest(kind=kind, enabled=enabled):
+                    config.write_bytes(original)
+                    ticket["conditions"]["kind"] = kind
+                    multiplayer.prepare(path, ticket, "", effects=enabled, ac=ac)
+                    date = multiplayer._ini(path.read_bytes()).getint("LIGHTING", "__CM_DATE")
+                    self.assertEqual(datetime.fromtimestamp(date, UTC).month, 1 if kind == "snow" else 7)
+                    scripts = list(folder.glob("*.lua"))
+                    self.assertEqual(len(scripts), int(enabled and kind != "dry"))
+                    if scripts:
+                        self.assertIn(scripts[0].name.encode(), config.read_bytes())
+                    with config.open("ab") as out:
+                        out.write(b"[OTHER]\nLIGHT=1\n")
+                    multiplayer.restore(path)
+                    self.assertEqual(config.read_bytes(), original + b"[OTHER]\nLIGHT=1\n")
+                    self.assertEqual(list(folder.glob("*.lua")), [])
+
+    def test_stock_weather_cleanup_handles_windows_line_endings_and_new_extension_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ac = Path(tmp)
+            path = ac / "race.ini"
+            track = ac / "content/tracks/spa"
+            track.mkdir(parents=True)
+            folder = track / "extension"
+            config = folder / "ext_config.ini"
+            ticket = dict(source="kunos", track="spa", name="Driver", car="bmw",
+                          host="localhost", port=9600, password="lobby-test", conditions={"kind": "rain"})
+            multiplayer.prepare(path, ticket, "", ac=ac)
+            config.write_bytes(config.read_bytes().replace(b"\n", b"\r\n"))
+            multiplayer.restore(path)
+            self.assertFalse(folder.exists())
+            self.assertFalse(path.exists())
 
     def test_online_config_matches_lobby_timing_after_an_offline_race(self):
         cases = [({"session": "practice"}, "1", None),

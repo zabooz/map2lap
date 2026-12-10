@@ -93,3 +93,10 @@ race.ini's weather type: it guesses the type from words in the weather name the 
 Rust race server sends the same. CSP then draws rain or snow, sky and clouds from that type, and the track script
 follows it. Fog mixes with rain or snow offline only: a name with "fog" replaces them, so online they stay and the
 fog goes.
+
+In Kunos lobbies the host publishes the season with the lobby conditions. The stock acServer sends a Weather FX
+name with the type and seasonal date. Each Map2Lap client also writes that date to `LIGHTING.__CM_DATE` before
+connecting. CSP 0.2.11 uses the local date in online fallback mode. The lobby clock still sets the time of day.
+The date drives the stock track's CSP seasonal material adjustments where its configuration defines them.
+Snow selects winter. For rain and snow, clients with Map2Lap weather effects enabled load the precipitation script
+from a temporary track config section. Multiplayer cleanup removes that section and its script after the drive.

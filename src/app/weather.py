@@ -1,5 +1,6 @@
 """Editor weather and session temperatures, with portable public-CSP visuals."""
 import configparser
+from datetime import UTC, datetime
 import math
 from pathlib import Path
 import re
@@ -124,6 +125,22 @@ def online_name(options):
     if options['fog']:
         return '1_heavy_fog' if options['intensity'] == 'heavy' else '2_light_fog'
     return ('3_clear', '6_mid_clouds', '7_heavy_clouds')[level]
+
+
+def kunos_date(options):
+    """UTC midnight of the representative seasonal date for a stock Kunos lobby. Pure."""
+    # The stock Kunos venues are in the northern hemisphere. Mid-season dates drive the track config's
+    # YEAR_PROGRESS conditions. Keep the date deterministic across New Year and all lobby phases.
+    month = {'spring': 4, 'summer': 7, 'autumn': 10, 'winter': 1}[seasons.resolve(options)]
+    return int(datetime(2024, month, 15, tzinfo=UTC).timestamp())
+
+
+def kunos_graphics(options):
+    """CSP WeatherFX type and seasonal date in an acServer weather name for stock Kunos layouts. Pure."""
+    native = weather_type(options)
+    if options['kind'] == 'dry' and options['fog']:
+        native = 20 if options['intensity'] == 'heavy' else 21  # CSP Fog and Mist
+    return f"{online_name(options)}_type={native}_start={kunos_date(options)}"
 
 
 def scenery_options(ini, options=None):

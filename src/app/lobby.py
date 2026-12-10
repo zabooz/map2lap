@@ -151,8 +151,7 @@ class Hosting:
                 raise Refused(entry["reason"], 409)
             sky = options["weather"]
             if stock:
-                # The stock track uses CSP's server weather. Seasonal materials and additive fog are Map2Lap scenery.
-                sky = {**sky, "season": "summer", "fog": sky["kind"] == "dry" and sky["fog"]}
+                sky = {**sky, "fog": sky["kind"] == "dry" and sky["fog"]}
                 if sky["fog"] and sky["intensity"] == "medium":
                     sky["intensity"] = "light"
             conditions = site_conditions(sky)
@@ -167,7 +166,7 @@ class Hosting:
                      "session": session, "laps": options.get("laps") if kind == "circuit" and session == "race" else None,
                      "sun_angle": options["sun_angle"],
                      "ambient": conditions["airTemperature"], "road": conditions["roadTemperature"],
-                     "graphics": weather.online_name(conditions)}
+                     "graphics": weather.kunos_graphics(conditions) if stock else weather.online_name(conditions)}
             body = {**identity, "track": track_dir.name, "car": options["car"],
                     "title": entry.get("title") or track_dir.name, "kind": kind, "length_m": entry.get("length_m"),
                     "region": entry["region"], "session": session, "laps": setup["laps"], "conditions": conditions, "slots": slots,

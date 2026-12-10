@@ -136,18 +136,18 @@ export function HostPanel({tracks, hosting, acOk, settings, act}: {
             <option value="heavy">{weather.kind === "dry" && !stockFog ? "Overcast" : "Heavy"}</option>
           </select></label>
       </div>
-      {(!stock || (session === "race" && track.kind === "circuit")) && <div className={stock ? undefined : styles.pair}>
-        {!stock && <label className={styles.label}>Season
+      <div className={styles.pair}>
+        <label className={styles.label}>Season
           <select value={weather.kind === "snow" ? "winter" : weather.season} disabled={weather.kind === "snow"}
             onChange={e => update("season", e.target.value as WeatherOptions["season"])}>
             <option value="spring">Spring</option><option value="summer">Summer</option>
             <option value="autumn">Autumn</option><option value="winter">Winter</option>
-          </select></label>}
+          </select></label>
         {session === "race" && track?.kind === "circuit" && <label className={styles.label}>Laps
           <select value={laps} onChange={e => setLaps(Number(e.target.value))}>
             {LAPS.map(n => <option key={n} value={n}>{n}</option>)}
           </select></label>}
-      </div>}
+      </div>
       {(!stock || weather.kind === "dry") && <label className={styles.check}><input type="checkbox" checked={weather.fog}
         onChange={e => update("fog", e.target.checked)} />{stock ? "Fog" : "Additional fog"}</label>}
       <div className={styles.pair}>

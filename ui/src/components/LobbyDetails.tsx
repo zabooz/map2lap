@@ -9,6 +9,7 @@ import styles from "./LobbyDetails.module.css";
 
 const KIND = {route: "Route", circuit: "Circuit", area: "Area"};
 const SKY = {light: "Clear", medium: "Partly cloudy", heavy: "Overcast"};
+const SEASONS = {spring: "Spring", summer: "Summer", autumn: "Autumn", winter: "Winter"};
 const STRENGTH = {light: "Light", medium: "Moderate", heavy: "Heavy"};
 /** The picked lobby in the right details area: its track, conditions, members, and Join / Build / Leave. */
 export function LobbyDetails({view, act, onLeft}: {
@@ -35,6 +36,7 @@ export function LobbyDetails({view, act, onLeft}: {
         <div><dt>Region</dt><dd>{view.region}</dd></div>
         <div><dt>Car</dt><dd>{view.car}</dd></div>
         <div><dt>Weather</dt><dd>{c.kind === "dry" ? SKY[c.intensity] : `${STRENGTH[c.intensity]} ${c.kind}`}{c.fog ? " · fog" : ""}</dd></div>
+        <div><dt>Season</dt><dd>{SEASONS[c.kind === "snow" ? "winter" : c.season ?? "summer"]}</dd></div>
       </dl>
       <LobbyMembers members={view.members} />
       {view.you === null && <div className={styles.join}>

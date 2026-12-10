@@ -1,4 +1,5 @@
 """Hosting a self-hosted lobby: acServer, the relay tunnel and the site, with stand-ins for all three."""
+from datetime import UTC, datetime
 import json
 from pathlib import Path
 import sys
@@ -155,6 +156,24 @@ class Hosting(unittest.TestCase):
         self.open(weather={**WEATHER, "kind": "snow", "intensity": "heavy", "season": "winter"})
         (server,) = Server.instances
         self.assertEqual(server.starts[0][1]["graphics"], "m2l_heavy_snow")
+
+    def test_kunos_lobby_sends_the_selected_season_and_weather_to_csp(self):
+        self.track = self.ac / "content/tracks/spa"
+        (self.track / "ui").mkdir(parents=True)
+        (self.track / "ui/ui_track.json").write_text('{"pitboxes": 24}')
+        (self.track / "spa.kn5").touch()
+        (self.track / "data").mkdir()
+        (self.track / "data/surfaces.ini").touch()
+        for kind, requested, effective, month, native in (
+                ("rain", "autumn", "autumn", 10, 7), ("snow", "spring", "winter", 1, 10),
+                ("dry", "summer", "summer", 7, 17), ("dry", "spring", "spring", 4, 17)):
+            with self.subTest(kind=kind, season=requested):
+                self.open(source="kunos", weather={**WEATHER, "kind": kind, "intensity": "medium", "season": requested})
+                self.assertEqual(self.site.posted("")[-1]["conditions"]["season"], effective)
+                graphics = Server.instances[-1].starts[0][1]["graphics"]
+                self.assertIn(f"_type={native}_start=", graphics)
+                stamp = int(graphics.split("_start=")[1].split("_")[0])
+                self.assertEqual(datetime.fromtimestamp(stamp, UTC).month, month)
 
     def test_acserver_runs_on_the_relays_lobby_port_and_the_host_drives_there(self):
         self.open()

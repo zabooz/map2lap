@@ -15,6 +15,7 @@ import time
 import sys
 import urllib.error
 import urllib.request
+import uuid
 
 from app import drivername, feedback, mytracks, system, version
 
@@ -200,7 +201,34 @@ def _write(path, data):
         name.unlink(missing_ok=True)
 
 
-def prepare(path, ticket, skin, *, effects=True):
+def _weather_block(script):
+    """The track config section for the current lobby's unique Lua script name. Pure."""
+    return f"\n; Map2Lap lobby precipitation\n[SCRIPT_...]\nSCRIPT={script}\n".encode("ascii")
+
+
+def _restore_weather(record):
+    """Remove this launch's script and config section, preserving other tools' edits."""
+    folder = Path(record["folder"])
+    script = folder / record["script"]
+    config = folder / "ext_config.ini"
+    if config.is_file():
+        before = config.read_bytes()
+        block = _weather_block(script.name)
+        # Config editors may convert the appended section to Windows line endings during the drive.
+        pattern = rb"\r?\n".join(re.escape(line) for line in block.split(b"\n"))
+        remaining, removed = re.subn(pattern, b"", before, count=1)
+        if removed:
+            if remaining or record["had_config"]:
+                _write(config, remaining)
+            else:
+                config.unlink()
+    if script.is_file() and hashlib.sha256(script.read_bytes()).hexdigest() == record["digest"]:
+        script.unlink()
+    if not record["had_folder"] and folder.is_dir() and not any(folder.iterdir()):
+        folder.rmdir()
+
+
+def prepare(path, ticket, skin, *, effects=True, ac=None):
     """Save the offline session before atomically installing the site's AC connection details."""
     from app import weather
     fields = ("car", "track", "name", "host", "password")
@@ -237,7 +265,12 @@ def prepare(path, ticket, skin, *, effects=True):
             ini["SESSION_0"] = dict(NAME="Practice", TYPE="1", SPAWN_SET="PIT")
         else:
             raise Refused("The lobby returned an unknown session.")
-        weather.apply_session(ini, weather.parse(ticket.get("conditions") or {}))
+        conditions = weather.parse(ticket.get("conditions") or {})
+        weather.apply_session(ini, conditions)
+        if ticket.get("source") == "kunos":
+            # Online CSP uses the local session date even when acServer includes the date in its weather name.
+            ini["LIGHTING"]["__CM_DATE"] = str(weather.kunos_date(conditions))
+            ini["LIGHTING"]["__CM_DATE_USE_TIME"] = "0"
         ini["LIGHTING"]["__MAP2LAP_WEATHER_EFFECTS"] = str(int(effects))
         ini["REMOTE"] = dict(ACTIVE="1", SERVER_IP=ticket["host"], SERVER_PORT=str(ticket["port"]),
                              NAME=ticket["name"], TEAM="", GUID="", REQUESTED_CAR=ticket["car"], PASSWORD=ticket["password"])
@@ -251,8 +284,20 @@ def prepare(path, ticket, skin, *, effects=True):
         data = stream.getvalue().encode()
         saved = dict(original=base64.b64encode(original).decode() if original is not None else None, started=time.time(),
                      digest=hashlib.sha256(data).hexdigest(), secret=hashlib.sha256(ticket["password"].encode()).hexdigest())
+        if ac is not None and ticket.get("source") == "kunos" and effects and conditions["kind"] in ("rain", "snow"):
+            ext = Path(ac, "content/tracks", ticket["track"], "extension")
+            script = f"map2lap_lobby_{uuid.uuid4().hex}.lua"
+            source = weather.SCRIPT.read_bytes()
+            config = ext / "ext_config.ini"
+            saved["weather"] = dict(folder=str(ext), script=script, digest=hashlib.sha256(source).hexdigest(),
+                                    had_folder=ext.is_dir(), had_config=config.is_file())
         _write(_backup(path), json.dumps(saved).encode())
         try:
+            if "weather" in saved:
+                ext.mkdir(exist_ok=True)
+                _write(ext / script, source)
+                before = config.read_bytes() if config.exists() else b""
+                _write(config, before + _weather_block(script))
             _write(path, data)
         except OSError:
             restore(path)
@@ -266,6 +311,8 @@ def restore(path):
         if not backup.is_file():
             return
         saved = json.loads(backup.read_bytes())
+        if saved.get("weather"):
+            _restore_weather(saved["weather"])
         data = path.read_bytes() if path.exists() else b""
         if hashlib.sha256(data).hexdigest() == saved["digest"]:
             if saved["original"] is None:
