@@ -3,7 +3,7 @@ import iconUrl from "leaflet/dist/images/marker-icon.png";
 import iconRetinaUrl from "leaflet/dist/images/marker-icon-2x.png";
 import shadowUrl from "leaflet/dist/images/marker-shadow.png";
 import {useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore} from "react";
-import {MapContainer, Marker, Polyline, Rectangle, TileLayer, Tooltip, useMap, useMapEvents} from "react-leaflet";
+import {MapContainer, Marker, Polyline, Rectangle, TileLayer, Tooltip, ZoomControl, useMap, useMapEvents} from "react-leaflet";
 import {circuitLine, longitudeNear} from "../circuitLongitude";
 import type {MapMove, NewTrack, Point} from "../hooks/useNewTrack";
 import type {Box, LatLon, Tab, Track} from "../types";
@@ -272,7 +272,8 @@ export function TrackMap({tab, track, picked, move, cars, trail}: {tab: Tab; tra
                                                             move: MapMove | null; cars?: LiveCar[]; trail: LiveTrail}) {
   const [first] = useState(savedView);
   return (
-    <MapContainer className={styles.map} center={first.center} zoom={first.zoom} worldCopyJump>
+    <MapContainer className={styles.map} center={first.center} zoom={first.zoom} worldCopyJump zoomControl={false}>
+      <ZoomControl position="bottomleft" />
       <TileLayer url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" maxZoom={19}
                  attribution="&copy; OpenStreetMap contributors" />
       <View move={move} />

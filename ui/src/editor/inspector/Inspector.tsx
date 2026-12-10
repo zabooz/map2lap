@@ -1,3 +1,4 @@
+import {Seg} from "../../components/Seg";
 import {memo, useEffect, useState, type ReactNode} from "react";
 import type {EditState} from "../state/edits";
 import {HoverBox} from "./HoverBox";
@@ -204,23 +205,15 @@ function Appearance({name, picked, version, onEdit, restyling, options}: {name: 
 }
 
 /** The selection stays pinned while pointer details change. Width belongs to this panel, not to the camera. */
-const INSPECTOR_TABS = ["selection", "properties", "details"] as const;
+const INSPECTOR_TABS = [["selection", "Selection"], ["properties", "Properties"], ["details", "Details"]] as const;
 
-type InspectorTab = (typeof INSPECTOR_TABS)[number];
+type InspectorTab = (typeof INSPECTOR_TABS)[number][0];
 export function InspectorPanel({tab, setTab, children}: {tab?: InspectorTab; setTab?: (tab: InspectorTab) => void; children?: ReactNode}) {
   return (
     <aside className={styles.panel} aria-label="Inspector">
       <div className={styles.head}><h2>Inspector</h2></div>
-      <div className={styles.tabs} role="tablist" aria-label="Inspector">
-        {INSPECTOR_TABS.map((id, i) => <button type="button" role="tab" id={`inspector-tab-${id}`} key={id}
-          disabled={!setTab} aria-selected={!!setTab && tab === id} aria-controls={setTab && `inspector-${id}`} tabIndex={tab === id ? 0 : -1} onClick={() => setTab?.(id)}
-          onKeyDown={e => { if (setTab && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) {
-            e.preventDefault(); e.stopPropagation();
-            const next = e.key === "Home" ? INSPECTOR_TABS[0] : e.key === "End" ? INSPECTOR_TABS.at(-1)!
-              : INSPECTOR_TABS[(i + (e.key === "ArrowLeft" ? -1 : 1) + INSPECTOR_TABS.length) % INSPECTOR_TABS.length];
-            setTab(next); document.getElementById(`inspector-tab-${next}`)?.focus();
-          } }}>{id[0].toUpperCase() + id.slice(1)}</button>)}
-      </div>
+      <Seg choices={INSPECTOR_TABS} value={tab} onChoose={setTab} className={styles.tabs}
+        tabs={{label: "Inspector", buttonPrefix: "inspector-tab-", panelPrefix: "inspector-"}} />
       {children ?? <section className={styles.section}><h3>Selection</h3><p className="small muted">No track selected.</p></section>}
     </aside>
   );
@@ -239,7 +232,7 @@ export function Inspector({name, picked, surfaces, marked, view, state, onSurfac
   scenery?: ReactNode;
   buildOptions?: TrackBuildOptions;
 }) {
-  const [tab, setTab] = useState<(typeof INSPECTOR_TABS)[number]>("selection");
+  const [tab, setTab] = useState<InspectorTab>("selection");
   const [previous, setPrevious] = useState({picked, tool: activeTool});
   if (previous.picked !== picked || previous.tool !== activeTool) {
     setPrevious({picked, tool: activeTool});

@@ -1,3 +1,4 @@
+import {Seg} from "./Seg";
 import {useEffect, useRef, useState} from "react";
 import {createPortal} from "react-dom";
 import {get} from "../api";
@@ -10,7 +11,7 @@ type Cars = {cars: {id: string; name: string}[]; last: string | null};
 type GripValues = {start: number; variation: number};
 type GripOptions = {presets: (GripValues & {name: string})[]; current: GripValues; last: string | null};
 const LAP_OPTIONS = [2, 4, 8, 16, 32, 64, 128];
-const TABS = [{id: "session", label: "Session"}, {id: "air", label: "Air and road"}] as const;
+const TABS = [["session", "Session"], ["air", "Air and road"]] as const;
 const MODES: Record<SessionMode, string> = {practice: "Practice", hotlap: "Hotlap", race: "Race"};
 
 /** Configure one drive while the Editor may be saving its track. */
@@ -22,7 +23,7 @@ export function PlayDialog({name, timedMode, initialClock, initialWeather, savin
   const [cars, setCars] = useState<Cars | null>(null);
   const [car, setCar] = useState("");
   const [sessionMode, setSessionMode] = useState<SessionMode>("practice");
-  const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("session");
+  const [tab, setTab] = useState<(typeof TABS)[number][0]>("session");
   const [laps, setLaps] = useState(LAP_OPTIONS[0]);
   const [maxOpponents, setMaxOpponents] = useState<number | null>(null);
   const [gripOptions, setGripOptions] = useState<GripOptions | null>(null);
@@ -107,17 +108,8 @@ export function PlayDialog({name, timedMode, initialClock, initialWeather, savin
           <button type="button" className={styles.close} aria-label="Close Play" disabled={busy} onClick={dismiss}>×</button>
         </header>
         <fieldset className={styles.settings} disabled={busy || !!answer.lane}>
-        <div className={styles.tabs} role="tablist" aria-label="Play settings" onKeyDown={e => {
-          if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
-          e.preventDefault();
-          const next = e.key === "Home" ? 0 : e.key === "End" ? 1 : tab === "session" ? 1 : 0;
-          setTab(TABS[next].id);
-          (e.currentTarget.children[next] as HTMLButtonElement).focus();
-        }}>
-          {TABS.map(({id, label}) => <button type="button" key={id} id={`play-tab-${id}`} role="tab"
-            aria-selected={tab === id} aria-controls={`play-panel-${id}`} tabIndex={tab === id ? 0 : -1}
-            onClick={() => setTab(id)}>{label}</button>)}
-        </div>
+        <Seg choices={TABS} value={tab} onChoose={setTab} className={styles.tabs}
+          tabs={{label: "Play settings", buttonPrefix: "play-tab-", panelPrefix: "play-panel-"}} />
         <div className={styles.body} role="tabpanel" id="play-panel-session" aria-labelledby="play-tab-session" hidden={tab !== "session"}>
           <section className={styles.section} aria-label="Drive">
             <h3>Drive</h3>

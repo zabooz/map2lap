@@ -91,6 +91,7 @@ export function App() {
 
   const {tracks, car, reload} = useTracks();
   const [raceTrackName, setRaceTrackName] = useState("");
+  const [sessionHost, setSessionHost] = useState<HTMLElement | null>(null);
   const [raceDetails, setRaceDetails] = useState<HTMLElement | null>(null);
   const [lobbyList, setLobbyList] = useState<HTMLElement | null>(null);
   const [multiplayerKind, setMultiplayerKind] = useStored<MultiplayerKind>("map2lap.multiplayer", "official",
@@ -292,9 +293,9 @@ export function App() {
         <div ref={panelBody} className={styles.panelBody} data-testid="workspace-panel">
           <EditorPanel tracks={own} choice={shownEditTrack} status={editStatus} hidden={tab !== "edit"} fileRef={setFileHost} savedRef={setSavedHost} toolsRef={setToolsHost} onChoose={setEditTrack} />
 
-          {tab === "multiplayer" && <Multiplayer acOk={acOk} settings={() => openInstallation("ac")}
+          <Multiplayer visible={tab === "multiplayer"} sessionHost={sessionHost} acOk={acOk} settings={() => openInstallation("ac")}
             details={raceDetails} onTrack={showRaceTrack} localTrack={raceTrack} live={live}
-            kind={multiplayerKind} onKind={setMultiplayerKind} middle={lobbyList} />}
+            kind={multiplayerKind} onKind={setMultiplayerKind} middle={lobbyList} />
           <div id="work" className="view" hidden={tab === "edit" || tab === "multiplayer"}>
             <div className={`${styles.panes}${mine ? ` ${styles.mine}` : ""}`}>
               <NewTrackPane track={track} off={tab !== "new"} busy={busy} onMove={setMove} />
@@ -347,6 +348,7 @@ export function App() {
       </aside>
 
       <main className={`${styles.main} ${tab !== "edit" ? styles.withDetails : ""}`} inert={settingsOpen}>
+        <div ref={setSessionHost} className={styles.sessionHost} />
         <div ref={mapSpace} className={styles.mapSpace}>
           <TrackMap tab={tab} track={track} picked={tab === "multiplayer" ? raceTrack : picked} move={move}
                     cars={isOn(live) ? live.cars : undefined} trail={trail} />

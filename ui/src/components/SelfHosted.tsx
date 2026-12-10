@@ -1,7 +1,8 @@
-import {useEffect, useRef, useState} from "react";
+import {useEffect, useState} from "react";
 import {createPortal} from "react-dom";
 import {get, post} from "../api";
 import type {WeatherOptions} from "../editor/scene/weather";
+import {multiplayerNotice, useMultiplayerNotice} from "./multiplayerNotices";
 import {HostPanel} from "./HostPanel";
 import {LobbyDetails} from "./LobbyDetails";
 import {LobbyList} from "./LobbyList";
@@ -32,7 +33,7 @@ export interface Hosting {
 export interface HostTrack {name: string; title: string | null; kind: LobbyKind; built: number | null; places: number; reason: string | null}
 interface Overview {tracks: HostTrack[]; lobbies: LobbyItem[]; error: string | null; hosting: Hosting}
 
-/** Multiplayer → Self-hosted: host a lobby (left), the open lobbies (middle), the picked lobby (right). */
+/** Multiplayer → Lobbies: host a lobby (left), the open lobbies (middle), the picked lobby (right). */
 export function SelfHosted({acOk, settings, details, middle}: {
   acOk: boolean; settings: () => void; details: HTMLElement | null; middle: HTMLElement | null;
 }) {
@@ -42,9 +43,7 @@ export function SelfHosted({acOk, settings, details, middle}: {
   const [picked, setPicked] = useState<string | null>(null);
   const [view, setView] = useState<LobbyView | null>(null);
   const [viewRefresh, setViewRefresh] = useState(0);
-  const [issue, setIssue] = useState("");
-  // the start each lobby was last driven at: AC starts by itself once per start of the host (an area: whenever it may)
-  const driven = useRef(new Map<string, number>());
+  const [viewError, setViewError] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -75,36 +74,34 @@ export function SelfHosted({acOk, settings, details, middle}: {
       if (controller.signal.aborted) return;
       if (next && !next.error && Array.isArray(next.members)) {
         setView(next);
-        const last = driven.current.get(next.id);
-        if (last === undefined) driven.current.set(next.id, next.kind === "area" ? -1 : next.starts);
-        if (next.can_drive && next.starts > (driven.current.get(next.id) ?? 0)) {
-          driven.current.set(next.id, next.starts);
-          const answer = await post(`/api/lobby/${next.id}/drive`, {});
-          if (answer.error) setIssue(answer.error);
-        }
-      } else if (next?.error) { setView(null); setIssue(next.error); }
+        setViewError("");
+      } else {
+        setViewError(next?.error || "Could not read the selected lobby. Reconnecting…");
+        if (next?.error) setView(null);
+      }
       timer = setTimeout(() => void read(), 1000);
     }
     void read();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [shown, viewRefresh]);
 
-  /** A lobby call of the picked lobby or the host's (whose panel shows its own errors); the lists are read again after it. */
+  /** Refresh the list and details after a lobby action and surface the service's response. */
   const act = async (path: string, body: object = {}) => {
-    setIssue("");
-    const answer = await post(path, body);
-    if (answer.error && path.startsWith(`/api/lobby/${shown}/`)) setIssue(answer.error);
+    const answer = await post<{warning?: string}>(path, body);
+    if (answer.error) multiplayerNotice("lobby-action", "Lobby action failed", answer.error);
+    if (answer.warning) multiplayerNotice("session-switch", "Multiplayer session changed", answer.warning, "warning");
     setListRefresh(v => v + 1);
     setViewRefresh(v => v + 1);
     return answer;
   };
 
+  useMultiplayerNotice("lobby-offline", "Lobby service", offline ? "Map2Lap's server does not answer. Reconnecting…" : overview?.error);
+  useMultiplayerNotice("lobby-view", "Could not read the lobby", shown ? viewError : "");
   return <div className={styles.panel}>
-    {offline && <p role="status" className={styles.notice}>Map2Lap's server does not answer. Reconnecting…</p>}
     {overview && <HostPanel tracks={overview.tracks} hosting={overview.hosting} acOk={acOk} settings={settings} act={act} />}
-    {middle && createPortal(<LobbyList lobbies={overview?.lobbies ?? null} error={overview?.error ?? null} picked={shown}
-      onPick={id => { setPicked(id); setIssue(""); }} />, middle)}
-    {details && view && view.id === shown && createPortal(<LobbyDetails view={view} issue={issue} act={act}
-      onLeft={() => setPicked(null)} />, details)}
+    {middle && createPortal(<LobbyList lobbies={overview?.lobbies ?? null} picked={shown}
+      onPick={id => { setPicked(id); setViewError(""); }} />, middle)}
+    {details && view && view.id === shown && createPortal(<LobbyDetails view={view} act={act}
+      onLeft={() => {setPicked(null); setViewError("");}} />, details)}
   </div>;
 }

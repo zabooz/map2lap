@@ -195,6 +195,16 @@ class LobbyRoutes(unittest.TestCase):
             launch.assert_called_once_with(self.ac, TICKET)
         self.get.assert_not_called()
 
+    def test_global_card_reports_own_build_failure_without_lobby_secrets(self):
+        self.answers["own"] = view(ticket=TICKET, starts=2)
+        server.lobby_member.update(id=ID, state="building")
+        server._member_state(ID, "failed", reason="build")
+        _, status = self.request("/api/multiplayer")
+        card, = status["lobbies"]
+        self.assertEqual(card["build_error"], "Your build differs from the host's track.")
+        self.assertNotIn("ticket", card)
+        self.assertNotIn("info", card)
+
     def test_old_secondary_ticket_is_hidden_once_the_primary_snapshot_is_current(self):
         self.answers["own"] = view(id="11111111-0000-4000-8000-111111111111", you="host")
         self.frame.update(member_lobby=view(ticket=TICKET, starts=2), lobbies=[view(you=None)])

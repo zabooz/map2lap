@@ -20,8 +20,8 @@ function memberState(m: Member) {
 }
 
 /** The picked lobby in the right details area: its track, conditions, members, and Join / Build / Leave. */
-export function LobbyDetails({view, issue, act, onLeft}: {
-  view: LobbyView; issue: string; act: (path: string, body?: object) => Promise<{error?: string}>; onLeft: () => void;
+export function LobbyDetails({view, act, onLeft}: {
+  view: LobbyView; act: (path: string, body?: object) => Promise<{error?: string}>; onLeft: () => void;
 }) {
   const [password, setPassword] = useState("");
   const [working, setWorking] = useState(false);
@@ -67,7 +67,6 @@ export function LobbyDetails({view, issue, act, onLeft}: {
       </>}
       {view.you === "host" && <p className={styles.note}>Start and close your lobby on the left.</p>}
       {view.you === "member" && state === null && <p className={styles.note}>Build the track to get your tick.</p>}
-      {issue && <p role="alert" className={styles.failed}>{issue}</p>}
     </div>
   </section>;
 }

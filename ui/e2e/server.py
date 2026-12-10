@@ -48,6 +48,7 @@ TILE = 256.0
 GRID = 16
 ANCHOR = (42.9, 9.36)
 BUILD_STEP_S = 0.3
+build_thread = None
 calls = []                  # what the page asked of the stand-ins
 reports = []
 mp_grid = {}
@@ -450,6 +451,9 @@ def official_track(version=1):
 
 def fill():
     """Everything as new: the tracks, a car, the settings."""
+    if build_thread and build_thread.is_alive():
+        stopped.set()
+        build_thread.join()
     reports.clear()
     mp_grid.clear()
     server.hosting.close()
@@ -467,6 +471,10 @@ def fill():
     for d in (AC, os.path.join(TMP, "out"), os.path.join(TMP, "library"), os.path.join(TMP, "cache"), os.path.join(TMP, "assets")):
         remove_tree(d)
     os.makedirs(os.path.join(AC, "content", "cars", "car_a", "skins", "default"))
+    os.makedirs(os.path.join(AC, "content", "cars", "car_b", "skins", "default"))
+    car_ui = Path(AC, "content/cars/car_b/ui")
+    car_ui.mkdir()
+    (car_ui / "ui_car.json").write_text('{"name":"Touring car B"}', encoding="utf-8")
     Path(AC, "acs.exe").touch()
     os.makedirs(os.path.join(AC, "content", "cars", "car_a", "ui"))
     with open(os.path.join(AC, "content", "cars", "car_a", "ui", "ui_car.json"), "w", encoding="utf-8") as f:
@@ -550,9 +558,16 @@ def stand_ins():
             return {"state": "idle", "cars": []}
         if path == "track/delta/1":
             return catalog["entries"][0]
+        notice = {}
         if path == "roll":
             assert fields["round_id"] == "round-1" and fields["track_version"] == 1
+            if lobby_site["mine"] or lobby_site["remote_members"]:
+                notice = {"warning": "Your lobby closed or was left when you entered the Official race."}
+                lobby_site.update(mine=None, remote_members={})
             mp_grid["entry"] = {"name": fields["name"], "car": fields["car"], "roll": 63}
+        if path == "car":
+            assert fields["round_id"] == "round-1" and fields["car"] in ("car_a", "car_b")
+            mp_grid["entry"]["car"] = fields["car"]
         if path == "leave":
             assert fields == {"round_id": "round-1"}
             mp_grid.pop("entry", None)
@@ -566,11 +581,11 @@ def stand_ins():
                           conditions={**server.weather.DEFAULT, "kind":"rain", "intensity":"heavy", "season":"autumn"},
                           start_at_ms=now+90000, password="private-e2e-ticket")
         return dict(round_id="round-2" if ticket else "round-1", track="m2l_delta",track_version=1,
-                    cars=["car_a"],grid_size=12,registration="closing",scheduled_ms=now+900000,server_time_ms=now,
+                    cars=["car_a", "car_b"],grid_size=12,registration="closing",scheduled_ms=now+900000,server_time_ms=now,
                     entries=[entry] if entry and not ticket else [],entry=None if ticket else entry,
                     starting_grid=[dict(position=1, name=entry["name"], kind="player", roll=entry["roll"])]
                     if entry and not ticket else [],
-                    removed=mp_grid.get("removed", False),join=ticket)
+                    removed=mp_grid.get("removed", False),join=ticket, **notice)
     server.multiplayer.request = multiplayer_service
 
     def lobby_service(path, fields=None, method=None):
@@ -579,6 +594,10 @@ def stand_ins():
                            region="Testtown, Testland", car="car_a", laps=None, host="Zoe", slots=8, password=False,
                            version=version.TRACK_VERSION, overture=None, osm=None,
                            conditions={k: v for k, v in server.weather.DEFAULT.items() if k != "windscreenSnow"})
+        notice = {}
+        if fields is not None and (not path or path.endswith("/join")) and mp_grid.pop("entry", None):
+            mp_grid["removed"] = True
+            notice = {"warning": "Left your Official race entry to enter the lobby."}
         mine = lobby_site["mine"]
         listed = [{**remote_view, "members": 1 + len(lobby_site["remote_members"]), "started": False}]
         if mine and mine.get("listed"):
@@ -591,7 +610,7 @@ def stand_ins():
                 version=fields["version"], overture=fields["overture"], osm=fields["osm"],
                 conditions=fields["conditions"])}
             lobby_site["starts"] = 0
-            return {"id": lobby_site["mine"]["id"], "reachable": False,
+            return {**notice, "id": lobby_site["mine"]["id"], "reachable": False,
                     "relay": {"host": "relay.test", "port": 9690, "token": "e2e-token"}}
         if path == "mine":
             lobby_site["mine"] = None
@@ -629,7 +648,7 @@ def stand_ins():
         if lobby_site["remote_starts"] and mine_state and mine_state["state"] == "ready":
             ticket = dict(host="203.0.113.77", port=9600, password="remote-secret", car="car_a", track="m2l_remote",
                           conditions=remote_view["conditions"], laps=None, kind="route", name=mine_state["name"])
-        return {**remote_view, "members": [dict(name="Zoe", state="ready", progress=1, reason=None, host=True), *me.values()],
+        return {**notice, **remote_view, "members": [dict(name="Zoe", state="ready", progress=1, reason=None, host=True), *me.values()],
                 "starts": lobby_site["remote_starts"], "you": "member" if mine_state else None,
                 "info": {"code": code, "checksum": "e" * 64}, "ticket": ticket}
 
@@ -772,8 +791,10 @@ def start_build(name, title, points, width, area, terrain_cell_m=2, parked_cars=
     server.job.update(server.new_job(title, area, width, dict(terrain_cell_m=terrain_cell_m, parked_cars=parked_cars,
         tree_spacing_m=tree_spacing_m, ground_quality=ground_quality, auto_stitch=auto_stitch)))
     server.job["log"].append(f"Terrain grid: {terrain_cell_m} m")
-    threading.Thread(target=_build, args=(name, title, terrain_cell_m, parked_cars, tree_spacing_m, width, ground_quality),
-                     kwargs={"kind": kind, "points": points, "area": bool(area), "auto_stitch": auto_stitch}, daemon=True).start()
+    global build_thread
+    build_thread = threading.Thread(target=_build, args=(name, title, terrain_cell_m, parked_cars, tree_spacing_m, width, ground_quality),
+                     kwargs={"kind": kind, "points": points, "area": bool(area), "auto_stitch": auto_stitch}, daemon=True)
+    build_thread.start()
     return 200, {"ok": True, "plan": server.job["plan"]}
 
 

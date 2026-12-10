@@ -1,8 +1,10 @@
+import {Seg} from "../../components/Seg";
 import {useEffect, useRef, type ReactNode} from "react";
 import {createPortal} from "react-dom";
 import styles from "./AssetLibrary.module.css";
 
-export type LibraryTab = "textures" | "objects" | "groups";
+const CATEGORIES = [["textures", "TEXTURES"], ["objects", "OBJECTS"], ["groups", "GROUPS"]] as const;
+export type LibraryTab = (typeof CATEGORIES)[number][0];
 
 /** One modal library keeps both existing importers and switches their content in place. */
 export function AssetLibrary({tab, onTab, onClose, busy, textures, objects, groups}: {
@@ -32,13 +34,10 @@ export function AssetLibrary({tab, onTab, onClose, busy, textures, objects, grou
     // a portal of its own, reaches here only through React and is not this dialog.
     onPointerDown={event => { pressedBeside.current = event.target === event.currentTarget; }}
     onClick={event => { if (pressedBeside.current && event.target === event.currentTarget && !busy) onClose(); }}>
-    <div className={styles.tabs} role="tablist" aria-label="Library category">
-      <button type="button" role="tab" aria-selected={tab === "textures"} disabled={busy} onClick={() => onTab("textures")}>TEXTURES</button>
-      <button type="button" role="tab" aria-selected={tab === "objects"} disabled={busy} onClick={() => onTab("objects")}>OBJECTS</button>
-      <button type="button" role="tab" aria-selected={tab === "groups"} disabled={busy} onClick={() => onTab("groups")}>GROUPS</button>
-    </div>
-    <div role="tabpanel" aria-label="Textures" hidden={tab !== "textures"}>{textures}</div>
-    <div role="tabpanel" aria-label="Objects" hidden={tab !== "objects"}>{objects}</div>
-    <div role="tabpanel" aria-label="Groups" hidden={tab !== "groups"}>{groups}</div>
+    <Seg choices={CATEGORIES} value={tab} onChoose={onTab} disabled={busy} className={styles.tabs}
+      tabs={{label: "Library category", buttonPrefix: "library-tab-", panelPrefix: "library-panel-"}} />
+    <div role="tabpanel" id="library-panel-textures" aria-label="Textures" hidden={tab !== "textures"}>{textures}</div>
+    <div role="tabpanel" id="library-panel-objects" aria-label="Objects" hidden={tab !== "objects"}>{objects}</div>
+    <div role="tabpanel" id="library-panel-groups" aria-label="Groups" hidden={tab !== "groups"}>{groups}</div>
   </dialog>, document.body);
 }

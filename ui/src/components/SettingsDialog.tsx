@@ -1,3 +1,4 @@
+import {Seg} from "./Seg";
 import {TOOLS} from "../editor/tools/toolDefs";
 import {useEffect, useRef, useState, type ReactNode} from "react";
 import {get, post} from "../api";
@@ -296,20 +297,15 @@ export function SettingsDialog({settings, release, patch, focusTarget, busy, con
           <b id="settings-title">Settings</b>
           <button id="settings-close" data-testid="settings-close" className={styles.close} title="Close" aria-label="Close settings" onClick={onClose}>×</button>
         </div>
-        <nav className={styles.tabs} data-active={tab} role="tablist">
-          {TABS.map(([id, text]) => (
-            <button key={id} id={`set-${id}`} data-testid={`settings-tab-${id}`} role="tab" aria-selected={tab === id}
-                    onClick={() => setTab(id)}>{text}</button>
-          ))}
-          <span className={styles.indicator} data-testid="settings-tab-indicator" aria-hidden="true" />
-        </nav>
-        <div className={styles.tab} role="tabpanel" hidden={tab !== "general"}>
+        <Seg choices={TABS} value={tab} onChoose={setTab}
+          tabs={{label: "Settings", buttonPrefix: "set-", panelPrefix: "settings-panel-", testPrefix: "settings-tab-"}} />
+        <div className={styles.tab} role="tabpanel" id="settings-panel-general" aria-labelledby="set-general" hidden={tab !== "general"}>
           <Installation settings={settings} release={release} patch={patch} />
           <BuildSpeed settings={settings} />
           <Storage settings={settings} busy={busy} />
           <Testing settings={settings} />
         </div>
-        <div className={styles.tab} role="tabpanel" hidden={tab !== "map2lap"}>
+        <div className={styles.tab} role="tabpanel" id="settings-panel-map2lap" aria-labelledby="set-map2lap" hidden={tab !== "map2lap"}>
           <Group title="Weather">
             <label className={styles.check}>
               <input type="checkbox" checked={settings.settings?.weather_effects ?? true}
@@ -318,7 +314,7 @@ export function SettingsDialog({settings, release, patch, focusTarget, busy, con
             <p className="small muted">Adds rain, snow and windscreen effects in Assetto Corsa. Turn off when using CSP Preview’s own effects. Applies on the next Play.</p>
           </Group>
         </div>
-        <div className={styles.tab} role="tabpanel" hidden={tab !== "editor"}>
+        <div className={styles.tab} role="tabpanel" id="settings-panel-editor" aria-labelledby="set-editor" hidden={tab !== "editor"}>
           <div className={styles.viewSettings}>
             <BuildFiles settings={settings} busy={busy} />
             <View3D controls={controls} onChange={onControls} />

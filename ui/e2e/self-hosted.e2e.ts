@@ -3,7 +3,7 @@ import {expect, test} from "./fixtures";
 async function openSelfHosted(page: import("@playwright/test").Page) {
   await page.goto("/");
   await page.getByTestId("nav-multiplayer").click();
-  await page.getByRole("button", {name: "Self-hosted"}).click();
+  await page.getByRole("button", {name: "Lobbies"}).click();
 }
 
 test("hosting a fresh track opens the lobby, and Start drives the host on its own server", async ({page, backend}) => {
@@ -52,4 +52,31 @@ test("join a lobby, build its track, get the tick, and drive when the host start
   await expect.poll(backend.calls, {timeout: 15_000}).toContainEqual(["online", "203.0.113.77", "m2l_remote", "car_a"]);
   await backend.post("/__test/ac-running", {running: false});
   await expect(details.getByText("Zoe")).toBeVisible();
+});
+
+test("the session card follows a host into Official and back to a joined lobby", async ({page}) => {
+  await openSelfHosted(page);
+  const host = page.getByRole("region", {name: "Host a lobby"});
+  await host.getByLabel("Track").selectOption("beta");
+  await host.getByRole("button", {name: "Open lobby"}).click();
+  const session = page.getByRole("region", {name: "Multiplayer session"});
+  await expect(session).toContainText("Hosting · Beta Test");
+  await page.getByTestId("nav-editor").click();
+  await session.hover();
+  await session.getByRole("button", {name: "Install race track"}).click();
+  await session.getByRole("button", {name: "Qualifying"}).click();
+  await page.getByRole("button", {name: "Roll dice"}).click();
+  await page.getByRole("button", {name: "Done"}).click();
+  const warning = page.getByTestId("toast-session-switch");
+  await expect(warning).toContainText("closed");
+  await warning.getByRole("button", {name: "Dismiss notification"}).click();
+  await expect(session).toContainText("Queued");
+  await page.getByTestId("nav-multiplayer").click();
+  await expect(host.getByRole("button", {name: "Open lobby"})).toBeVisible();
+  await page.getByRole("table", {name: "Lobbies"}).getByText("Remote Ring").click();
+  await page.getByRole("button", {name: "Join lobby"}).click();
+  await expect(warning).toContainText("Official");
+  await expect(session).toContainText("In lobby · Remote Ring");
+  await page.reload();
+  await expect(session).toContainText("In lobby · Remote Ring");
 });

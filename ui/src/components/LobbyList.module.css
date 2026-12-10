@@ -1,5 +1,5 @@
-/* the middle area of Multiplayer → Self-hosted: the lobby list instead of the map */
-.space { height: 100%; overflow: auto; padding: 18px 22px; box-sizing: border-box; }
+/* the middle area of Multiplayer → Lobbies: the lobby list instead of the map */
+.space { height: 100%; overflow: auto; padding: 58px 22px 18px; box-sizing: border-box; }
 .heading { margin: 0 0 12px; font-size: 17px; }
 .note { margin: 0; color: var(--muted); }
 .table { width: 100%; border-collapse: collapse; font-size: 13.5px; }

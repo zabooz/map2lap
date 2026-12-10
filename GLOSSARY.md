@@ -96,6 +96,10 @@ What an Editor tool hook hands the tool host: its clicks, wheel, keys, Shift mod
 A notice in the page’s top-centre stack, including Editor progress/errors (`components/toastStore.ts`). Dialogs and
 build status own their errors separately.
 
+**Multiplayer session card**:
+The control at the top left of every workspace for Official qualifying, the queue countdown, race entry and lobby membership.
+It expands on hover or activation and opens automatically when the grid closes.
+
 **Inspector**:
 The fixed-width right panel with Selection, Properties and Details tabs. Selection stays pinned; separate Under pointer
 information follows the mouse.

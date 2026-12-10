@@ -85,5 +85,5 @@ export class AltAlone extends ModifierAlone { constructor() { super("Alt"); } }
 /** Text entry and modal dialogs own their keyboard while the Editor remains mounted. */
 export function editorInputBlocked(target: EventTarget | null) {
   return !!document.querySelector('dialog[open], [aria-modal="true"]') ||
-    target instanceof HTMLElement && (target.isContentEditable || !!target.closest("input, textarea, select"));
+    target instanceof HTMLElement && (target.isContentEditable || !!target.closest("input, textarea, select, [data-multiplayer-session]"));
 }

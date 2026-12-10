@@ -155,13 +155,14 @@ class Hosting:
                     raise Refused(f"Another program uses {', '.join(busy)}, which acServer needs: close it to host a lobby", 409)
                 self._start("waiting")
             except Refused as e:
-                self.close(str(e))
-                raise
+                message = " ".join(filter(None, (answer.get("warning"), str(e))))
+                self.close(message)
+                raise Refused(message, e.status) from e
             self.reachable, self.phase, self.error = bool(answer.get("reachable")), "waiting", None
             if self.ticker:
                 self._stop = threading.Event()
                 threading.Thread(target=self._run, name="lobby-host", daemon=True).start()
-            return self.state()
+            return {**self.state(), **({"warning": answer["warning"]} if answer.get("warning") else {})}
 
     def _start(self, phase):
         """(Re)start acServer in phase with a new password nobody has yet. When it does not come up (acServer.ready),

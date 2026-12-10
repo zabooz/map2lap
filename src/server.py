@@ -771,7 +771,7 @@ def lobby_overview():
 def _member_state(lobby_id, state, **extra):
     """Tell the site this member's build state; remembered here for the page."""
     lobby.report(lobby_id, {"state": state, **extra})
-    lobby_member.update(id=lobby_id, state=state)
+    lobby_member.update(id=lobby_id, state=state, reason=extra.get("reason"))
 
 
 def _build_progress(lobby_id):
@@ -820,6 +820,22 @@ def _own_lobby(snapshot, lobby_id, *, current=False):
         if own and own["id"] == lobby_id and (not require_fresh or sitefeed.fresh(snapshot, topic)):
             return own
     return None
+
+
+def session_lobbies(snapshot):
+    """The host and guest cards for this installation, without connection details or private track codes."""
+    cards = []
+    for topic in ("lobby", "member_lobby"):
+        view = snapshot.get(topic)
+        if not view or not view.get("you") or (sitefeed.fresh(snapshot, "lobby") and not sitefeed.fresh(snapshot, topic)):
+            continue
+        _build_progress(view["id"])
+        build_failed = (lobby_member["id"] == view["id"] and lobby_member["state"] == "failed"
+                        and lobby_member.get("reason") == "build")
+        cards.append({**{k: view.get(k) for k in ("id", "title", "you", "car", "kind", "starts")},
+                      "build_error": "Your build differs from the host's track." if build_failed else None,
+                      "can_drive": sitefeed.fresh(snapshot, topic) and bool(view.get("ticket"))})
+    return cards
 
 
 def lobby_view(lobby_id):
@@ -1444,7 +1460,7 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                 "build": lambda: lobby_build(lobby_id), "check": lambda: lobby_check(lobby_id),
                 "drive": lambda: lobby_drive(lobby_id),
             }[action]
-            if action in ("join", "leave", "build", "check"):
+            if action in ("host", "close", "join", "leave", "build", "check"):
                 with member_lock:
                     value = run()
             else:
@@ -1480,7 +1496,16 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                 if not multiplayer.has_car(ac, car) or not multiplayer.installed(ac, body.get("track"), body.get("track_version")):
                     raise multiplayer.Refused("Install the required track and car before entering.")
                 fields = {k: body.get(k) for k in ("round_id", "track", "track_version", "car")}
-                value = multiplayer.request("roll", {**fields, "name": name})
+                with member_lock:
+                    value = multiplayer.request("roll", {**fields, "name": name})
+                    if value.get("entry"):
+                        if hosting.phase != "closed":
+                            hosting.close(notify_site=False)
+                        lobby_member.update(id=None, state=None, checksum=None, track=None)
+            elif action == "car":
+                if not multiplayer.has_car(ac, body.get("car")):
+                    raise multiplayer.Refused("Install the selected car first.")
+                value = multiplayer.request("car", {k: body.get(k) for k in ("round_id", "car")})
             elif action == "leave":
                 value = multiplayer.request("leave", {"round_id": body.get("round_id")})
             elif action == "install":
@@ -1504,12 +1529,15 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             else:
                 snapshot = feed.snapshot()
                 status = {k: snapshot.get(k) for k in ("state", "silent_s", "error")}
+                session = {"feed": status, "lobbies": session_lobbies(snapshot), "host_error": hosting.error}
                 value = _grid_now(snapshot)
                 if value is None:
-                    return self._send(200, {"feed": status, "grid": None}, headers=headers)
+                    return self._send(200, {**session, "grid": None}, headers=headers)
             view = multiplayer.player_view(value, ac, name)
             if action == "next":
-                view["feed"] = status
+                view.update(session)
+            elif value.get("warning"):
+                view["warning"] = value["warning"]
             view["install_progress"] = dict(official_state)
             view["launch_pending"] = multiplayer.pending(Path(race_ini()))
             return self._send(200, view, headers=headers)
@@ -1675,7 +1703,7 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             return self._lobby(route[1])
         if route := re.fullmatch(r"/api/lobby/([^/]+)/(join|leave|build|check|drive)", self.path):
             return self._lobby(route[2], route[1])
-        if route := re.fullmatch(r"/api/multiplayer/(roll|leave|join|install)", self.path):
+        if route := re.fullmatch(r"/api/multiplayer/(roll|car|leave|join|install)", self.path):
             return self._multiplayer(route[1])
         if route := re.fullmatch(r"/api/feedback(?:/([1-9][0-9]*)/(messages|seen))?", self.path):
             return self._feedback(route)

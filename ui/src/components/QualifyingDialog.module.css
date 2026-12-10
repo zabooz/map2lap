@@ -10,7 +10,6 @@
   padding: 14px 20px 18px; }
 .outcome { flex: 1 1 130px; text-align: left; line-height: 1.5; font-variant-numeric: tabular-nums; }
 .outcome p { margin: 0; }
-.error { color: var(--error); }
 .actions { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; width: min(100%, 216px); margin-left: auto; }
 .actions button { min-height: 40px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px;
   background: var(--raised); color: var(--text); font: inherit; font-weight: 650; cursor: pointer; }

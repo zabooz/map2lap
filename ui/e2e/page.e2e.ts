@@ -156,3 +156,22 @@ test("a low window's form reaches its end by scrolling", async ({page}) => {
   await expect(value).toBeVisible();
   await expect(value).toHaveText("±200 m");
 });
+
+test("the shared highlight follows the selected mode in New track, My tracks and Multiplayer", async ({page}) => {
+  await page.emulateMedia({reducedMotion: "no-preference"});
+  await page.goto("/");
+  const panel = page.getByTestId("workspace-panel");
+  for (const [tab, choice] of [["nav-new-track", "Area"], ["nav-my-tracks", "Official"], ["nav-multiplayer", "Lobbies"]]) {
+    await page.getByTestId(tab).click();
+    const button = panel.getByRole("button", {name: choice, exact: true});
+    await button.click();
+    if (choice === "Area") await expect(panel.getByText(/Everything inside the rectangle/)).toHaveCount(0, {timeout: 1000});
+    const indicator = button.locator("..").getByTestId("choice-indicator");
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    await expect(indicator).toHaveCSS("transition-duration", "0.16s");
+    const target = await centre(button);
+    await expect.poll(async () => Math.abs((await centre(indicator)).x - target.x)).toBeLessThan(1);
+  }
+  await page.emulateMedia({reducedMotion: "reduce"});
+  await expect(panel.getByTestId("choice-indicator").filter({visible: true})).toHaveCSS("transition-duration", "0s");
+});

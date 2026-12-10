@@ -27,7 +27,6 @@ export function HostPanel({tracks, hosting, acOk, settings, act}: {
   const [password, setPassword] = useState("");
   const [working, setWorking] = useState(false);
   const [rebuilding, setRebuilding] = useState("");
-  const [error, setError] = useState("");
 
   useEffect(() => {
     let alive = true;
@@ -54,11 +53,9 @@ export function HostPanel({tracks, hosting, acOk, settings, act}: {
   const places = Math.max(2, track?.places ?? 2);     // (the server's: the start places, at most 8 players)
   const update = <K extends keyof WeatherOptions>(key: K, value: WeatherOptions[K]) => setWeather(old => ({...old, [key]: value}));
   const run = async (path: string, body?: object) => {
-    setWorking(true); setError("");
+    setWorking(true);
     try {
-      const answer = await act(path, body);
-      if (answer.error) setError(answer.error);
-      return answer;
+      return await act(path, body);
     } finally { setWorking(false); }
   };
 
@@ -77,12 +74,10 @@ export function HostPanel({tracks, hosting, acOk, settings, act}: {
           onClick={() => void run("/api/lobby/play")}>Start</button>
         <button disabled={working} onClick={() => void run("/api/lobby/close")}>Close lobby</button>
       </div>
-      {error && <p role="alert" className={styles.notice}>{error}</p>}
     </section>;
   }
 
   return <section className={styles.host} aria-label="Host a lobby">
-    {(error || hosting.error) && <p role="alert" className={styles.notice}>{error || hosting.error}</p>}
     {!tracks.length ? <p className={styles.muted}>Build a track first: only your own fresh builds can host a lobby.</p> : <>
       <label className={styles.label}>Track
         <select value={track?.name ?? ""} onChange={e => setName(e.target.value)}>

@@ -61,15 +61,16 @@
 /* The map and the track details use separate columns, like the Editor and its inspector. */
 .main { position: relative; min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
 .main.withDetails { grid-template-columns: minmax(0, 1fr) var(--workspace-width); }
+.sessionHost { display: contents; }
 .mapSpace { position: relative; min-width: 0; min-height: 0; }
 .details { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 14px; overflow: auto;
            padding: 14px; border-left: 1px solid var(--line); background: var(--panel); }
 @media (min-width: 761px) {
   .details { container-type: size; }
 }
-/* Multiplayer → Self-hosted: the lobby list covers the map (leaflet's panes go up to z-index 1000) */
+/* Multiplayer → Lobbies: the lobby list covers the map (leaflet's panes go up to z-index 1000) */
 .lobbies { position: absolute; inset: 0; z-index: 1100; background: var(--bg); }
-.hint { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 500; max-width: min(560px, 90%);
+.hint { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 500; max-width: min(560px, 90%);
         background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 99px;
         padding: 8px 16px; box-shadow: var(--shadow); font-size: 13px; text-align: center; pointer-events: none; }
 

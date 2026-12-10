@@ -1,4 +1,5 @@
 import {useCallback, useEffect, useRef, useState} from "react";
+import {multiplayerNotice} from "./multiplayerNotices";
 import {DiceRoll} from "./DiceRoll";
 import styles from "./QualifyingDialog.module.css";
 
@@ -9,7 +10,7 @@ export type Qualified = {roll: number; place: number | null} | {error: string};
  * the dice come to rest on the roll and the starting place follows. Closing is held while the dice are in the air. */
 export function QualifyingDialog({car, onRoll, onClose}: {car?: string; onRoll: () => Promise<Qualified>; onClose: () => void}) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [phase, setPhase] = useState<"ready" | "rolling" | "shown" | "refused">("ready");
+  const [phase, setPhase] = useState<"ready" | "rolling" | "shown">("ready");
   const [result, setResult] = useState<Qualified | null>(null);
 
   useEffect(() => {
@@ -22,7 +23,10 @@ export function QualifyingDialog({car, onRoll, onClose}: {car?: string; onRoll: 
     setPhase("rolling");
     const answer = await onRoll();
     setResult(answer);
-    if ("error" in answer) setPhase("refused");
+    if ("error" in answer) {
+      multiplayerNotice("race-roll", "Could not enter qualifying", answer.error);
+      onClose();
+    }
   };
   const busy = phase === "rolling";
   const close = () => { if (!busy) onClose(); };
@@ -40,7 +44,6 @@ export function QualifyingDialog({car, onRoll, onClose}: {car?: string; onRoll: 
       <div className={styles.outcome} role="status" aria-atomic="true">
         <p>Roll: <strong>{shown?.roll ?? "-"}</strong></p>
         <p>Starting place: <strong>{shown?.place ?? "-"}</strong></p>
-        {result && "error" in result && <p className={styles.error}>{result.error}</p>}
       </div>
       <div className={styles.actions}>
         <button type="button" className={styles.roll} disabled={phase !== "ready"} onClick={() => void roll()}>

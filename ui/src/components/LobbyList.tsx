@@ -5,12 +5,11 @@ import styles from "./LobbyList.module.css";
 const KIND = {route: "Route", circuit: "Circuit", area: "Area"};
 
 /** The open lobbies, newest first (the site's order), in the middle area where other tabs show the map. */
-export function LobbyList({lobbies, error, picked, onPick}: {
-  lobbies: LobbyItem[] | null; error: string | null; picked: string | null; onPick: (id: string) => void;
+export function LobbyList({lobbies, picked, onPick}: {
+  lobbies: LobbyItem[] | null; picked: string | null; onPick: (id: string) => void;
 }) {
   return <div className={styles.space}>
     <h2 className={styles.heading}>Open lobbies</h2>
-    {error && <p role="status" className={styles.note}>{error}</p>}
     {lobbies === null ? <p className={styles.note}>Reading the lobbies …</p>
       : !lobbies.length ? <p className={styles.note}>No open lobbies. Host one on the left.</p>
       : <table className={styles.table} aria-label="Lobbies">
