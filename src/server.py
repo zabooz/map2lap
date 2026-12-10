@@ -42,7 +42,7 @@ import plancache  # noqa: E402  (the engine's: generator put it on the path)
 from app import (acplugin, ailanejobs, builtroad, csp, debugapp, feedback, mapcache, materiallibrary, objectlibrary, modeldata, mytracks, railbridges, roadbend, roadnet, roadregion, roadseparation, settings, sidewalkcuts, system, trackband, trackcode, trackcopy, trackedits, trackheights, trackkerbs, tracknative, trackstitch, tracksource, tracksurfaces,  # noqa: E402
                  trackdetail, trackinspect, trackpaint, trackview, updater, version, weather)
 from app.paths import ROOT, SRC  # noqa: E402
-from app import multiplayer, official, sitefeed  # noqa: E402
+from app import multiplayer, official, raceview, sitefeed  # noqa: E402
 from app import lobby, lobbydigest, lobbyfresh  # noqa: E402
 from server_editor import EditorHandlers, IMAGE_TYPES  # noqa: E402
 from server_library import LibraryHandlers, MATERIAL_UPLOADS  # noqa: E402
@@ -60,6 +60,8 @@ MARK = os.path.join(ROOT, "out", "build_running.json")
 BUILD_LOG = "build.log"     # a build's log among its build files (out/tracks/<name>): written only while "Keep build
                             # files" is on, replaced by the next build of the track, deleted with the build files
 EDITOR_PATH = re.compile(r"/api/editor/([^/]+)/(?:index|(mesh|texture)/(\d+)\?r=([\w-]+)(?:&d=\d+)?(?:&c=[a-f0-9]*)?(?:&p=[a-f0-9]{64})?)")
+RACE_TRACK_PATH = re.compile(r"/api/multiplayer/track/([A-Za-z0-9_-]+)/(?:index|(mesh|texture)/(\d+)\?r=([\w-]+))")
+RACE_TREES_PATH = re.compile(r"/api/multiplayer/track/([A-Za-z0-9_-]+)/treefx(?:/([a-z0-9_]+)(?:/([A-Za-z0-9_-]+\.png))?)?")
 COPIES_PATH = re.compile(r"/api/editor/([^/]+)/copies")
 GLOW_PATH = re.compile(r"/api/editor/([^/]+)/glow/(glow_(?:fac|shp|off)_[0-2]\.png)")
 SURFACE_PATH = re.compile(r"/api/editor/([^/]+)/surface")
@@ -1622,6 +1624,15 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             return self._lobby("view", route[1])
         if self.path == "/api/multiplayer":
             return self._multiplayer("next")
+        if match := RACE_TRACK_PATH.fullmatch(self.path) or RACE_TREES_PATH.fullmatch(self.path):
+            read = raceview.asset if match.re is RACE_TRACK_PATH else raceview.trees
+            try:
+                body, mime = read(settings.ac_path(), *match.groups())
+                return self._send(200, body, mime)
+            except (trackview.NotOurs, FileNotFoundError, IndexError, KeyError):
+                return self._send(404, {"error": "The installed race track or part is missing."})
+            except (trackview.Unreadable, ValueError, OSError) as error:
+                return self._send(409, {"error": str(error)})
         if self.path == "/api/multiplayer/live":
             return self._live_stream()
         if self.path in ("/api/feedback", "/api/feedback?open=1"):

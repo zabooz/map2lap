@@ -90,17 +90,22 @@ function registrationClock(grid: Grid, now: number): {label: string; value: stri
     return {label: "Registration closes in", value: remaining(closes - now), signUp: true,
       color: countdownColor(1 - (closes - now) / (grid.registration_ms || DEFAULT_REGISTRATION_MS))};
   const state = grid.registration === "closing" ? "closed" : grid.registration;
-  return {label: "Registration", value: {open: "Open", closed: "Closed", paused: "Paused"}[state], signUp: state === "open"};
+  const open = state === "open";
+  return {label: "Registration", value: {open: "Open", closed: "Closed", paused: "Paused"}[state],
+    signUp: open, color: open ? "var(--ok)" : undefined};
 }
 
 /** Whether a race is still to come or on the road (its track is the one on the map). Pure. */
 const running = (race: Current | null | undefined) => !!race && race.phase !== "finished" && race.phase !== "failed";
 
+export interface MapCourse {name: string; version?: number | null}
+export interface RaceMapCourses {scheduled: MapCourse; finished?: MapCourse}
+
 export type MultiplayerKind = "official" | "hosted";
 export const MULTIPLAYER_KINDS: readonly (readonly [MultiplayerKind, string])[] = [["official", "Official"], ["hosted", "Lobbies"]];
 
 type Props = {
-  acOk: boolean; settings: () => void; details: HTMLElement | null; onTrack: (name: string) => void; localTrack?: InstalledTrack;
+  acOk: boolean; settings: () => void; details: HTMLElement | null; onTrack: (courses: RaceMapCourses) => void; localTrack?: InstalledTrack;
   live: LiveRace | null; visible: boolean; sessionHost: HTMLElement | null;
 };
 
@@ -183,9 +188,15 @@ function OfficialRaces({acOk, settings, details, onTrack, localTrack, live, visi
     return () => {controller.abort(); clearTimeout(timer); clearInterval(tick);};
   }, [refresh]);
 
-  const mapTrack = grid?.join?.track ?? grid?.preparing?.track ?? (running(grid?.current) ? grid?.current?.track : grid?.track);
+  const mapRace = grid?.join ?? grid?.preparing ?? (running(grid?.current) ? grid?.current : grid);
+  const mapTrack = mapRace?.track, mapVersion = mapRace?.track_version;
   const mapInstalled = grid?.join?.installed ?? grid?.installed;
-  useEffect(() => { if (visible && mapTrack) onTrack(mapTrack); }, [visible, mapTrack, mapInstalled, onTrack]);
+  const finished = grid?.current?.phase === "finished" ? grid.current : null;
+  const lastTrack = finished?.track, lastVersion = finished?.track_version;
+  useEffect(() => {
+    if (visible && mapTrack) onTrack({scheduled: {name: mapTrack, version: mapVersion},
+      finished: lastTrack ? {name: lastTrack, version: lastVersion} : undefined});
+  }, [visible, mapTrack, mapVersion, mapInstalled, lastTrack, lastVersion, onTrack]);
 
   const action = async (kind: "join" | "leave" | "install" | "car", body: object) => {
     setWorking(true);

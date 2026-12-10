@@ -5,6 +5,7 @@ import hashlib
 import http.client
 import io
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -85,22 +86,27 @@ LIVE_CAR = ("slot", "place", "name", "kind", "heading_deg", "progress_m", "gap_a
 
 
 def live_view(race):
-    """One live race event from the site's stream for the page: each car's AC position (metres,
-    x east, z south of the track's anchor) as "at": [lat, lon] on the map, None without a position or anchor. Pure."""
+    """One live race event with AC positions (east, up, south in metres) for the 3D scene
+    and geographic positions for the map when the track anchor is known. Pure."""
     cars = [car for car in race.get("cars") or [] if isinstance(car, dict)]
     anchor, frame = race.get("anchor"), None
     if isinstance(anchor, list) and len(anchor) == 2:
         import generator            # (BeamNG.Earth's geodesy: the frame the track was built in)
         frame = generator.geodesy.EnuFrame(*anchor)
 
-    def at(position):
-        if frame is None or not isinstance(position, list) or len(position) != 3:
-            return None
-        lat, lon, _ = frame.enu_to_geodetic(position[0], -position[2], 0.0)
-        return [round(float(lat), 7), round(float(lon), 7)]
+    def car_view(car):
+        position = car.get("position")
+        if not (isinstance(position, list) and len(position) == 3
+                and all(type(v) in (float, int) and math.isfinite(v) for v in position)):
+            position = None
+        at = None
+        if position is not None and frame is not None:
+            lat, lon, _ = frame.enu_to_geodetic(position[0], -position[2], 0.0)
+            at = [round(float(lat), 7), round(float(lon), 7)]
+        return {**{k: car.get(k) for k in LIVE_CAR}, "position": position, "at": at}
 
     return {**{k: race.get(k) for k in ("state", "race_id", "track", "track_version", "start_at_ms", "server_time_ms")},
-            "cars": [{**{k: car.get(k) for k in LIVE_CAR}, "at": at(car.get("position"))} for car in cars]}
+            "cars": [car_view(car) for car in cars]}
 
 
 def _ini(data):

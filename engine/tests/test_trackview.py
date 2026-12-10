@@ -282,6 +282,21 @@ class EditorRequestsTest(TrackViewTest):
         self.assertEqual("a" * 64, answer["paint"])
         self.assertEqual({}, json.loads(self.get("/paint-progress")[1]))
 
+    def test_race_view_reads_the_published_track_without_opening_it_for_editing(self):
+        with open(os.path.join(os.path.dirname(self.path), mytracks.FILE), "w") as f:
+            json.dump({"official": {"id": "test", "version": 1}}, f)
+        self.assertEqual(404, self.get("/index")[0])
+        self.url = self.url.replace("/api/editor/", "/api/multiplayer/track/")
+        code, body = self.get("/index")
+        self.assertEqual(200, code)
+        data = json.loads(body)
+        self.assertEqual(["1ROAD_x", "nocol_y"], [m["name"] for m in data["meshes"]])
+        self.assertEqual([5, 6, 7], data["start"]["pos"])
+        revision = data["revision"]
+        self.assertEqual(b"PNGDATA", self.get(f"/texture/0?r={revision}")[1])
+        self.assertEqual(200, self.get(f"/mesh/0?r={revision}")[0])
+        self.assertEqual(409, self.get("/mesh/0?r=old")[0])
+
     def test_a_mesh_with_its_revision(self):
         code, body = self.get("/index")
         self.assertEqual(200, code)

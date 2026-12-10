@@ -220,7 +220,7 @@ const carIcon = (place: number, kind: LiveCar["kind"]) => L.divIcon({
 interface CarMarker {marker: L.Marker; icon: string}
 
 /** The cars of the live race, the leader on top, its name on hover. Leaflet markers kept outside React: `cars` (the
- * newest view, four a second) adds and removes them and sets their icons; every animation frame moves them to where
+ * newest view) adds and removes them and sets their icons; every animation frame moves them to where
  * `trail` glides them. A car without a place in the newest view (`at` null) has no marker. */
 function LiveCars({cars, trail}: {cars: LiveCar[]; trail: LiveTrail}) {
   const map = useMap();

@@ -92,7 +92,10 @@ class MultiplayerTest(unittest.TestCase):
         self.assertAlmostEqual(east_north["at"][0] - 47.0, 0.00899, places=4)
         self.assertAlmostEqual(east_north["at"][1] - 12.0, 0.01316, places=4)
         self.assertEqual(east_north["gap_ahead_ms"], 1500)
-        self.assertNotIn("position", east_north)
+        self.assertEqual(east_north["position"], [1000.0, 0.0, -1000.0])
+        without_anchor = multiplayer.live_view({**race, "anchor": None})["cars"]
+        self.assertEqual(without_anchor[0]["position"], [0.0, 5.0, 0.0])
+        self.assertIsNone(without_anchor[2]["position"])
         self.assertIsNone(gone["at"])
         self.assertEqual([c["place"] for c in view["cars"]], [1, 2, 3])
         self.assertEqual(multiplayer.live_view({**race, "anchor": None})["cars"][0]["at"], None)

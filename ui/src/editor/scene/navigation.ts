@@ -350,6 +350,7 @@ export class Navigation {
 
   /** Right drag: the ground under the mouse stays under it. The right click for the menu is clicks'. */
   grabGround(el: HTMLElement) {
+    el.addEventListener("contextmenu", e => e.preventDefault());
     let plane: THREE.Plane | null = null;
     const at = new THREE.Vector3(), grabbed = new THREE.Vector3();
     el.addEventListener("pointerdown", e => {

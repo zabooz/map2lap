@@ -98,7 +98,11 @@ def _scan(path, _revision_of_file):
 
 def _scanned(ac, name):
     """(the served kn5's path, its scan, its revision)."""
-    path = served(ac, name)[0]
+    return scan_file(served(ac, name)[0])
+
+
+def scan_file(path):
+    """The KN5 at path, its scan and its revision."""
     try:
         revision = _revision(os.stat(path))
         return path, _scan(path, revision), revision
@@ -395,8 +399,13 @@ def treefx(ac, name):
     native = modeltrees.trees(scan, draft["placed"], draft["heights"])
     base.update(native)
     now.update(native)
+    return tree_positions(base, now, revision, draft["revision"], draft["trees_next"])
+
+
+def tree_positions(base, now, revision, draft, next_id):
+    """Tree placements in base and now as parallel arrays for the view. Pure."""
     models = sorted({t["model"] for t in base.values()})
-    return {"revision": revision, "draft": draft["revision"], "next": draft["trees_next"], "ids": list(base), "models": models,
+    return {"revision": revision, "draft": draft, "next": next_id, "ids": list(base), "models": models,
             "model": [models.index(t["model"]) for t in base.values()], "pos": [v for t in now.values() for v in t["pos"]],
             "base": [v for t in base.values() for v in t["pos"]], **{k: [t[k] for t in now.values()] for k in ("angle", "size", "width")}}
 
@@ -434,7 +443,11 @@ def _tree_model(ac, name, model):
 def treefx_model(ac, name, model):
     """A TreeFX model of the track for the page: its "height" and "width" in m, its "lods" finest first, each its "distance" and
     "parts": texture names ("diffuse", "normal_map"), "indices", flat "pos" (m from its foot at size 1), "normals" and "uv"."""
-    tree = _tree_model(ac, name, model)
+    return tree_geometry(_tree_model(ac, name, model))
+
+
+def tree_geometry(tree):
+    """The model tree as JSON for the renderer. Pure."""
     return {"height": tree["height"], "width": tree["width"], **({'seasonal': tree['seasonal']} if 'seasonal' in tree else {}),
             "lods": [{"distance": lod["distance"], "parts": [
                 {"diffuse": p["diffuse"], "normal_map": p["normal_map"], "indices": p["indices"].tolist(),
@@ -498,6 +511,11 @@ def mesh_bytes(ac, name, i, revision, moved=None, draft=None, copy_revision=None
     # Generated model numbers can disappear or be reused after an edit; check before indexing the new layout.
     if copy_revision is None and draft is not None and draft != s.get("draft"):
         raise ModelsChanged("The model objects changed")
+    return scanned_mesh_bytes(path, s, i, revision, moved)
+
+
+def scanned_mesh_bytes(path, s, i, revision, moved=None):
+    """Mesh i from scanned KN5 path in revision, with its display UV extent and optional moved vertices."""
     m = s["meshes"][i]
     from track import groundnormals
     patch=groundnormals.patches(path).get(i) if groundnormals.GROUND.fullmatch(m['name']) else None
@@ -541,7 +559,7 @@ def texture_bytes(ac, name, i, revision, version="", side=None):
     pixels when given."""
     from app import trackedits
     path, s, _objects = trackedits.context(ac, name, revision)
-    tex, offset, size = s["textures"][i]
+    tex = s["textures"][i][0]
     if tex in s.get("wall_images", {}):
         return tex, s["wall_images"][tex]
     if tex in s.get("kerb_images", {}):
@@ -552,11 +570,17 @@ def texture_bytes(ac, name, i, revision, version="", side=None):
     if version:
         from app import trackpaint
         return tex, trackpaint.texture(ac, name, i, revision, version)
+    return tex, scanned_texture_bytes(path, s, i, revision)
+
+
+def scanned_texture_bytes(path, s, i, revision):
+    """Texture i of the scanned KN5 path, decoding weight masks for the renderer."""
+    tex, offset, size = s["textures"][i]
     raw = _read(path, offset, size, revision)
     if tex not in _masks(s["materials"]):
-        return tex, raw         # (a BC7 tile image too: the page draws it as BPTC, as AC does)
+        return raw              # (a BC7 tile image too: the page draws it as BPTC, as AC does)
     from track.textures import browser_weights
-    return tex, browser_weights(raw)     # (a saved BC7 mask: the page takes masks as lossless RGBA8 weights)
+    return browser_weights(raw)     # (a saved BC7 mask: the page takes masks as lossless RGBA8 weights)
 
 
 def _masks(materials):

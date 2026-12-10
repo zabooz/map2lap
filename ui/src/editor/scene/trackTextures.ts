@@ -78,7 +78,7 @@ export class TrackTextures {
   private weightBundles?: WeightBundles;
   private host: TextureHost;
 
-  constructor(host: TextureHost) {
+  constructor(host: TextureHost, private readonly api = "/api/editor") {
     this.host = host;
   }
 
@@ -173,12 +173,12 @@ export class TrackTextures {
       t = textureTurn(async () => {
         let bytes: ArrayBuffer;
         try {
-          bytes = await fetchBytes(`/api/editor/${encodeURIComponent(name)}/texture/${i}?r=${data.revision}${descriptor.version ? `&p=${descriptor.version}` : ""}`, signal);
+          bytes = await fetchBytes(`${this.api}/${encodeURIComponent(name)}/texture/${i}?r=${data.revision}${descriptor.version ? `&p=${descriptor.version}` : ""}`, signal);
         } catch (error) {
           if (!descriptor.version || signal.aborted || mine !== this.host.token()) throw error;
           this.host.failed(`A material edit could not be shown: ${String(error)}. Its original texture is shown; you can discard the edit.`);
           displayedVersion = "";
-          bytes = await fetchBytes(`/api/editor/${encodeURIComponent(name)}/texture/${i}?r=${data.revision}`, signal);
+          bytes = await fetchBytes(`${this.api}/${encodeURIComponent(name)}/texture/${i}?r=${data.revision}`, signal);
         }
         return makeTexture(bytes, descriptor.name, anisotropy, descriptor.linear);
       }, true) // Ordinary images and source tiles go ahead of queued masks and replacement photos.

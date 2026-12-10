@@ -3,6 +3,8 @@
 // load nearest first, so the spot in view comes first on a long track. A click picks what is under the mouse; with Move on, a press picks
 // it and a drag takes it along over the ground.
 import type {Hovered, Picked, MenuAt, Place, Brush, WheelKeys, MeshInfo, TrackIndex} from "../types";
+import {TYRE_SURFACE} from "./raceRoad";
+import type {RaceCars} from "./raceCars";
 import type {LoadAbout} from "../../types";
 
 /** What loading says: its text, how far (undefined: done, null: not known), and any failure or memory limit. */
@@ -179,7 +181,10 @@ export class TrackView {
   private cursorTool: Tool = "select";  // (the tool the pointer speaks for, and what it last pointed at)
   private pointed: Pointed | null = null;
 
-  constructor(host: HTMLElement) {
+  private raceCars?: RaceCars;
+  private get assetApi() { return this.spectator ? "/api/multiplayer/track" : "/api/editor"; }
+
+  constructor(host: HTMLElement, private readonly spectator = false) {
     this.host = host;
     this.renderer = new THREE.WebGLRenderer({antialias: true, logarithmicDepthBuffer: true});
     this.renderer.setPixelRatio(window.devicePixelRatio);
@@ -193,7 +198,7 @@ export class TrackView {
       forgetAlpha: texture => this.pointing.forget(texture),
       changed: () => this.redraw.changed(),
       failed: message => this.onViewFailed(message),
-    });
+    }, this.assetApi);
     this.objects = new TrackObjects({
       data: () => this.data, mesh: i => this.byNumber.get(i), loaded: () => this.byNumber.values(),
       modelBounds: base => this.modelDraw.bounds(base), trees: () => this.treeFx,
@@ -253,10 +258,12 @@ export class TrackView {
     this.navigation.grabGround(this.renderer.domElement);
     this.zoomWheel(this.renderer.domElement);
     this.navigation.flyKeys(this.renderer.domElement);
-    this.followMouse(this.renderer.domElement);
-    this.clicks(this.renderer.domElement);
+    if (!spectator) {
+      this.followMouse(this.renderer.domElement);
+      this.clicks(this.renderer.domElement);
+    }
     this.marquee = new Marquee(this.renderer.domElement,
-      () => !!this.data && this.cursorTool === "select" && !this.brush.current && !this.ghost.placing,
+      () => !this.spectator && !!this.data && this.cursorTool === "select" && !this.brush.current && !this.ghost.placing,
       rect => this.onRectangle(rect), (rect, add) => {
         const {width, height} = this.renderer.domElement.getBoundingClientRect();
         this.selection.inRectangle(selectionVolume(this.camera, rect, width, height), add, id => this.pointing.describeObject(id));
@@ -272,7 +279,13 @@ export class TrackView {
     this.renderer.setAnimationLoop(() => this.frame());
   }
 
+  showRaceCars(cars: RaceCars) {
+    this.raceCars = cars;
+    this.scene.add(cars.group);
+  }
+
   dispose() {
+    this.raceCars?.dispose();
     this.token++;
     this.loading.abort();
     this.clear();
@@ -289,6 +302,7 @@ export class TrackView {
     this.resizing.disconnect();
     this.renderer.setAnimationLoop(null);
     this.renderer.dispose();
+    if (this.spectator) this.renderer.forceContextLoss();
     this.renderer.domElement.remove();
   }
 
@@ -474,7 +488,7 @@ export class TrackView {
   }
 
   private async load(name: string, mine: number, signal: AbortSignal, say: Say) {
-    const data = await fetchJson<TrackIndex>(`/api/editor/${encodeURIComponent(name)}/index`, signal);
+    const data = await fetchJson<TrackIndex>(`${this.assetApi}/${encodeURIComponent(name)}/index`, signal);
     if (mine !== this.token) return;
     this.data = data;
     this.place = trackPlace(data.anchor);
@@ -545,7 +559,7 @@ export class TrackView {
         }
         this.usedBytes += COPIES * meshBytes(info);
         const asked = this.heightsVersion;
-        const buf = await fetchBytes(meshUrl(name, data, info), signal);
+        const buf = await fetchBytes(meshUrl(name, data, info, this.assetApi), signal);
         if (mine !== this.token) return;
         const geometry = await this.prepareGeometry(data, info, buf, signal);
         if (mine !== this.token) return;
@@ -894,7 +908,7 @@ export class TrackView {
   private treeChanges: TreeFxChange | null = null;      // what answers changed of the TreeFX trees, to take once the draft's changes are answered
 
   /** A TreeFX request's URL: the trees, a model or its image. */
-  private treeUrl(rest: string) { return `/api/editor/${encodeURIComponent(this.trackName)}/treefx${rest}`; }
+  private treeUrl(rest: string) { return `${this.assetApi}/${encodeURIComponent(this.trackName)}/treefx${rest}`; }
 
   /** The TreeFX trees as the server hands them out now (trackview.treefx), with what the draft leaves out. Only the last answer counts. */
   private async loadTrees() {
@@ -1052,7 +1066,6 @@ export class TrackView {
       }
       from = null;
     });
-    el.addEventListener("contextmenu", e => e.preventDefault());
   }
 
   /** Imported models beyond their distance or left out hidden: by the draft, or by Delete's brush under way (showGone), whose models
@@ -1291,6 +1304,7 @@ export class TrackView {
     if (this.shown && this.navigation.flying.size) this.navigation.fly(seconds);
     if (this.shown && this.navigation.zoomLeft) this.navigation.glideZoom(seconds);
     if (!this.shown) return;
+    if (this.data && this.raceCars?.frame(this.camera, this.navigation)) this.dirty = true;
     if (this.weatherPreview?.update(seconds, this.camera, this.ambient.intensity)) this.dirty = true;
     this.ghost.follow();
     if (this.redraw.due(now, this.dirty)) {
@@ -1325,7 +1339,7 @@ export class TrackView {
           cpuRenderMs: performance.now() - renderStarted}});
       }
     }
-    if (this.hoverDue && now - this.lastHover >= HOVER_EVERY_MS) {
+    if (!this.spectator && this.hoverDue && now - this.lastHover >= HOVER_EVERY_MS) {
       this.hoverDue = false;
       this.lastHover = now;
       this.hover();
@@ -1368,6 +1382,7 @@ export class TrackView {
     this.geometryPreview.changedMeshes.clear();
     this.meshes = [];
     this.grounds = [];
+    this.raceCars?.road.clear();
     this.usedBytes = 0;
     this.overLimit = false;
     this.data = null;
@@ -1380,6 +1395,10 @@ export class TrackView {
     this.selection.forget();
   }
 
+  private needsRayTree(name: string) {
+    return GROUND.test(name) || (this.spectator && TYRE_SURFACE.test(name));
+  }
+
   private prepareGeometry(data: TrackIndex, info: MeshInfo, buffer: ArrayBuffer, signal: AbortSignal) {
     signal.throwIfAborted();
     this.preparationIndexes ??= new WeakMap();
@@ -1387,7 +1406,7 @@ export class TrackView {
     if (!index) { index = objectIndex(data.objects); this.preparationIndexes.set(data, index); }
     const selectable = !info.model && !groundTile(info.name) && (index.has(info.i) || /^nocol_road_edge_dirt_/.test(info.name));
     this.meshPreparer ??= new MeshPreparer();
-    return this.meshPreparer.prepare(info, buffer, selectable ? index.get(info.i) ?? [] : null, GROUND.test(info.name), signal);
+    return this.meshPreparer.prepare(info, buffer, selectable ? index.get(info.i) ?? [] : null, this.needsRayTree(info.name), signal);
   }
 
   private addMesh(name: string, data: TrackIndex, info: MeshInfo, prepared: PreparedMesh) {
@@ -1420,9 +1439,10 @@ export class TrackView {
     this.geometryPreview.apply(info.i);
     this.objects.hideIn(m);
     this.selection.markLater();
+    if (this.needsRayTree(info.name)) this.usedBytes += speedUpRays(m, prepared.bvh);
+    this.raceCars?.road.add(m);
     if (GROUND.test(info.name)) {
       this.groundVersion++;
-      this.usedBytes += speedUpRays(m, prepared.bvh);
       if (this.geometryPreview.changedMeshes.has(info.i)) m.geometry.boundsTree?.refit();
       this.grounds.push(m);
       const box = m.geometry.boundingBox!, c = this.camera.position;

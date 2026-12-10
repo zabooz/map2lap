@@ -115,6 +115,16 @@ test("the next grid's registration: open while a race runs, then closing with it
   await card(page).getByRole("button", {name: "Install race track"}).click();
   const track = controls.getByRole("region", {name: "Race track"});
   await expect(track).toContainText(/Registration\s*Open/);
+  const open = track.getByText("Open", {exact: true});
+  const successColor = await open.evaluate(el => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--ok)";
+    el.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  await expect(open).toHaveCSS("color", successColor, {timeout: 1000});
   await expect(card(page).getByRole("button", {name: "Qualifying"})).toBeEnabled();
   registration = "closing";
   await expect(track).toContainText(/Registration closes in\s*1[45]:\d\d/, {timeout: 10_000});
@@ -281,4 +291,88 @@ test("the two race countdowns change color in opposite directions, including in 
   await expect.poll(() => color(green)).toBeLessThan(0);
   ticket = true;
   await expect.poll(() => color(badge)).toBeLessThan(0);
+});
+
+test("race map starts in 2D and switches to the installed track with live cars in 3D", async ({page}) => {
+  let started = false;
+  let position: number[] | null = [128, 1, -40], aiZ = -37;
+  const assets: string[] = [];
+  page.on("request", r => { if (r.url().includes("/api/multiplayer/track/")) assets.push(r.url()); });
+  await page.route("**/api/multiplayer/live", r => r.fulfill({contentType: "text/event-stream",
+    body: `retry: 250\n\ndata: ${JSON.stringify(!started ? {state: "idle", cars: []} : {race_id: "one", track: "m2l_delta", track_version: 1,
+      state: "racing", server_time_ms: Date.now(), cars: [{slot: 0, name: "Lea", kind: "player", place: 1,
+        heading_deg: 90, position, at: [47, 12]},
+        {slot: 1, name: "AI", kind: "ai", place: 2, heading_deg: 90, position: [122, 1, aiZ], at: [47, 12]}]})}\n\n`}));
+  await page.goto("/");
+  await page.getByTestId("nav-multiplayer").click();
+  const bar = page.getByRole("toolbar", {name: "Race view"});
+  await expect(bar.getByRole("button", {name: "3D view"})).toBeDisabled();
+  await card(page).hover();
+  await card(page).getByRole("button", {name: "Install race track"}).click();
+  const scene = page.getByRole("region", {name: "3D race view"});
+  await expect(bar.getByRole("button", {name: "2D map"})).toHaveAttribute("aria-pressed", "true");
+  await expect(scene).toHaveCount(0);
+  await expect(bar.getByRole("button", {name: "3D view"})).toBeEnabled();
+  expect(assets).toHaveLength(0);
+  const mapBox = (await page.locator(".leaflet-container").boundingBox())!;
+  const barBox = (await bar.boundingBox())!;
+  expect(Math.abs(barBox.x + barBox.width / 2 - mapBox.x - mapBox.width / 2)).toBeLessThan(2);
+  expect(mapBox.y + mapBox.height - barBox.y - barBox.height).toBeCloseTo(12, 0);
+  await bar.getByRole("button", {name: "3D view"}).click();
+  await expect(scene.locator("canvas")).toBeVisible();
+  // The right mouse button pans the editor camera, including in spectator mode.
+  expect(await scene.locator("canvas").evaluate(canvas =>
+    canvas.dispatchEvent(new MouseEvent("contextmenu", {bubbles: true, cancelable: true})))).toBe(false);
+  await expect(scene.getByRole("status")).toHaveCount(0);
+  const label = scene.getByText("1 · Lea");
+  await expect(label).toHaveCount(0);
+  started = true;
+  await expect(label).toBeVisible();
+  expect(assets.some(url => url.includes("/mesh/"))).toBe(true);
+  const ai = scene.getByText("2 · AI");
+  const x = async () => (await ai.boundingBox())!.x;
+  const follow = bar.getByRole("combobox", {name: "Follow"});
+  await expect(follow).toHaveValue("leader", {timeout: 2000});
+  await follow.selectOption({label: "Free camera"});
+  const aiAtRest = await x(), driverX = async () => (await label.boundingBox())!.x;
+  const before = await driverX();
+  position = [128, 1, -35];
+  await expect.poll(async () => Math.abs(await driverX() - before)).toBeGreaterThan(10);
+  expect(await x()).toBeCloseTo(aiAtRest, 0);
+
+  await follow.selectOption({label: "2 · AI"});
+  await expect.poll(async () => Math.abs(await x() - aiAtRest)).toBeGreaterThan(10);
+  const followedX = await x(), otherX = await driverX();
+  aiZ -= 5;
+  await expect.poll(async () => Math.abs(await driverX() - otherX)).toBeGreaterThan(10);
+  expect(await x()).toBeCloseTo(followedX, 0);
+  position = null;
+  await expect(label).toHaveCount(0);
+  await page.getByRole("button", {name: "2D map", exact: true}).click();
+  await expect(scene).toHaveCount(0);
+  await expect(page.locator(".leaflet-marker-pane").getByText("1", {exact: true})).toBeVisible();
+});
+
+test("3D keeps the finished course when the next track is missing", async ({page}) => {
+  let finished = false;
+  await page.route("**/api/multiplayer", async route => {
+    const response = await route.fetch();
+    const grid = await response.json();
+    await route.fulfill({response, json: {...grid,
+      current: {track: "m2l_delta", race_id: "one", track_version: 1, phase: finished ? "finished" : "waiting"},
+      ...(finished && {track: "m2l_next", installed: false})}});
+  });
+  await page.goto("/");
+  await page.getByTestId("nav-multiplayer").click();
+  await card(page).hover();
+  await card(page).getByRole("button", {name: "Install race track"}).click();
+  const bar = page.getByRole("toolbar", {name: "Race view"});
+  await bar.getByRole("button", {name: "3D view"}).click();
+  const scene = page.getByRole("region", {name: "3D race view"});
+  await expect(scene.locator("canvas")).toBeVisible();
+  const canvas = await scene.locator("canvas").elementHandle();
+  finished = true;
+  await expect(page.getByLabel("Race details").getByText("Finished", {exact: true})).toBeVisible();
+  await expect(bar.getByRole("button", {name: "3D view"})).toHaveAttribute("aria-pressed", "true");
+  expect(await canvas!.evaluate(el => el.isConnected)).toBe(true);
 });

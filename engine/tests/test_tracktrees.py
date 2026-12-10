@@ -15,7 +15,7 @@ from test_trackcopy import Base
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "src")))
 
-from app import ailanejobs, trackcopy, trackedits, tracksource, tracktrees, trackview  # noqa: E402
+from app import ailanejobs, raceview, trackcopy, trackedits, tracksource, tracktrees, trackview  # noqa: E402
 from scenery import treefx  # noqa: E402
 from track import ailinestate, fastlane, make_track_folder, objectlist  # noqa: E402
 
@@ -74,6 +74,18 @@ class ReadBinTest(unittest.TestCase):
 
 
 class ReadTest(TreesBase):
+    def test_spectators_read_the_installed_trees_without_an_object_list(self):
+        expected = trackview.treefx(self.ac, "t")
+        (Path(self.root) / objectlist.FILE).unlink()
+        trees, _ = raceview.trees(self.ac, "t", None, None)
+        for key in ("ids", "pos", "models", "model", "angle", "size", "width"):
+            self.assertEqual(expected[key], trees[key])
+        model, _ = raceview.trees(self.ac, "t", "spruce", None)
+        image = model["lods"][0]["parts"][0]["diffuse"]
+        data, mime = raceview.trees(self.ac, "t", "spruce", image)
+        self.assertEqual("image/png", mime)
+        self.assertTrue(data.startswith(b"\x89PNG"))
+
     def test_the_editor_reads_the_section_of_the_served_list(self):
         self.assertEqual(self.section, trackview.treefx_of(trackview.served(self.ac, "t")[0]))
 

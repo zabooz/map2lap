@@ -2,10 +2,15 @@
 import {fmtLap, fmtTime} from "../format";
 import type {LatLon} from "../types";
 
+export type WorldPosition = [number, number, number];
+
+export type FollowTarget = "leader" | "free" | number;  // A number is the driver's slot within this race.
+
 export interface LiveCar {
   slot: number; place: number; name: string; kind: "player" | "ai";
   /** Where the car is on the map; null while it is not on the road. */
   at: LatLon | null;
+  position?: WorldPosition | null;
   heading_deg: number | null; progress_m: number | null;
   /** How long ago the car ahead / the leader was where this car is, ms; null for the leader or not known yet. */
   gap_ahead_ms: number | null; gap_leader_ms: number | null;
@@ -14,7 +19,7 @@ export interface LiveCar {
   retired?: boolean;
 }
 export interface LiveRace {
-  state?: string; race_id?: string | null; track?: string; start_at_ms?: number | null; server_time_ms?: number;
+  state?: string; race_id?: string | null; track?: string; track_version?: number | null; start_at_ms?: number | null; server_time_ms?: number;
   cars: LiveCar[];
 }
 
@@ -54,9 +59,8 @@ export function resultLabel(row: RaceResult, winnerMs: number | null) {
   return fmtGap(row.total_ms - winnerMs);
 }
 
-/** How far behind the newest view the map shows the cars, ms: the site sends a view every 250 ms, plus 100 ms for
- * views delayed on the way, so the next view is almost always there when a car glides on to it. */
-export const GLIDE_DELAY_MS = 350;
+/** Show cars one 18 Hz sample interval behind, plus 100 ms for network jitter. */
+export const GLIDE_DELAY_MS = Math.round(1000 / 18) + 100;
 
 /** No car drives faster, m/s (1440 km/h): a car that moved further between two views was put somewhere (AC parks a
  * retired car in its pit box, a player joins again), and it jumps there instead of gliding across the map. */
@@ -73,22 +77,26 @@ function metres(a: LatLon, b: LatLon) {
  * `t`, in a straight line; before the first or after the last, there. A car without a place in the later view is not
  * shown. Pure. */
 export function glide(frames: LiveRace[], t: number) {
-  const out = new Map<number, LatLon>();
+  return sampleCars(frames, t, car => car.at, metres,
+    (a, b, k): LatLon => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]);
+}
+
+function sampleCars<P>(frames: LiveRace[], t: number, position: (c: LiveCar) => P | null | undefined,
+                       distance: (a: P, b: P) => number, between: (a: P, b: P, k: number) => P) {
+  const out = new Map<number, P>();
   if (!frames.length) return out;
   const next = frames.findIndex(f => (f.server_time_ms ?? 0) > t);
-  if (next <= 0) {
-    for (const car of frames[next === 0 ? 0 : frames.length - 1].cars) if (car.at) out.set(car.slot, car.at);
-    return out;
-  }
-  const a = frames[next - 1], b = frames[next];
-  const span = (b.server_time_ms ?? 0) - (a.server_time_ms ?? 0);
-  const k = (t - (a.server_time_ms ?? 0)) / span;
+  const b = frames[next < 0 ? frames.length - 1 : next];
+  const a = next > 0 ? frames[next - 1] : undefined;
+  const span = (b.server_time_ms ?? 0) - (a?.server_time_ms ?? 0);
   for (const car of b.cars) {
-    if (!car.at) continue;
-    const from = a.cars.find(c => c.slot === car.slot)?.at;
-    if (!from) out.set(car.slot, car.at);
-    else if (metres(from, car.at) > (SNAP_MPS * span) / 1000) out.set(car.slot, from);
-    else out.set(car.slot, [from[0] + (car.at[0] - from[0]) * k, from[1] + (car.at[1] - from[1]) * k]);
+    const end = position(car);
+    if (end == null) continue;
+    const previous = a?.cars.find(c => c.slot === car.slot);
+    const start = previous && position(previous);
+    if (start == null) out.set(car.slot, end);
+    else if (distance(start, end) > SNAP_MPS * span / 1000) out.set(car.slot, start);
+    else out.set(car.slot, between(start, end, (t - a!.server_time_ms!) / span));
   }
   return out;
 }
@@ -103,8 +111,22 @@ export class LiveTrail {
   /** A view that arrived at `arrivedMs` (the browser's clock). */
   push(race: LiveRace, arrivedMs: number) {
     if (race.server_time_ms == null) return;
+    const last = this.frames.at(-1);
+    if (last && (last.race_id !== race.race_id || last.track !== race.track || last.track_version !== race.track_version
+      || race.server_time_ms < last.server_time_ms!)) this.clear();
     this.offset = Math.max(this.offset, race.server_time_ms - arrivedMs);
-    this.frames = [...this.frames, race].slice(-3);
+    if (this.frames.at(-1)?.server_time_ms === race.server_time_ms) this.frames.pop();
+    this.frames.push(race);
+    // Keep the sample immediately before the displayed time as the start of the interpolation.
+    const cutoff = race.server_time_ms - GLIDE_DELAY_MS;
+    while (this.frames.length > 1 && this.frames[1].server_time_ms! <= cutoff) this.frames.shift();
+  }
+
+  /** Interpolated AC coordinates at browser time nowMs, including deck and tunnel height. */
+  worldAt(nowMs: number) {
+    return sampleCars(this.frames, nowMs + this.offset - GLIDE_DELAY_MS, car => car.position,
+      (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]),
+      (a, b, k): WorldPosition => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]);
   }
 
   clear() {

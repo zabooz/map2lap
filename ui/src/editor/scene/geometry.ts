@@ -35,8 +35,8 @@ export function validateMesh(info: MeshInfo, buffer: ArrayBuffer) {
 }
 
 /** Generated mesh numbers are bound to their model draft or copy layout; source mesh numbers follow the KN5. Pure. */
-export function meshUrl(name: string, data: TrackIndex, info: MeshInfo) {
-  return `/api/editor/${encodeURIComponent(name)}/mesh/${info.i}?r=${data.revision}`
+export function meshUrl(name: string, data: TrackIndex, info: MeshInfo, api = "/api/editor") {
+  return `${api}/${encodeURIComponent(name)}/mesh/${info.i}?r=${data.revision}`
     + (info.model ? `&d=${data.draft ?? 0}` : info.copy ? `&c=${data.copy_revision ?? ""}` : "");
 }
 

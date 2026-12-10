@@ -1,0 +1,106 @@
+import {expect, test} from "bun:test";
+import * as THREE from "three";
+import {LiveTrail, type LiveCar, type WorldPosition} from "../../components/liveRace";
+import {speedUpRays} from "./geometry";
+import {Navigation} from "./navigation";
+import {RaceCars} from "./raceCars";
+
+/** A square of upward-facing road at y + east*x + south*z in the installed track's coordinates. */
+function road(name: string, y: number, east: number, south: number, cx = 0, cz = 0, radius = 8) {
+  const geometry = new THREE.PlaneGeometry(radius * 2, radius * 2);
+  geometry.rotateX(-Math.PI / 2);
+  geometry.translate(cx, 0, cz);
+  const p = geometry.getAttribute("position");
+  for (let i = 0; i < p.count; i++) p.setY(i, y + east * p.getX(i) + south * p.getZ(i));
+  geometry.computeBoundingBox();
+  const mesh = new THREE.Mesh(geometry);
+  mesh.name = name;
+  speedUpRays(mesh);
+  return mesh;
+}
+
+function spectator() {
+  const labels = {append() {}, ownerDocument: {createElement: () => ({style: {}, dataset: {}})}} as unknown as HTMLElement;
+  const cars = new RaceCars(labels, new LiveTrail());
+  const camera = new THREE.PerspectiveCamera();
+  const navigation = new Navigation(camera, () => undefined, () => {});
+  cars.follow("free");
+  return {cars, frame: () => cars.frame(camera, navigation), place(position: WorldPosition, heading_deg: number | null) {
+    cars.update({cars: [{slot: 0, kind: "player", name: "Driver", place: 1, position, heading_deg} as LiveCar]});
+    cars.frame(camera, navigation);
+    return cars.group.children[0];
+  }};
+}
+
+function expectPose(car: THREE.Object3D, heading: number, east: number, south: number) {
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(car.quaternion);
+  const normal = new THREE.Vector3(-east, 1, -south).normalize();
+  expect(up.distanceTo(normal)).toBeLessThan(0.00001);
+  const nose = new THREE.Vector3(0, 0, -1).applyQuaternion(car.quaternion).setY(0).normalize();
+  const h = THREE.MathUtils.degToRad(heading);
+  expect(nose.distanceTo(new THREE.Vector3(Math.sin(h), 0, -Math.cos(h)))).toBeLessThan(0.00001);
+}
+
+/** Signed vertical clearance of each rendered tyre's lowest vertex above the road plane. */
+function expectTyresOnRoad(car: THREE.Object3D, y: number, east: number, south: number) {
+  car.updateMatrixWorld(true);
+  const wheels = car.children.filter(child => (child as THREE.Mesh).geometry.type === "CylinderGeometry");
+  expect(wheels).toHaveLength(4);
+  for (const wheel of wheels) {
+    const points = (wheel as THREE.Mesh).geometry.getAttribute("position");
+    let lowest = Infinity;
+    for (let i = 0; i < points.count; i++) {
+      const p = new THREE.Vector3().fromBufferAttribute(points, i).applyMatrix4(wheel.matrixWorld);
+      lowest = Math.min(lowest, p.y - (y + east * p.x + south * p.z));
+    }
+    expect(lowest).toBeCloseTo(0, 5);
+  }
+}
+
+test("a stationary car gains pitch and bank when its four wheel contacts load, and its tyres settle onto the road", () => {
+  const {cars, frame, place} = spectator();
+  const car = place([0, 0.6, 0], 0);
+  expectPose(car, 0, 0, 0);
+  // Only the tyre contact patches carry this plane. A sample at the car centre has no road.
+  for (const x of [-0.86, 0.86]) for (const z of [-1.34, 1.34])
+    cars.road.add(road("1GRAVEL_ground_0_0", 0, 0.13, -0.24, x, z, 0.1));
+  expect(frame()).toBe(true);
+  expectPose(car, 0, 0.13, -0.24);
+  expectTyresOnRoad(car, 0, 0.13, -0.24);
+  expect(frame()).toBe(false);
+});
+
+test("a crossing gives each car its own grade and crossfall even after changing heading or jumping levels", () => {
+  const {cars, place} = spectator();
+  cars.road.add(road("1ROAD_ground_0_0", 0, -0.1, 0.2));
+  cars.road.add(road("1ROAD_deck_upper", 5, 0.18, -0.09));
+  cars.road.add(road("nocol_props_roof", 0.5, 0, 0));
+  for (const heading of [0, 90, 180, 273]) {
+    expectPose(place([0, 0.55, 0], heading), heading, -0.1, 0.2);
+    const upper = place([0, 5.55, 0], heading);
+    expectPose(upper, heading, 0.18, -0.09);
+    expectTyresOnRoad(upper, 5, 0.18, -0.09);
+  }
+  const airborne = place([0, 15, 0], null);
+  expectPose(airborne, 273, 0, 0);
+  expect(airborne.position.y).toBe(15);
+});
+
+test("three tyre contacts still define the plane at a kerb, and unloading the course clears those contacts", () => {
+  const {cars, frame, place} = spectator();
+  for (const [x, z] of [[-0.86, 1.34], [0.86, 1.34], [-0.86, -1.34]])
+    cars.road.add(road("1KERB_racing_0_0", 0, -0.07, 0.18, x, z, 0.1));
+  const car = place([0, 0.3, 0], 0);
+  expectPose(car, 0, -0.07, 0.18);
+  expectTyresOnRoad(car, 0, -0.07, 0.18);
+  cars.road.clear();
+  expect(frame()).toBe(true);
+  expectPose(car, 0, 0, 0);
+  expect(car.position.y).toBe(0.3);
+});
+
+test("grid cars with different reported origins sit on the same flat start surface", () => {
+  const {cars, place} = spectator();
+  cars.road.add(road("1ROAD_ground_0_0", 12, 0, 0));
+  for (const y of [12, 12.35, 12.8]) expectTyresOnRoad(place([1, y, -2], 90), 12, 0, 0);
+});

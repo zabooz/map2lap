@@ -38,6 +38,16 @@ and rendered-image checks live in `ui/e2e/`. Experimental texture-array code in 
 My tracks lists the installed builds and their versions before checking Editor records. Only the selected track gets a
 background check for the repair notice. Rebuild checks that track's current draft before asking whether to discard edits.
 
+The official Multiplayer map opens in 2D. Its 3D view reuses the Editor renderer and camera controls.
+The read-only track endpoint (`app/raceview.py`) reads the installed KN5 and TreeFX placements used by AC.
+Both views use the same live stream. In 3D the reported AC height selects the road level at a bridge or tunnel.
+The wheel samples set the displayed height, pitch and bank so the tyres meet the road while retaining the reported
+horizontal position and compass heading. Three wheel contacts suffice at an edge. With fewer contacts the model stays
+level at its reported height. The camera can follow the leader
+or a driver by race slot. Free camera keeps its position as cars pass.
+An installed course can open before live positions arrive. After the finish, the 3D view keeps the completed course
+until the upcoming course is installed.
+
 The File panel's track picker searches the titles and folder names of installed Built and Edited tracks. The current
 track stays open while typing. A click on a result or Enter confirms the selection.
 The Inspector's Details tab shows the options recorded for that track's build. A dash marks an option missing from an older track.

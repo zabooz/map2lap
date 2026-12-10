@@ -1,5 +1,5 @@
 import {expect, test} from "bun:test";
-import {fmtGap, gapLabel, glide, LiveTrail, resultLabel, type LiveCar, type LiveRace} from "./liveRace";
+import {fmtGap, gapLabel, glide, GLIDE_DELAY_MS, LiveTrail, resultLabel, type LiveCar, type LiveRace} from "./liveRace";
 
 test("a gap reads as seconds with a tenth, past a minute with minutes", () => {
   expect(fmtGap(500)).toBe("+0.5 s");
@@ -55,8 +55,33 @@ test("the trail shows a moment behind the newest view, on the server's clock", (
   // the server's clock runs 5 s ahead of the browser's; each view arrives 20 ms after it was made
   trail.push(view(10_000, {at: [47, 12]}), 5_020);
   trail.push(view(10_250, {at: [47.0001, 12]}), 5_270);
-  const shown = trail.at(5_270 + 350 - 125)!.get(0)![0];
+  const shown = trail.at(5_270 + GLIDE_DELAY_MS - 125)!.get(0)![0];
   expect(shown).toBeCloseTo(47.00005, 7);
   trail.clear();
   expect(trail.at(5_270).size).toBe(0);
+});
+
+test("3D cars glide in track metres including height and do not cross race boundaries", () => {
+  const trail = new LiveTrail();
+  trail.push({...view(1000, {position: [20, 5, -10]}), race_id: "one"}, 1000);
+  trail.push({...view(1250, {position: [30, 7, -16]}), race_id: "one"}, 1250);
+  expect(trail.worldAt(1125 + GLIDE_DELAY_MS).get(0)).toEqual([25, 6, -13]);
+  trail.push({...view(1500, {position: [-8, 2, 6]}), race_id: "two"}, 1500);
+  expect(trail.worldAt(1500).get(0)).toEqual([-8, 2, 6]);
+  trail.push({...view(1750, {position: null}), race_id: "two"}, 1750);
+  expect(trail.worldAt(1950).has(0)).toBe(false);
+});
+
+test("an 18 Hz stream glides between buffered samples on both maps", () => {
+  const trail = new LiveTrail();
+  for (let i = 0; i <= 18; i++) {
+    const ms = Math.round(i * 1000 / 18);
+    trail.push(view(ms, {at: [47 + ms / 1e7, 12], position: [ms / 100, 0, 0]}), ms);
+  }
+  // With a 100 ms allowance for network jitter, the displayed moment falls between older samples.
+  for (const now of [1000, 1016, 1032]) {
+    const shown = now - Math.round(1000 / 18) - 100;
+    expect(trail.at(now).get(0)![0]).toBeCloseTo(47 + shown / 1e7, 9);
+    expect(trail.worldAt(now).get(0)![0]).toBeCloseTo(shown / 100, 5);
+  }
 });

@@ -16,8 +16,8 @@ import {FeedbackDialog} from "./components/FeedbackDialog";
 import {useFeedback} from "./hooks/useFeedback";
 import {BugIcon, EditorIcon, GearIcon, MultiplayerIcon, MyTracksIcon, NewTrackIcon} from "./components/icons";
 import {MyTracksPane, trackMode, type TrackFilter} from "./components/MyTracksPane";
-import {MULTIPLAYER_KINDS, Multiplayer, type MultiplayerKind} from "./components/Multiplayer";
-import {isOn} from "./components/liveRace";
+import {MULTIPLAYER_KINDS, Multiplayer, type MultiplayerKind, type MapCourse, type RaceMapCourses} from "./components/Multiplayer";
+import {isOn, type FollowTarget} from "./components/liveRace";
 import {useLiveRace} from "./hooks/useLiveRace";
 import {fmtBytes} from "./format";
 import {NewTrackPane} from "./components/NewTrackPane";
@@ -36,6 +36,12 @@ import {useSettings} from "./hooks/useSettings";
 import {useStored} from "./hooks/useStored";
 import {fetchTrackEditorState, useTrackEditorState, useTracks} from "./hooks/useTracks";
 import type {BuildOptions, EditorLoadStatus, Mode, Tab, TimedMode, Track, TrackGroup} from "./types";
+
+const RaceScene = lazy(() => import("./components/RaceScene"));
+/** The installed KN5 matching a race course, including its published version when specified. Pure. */
+function installedCourse(tracks: Track[], course: MapCourse | undefined) {
+  return course && tracks.find(t => t.name === course.name && t.kn5_bytes && (course.version == null || t.official?.version === course.version));
+}
 
 const EditorScene = lazy(() => import("./editor/EditorScene"));
 
@@ -90,17 +96,28 @@ export function App() {
   const [rebuildOptions, setRebuildOptions] = useState<Record<string, Partial<BuildOptions & {width: number}>>>({});
 
   const {tracks, car, reload} = useTracks();
-  const [raceTrackName, setRaceTrackName] = useState("");
+  const [mapRace, setMapRace] = useState<RaceMapCourses>({scheduled: {name: ""}});
+  const [raceMode, setRaceMode] = useState<"2d" | "3d">("2d");
+  const [cameraChoice, setCameraChoice] = useState<{target: FollowTarget; raceId?: string | null}>({target: "leader"});
   const [sessionHost, setSessionHost] = useState<HTMLElement | null>(null);
   const [raceDetails, setRaceDetails] = useState<HTMLElement | null>(null);
   const [lobbyList, setLobbyList] = useState<HTMLElement | null>(null);
   const [multiplayerKind, setMultiplayerKind] = useStored<MultiplayerKind>("map2lap.multiplayer", "official",
     MULTIPLAYER_KINDS.map(([k]) => k));
-  const raceTrack = tracks.find(t => t.name === raceTrackName);
+  const raceTrack = tracks.find(t => t.name === mapRace.scheduled.name);
   const mapSpace = useRef<HTMLDivElement>(null);
   const watchingRace = tab === "multiplayer" && multiplayerKind === "official" && !settingsOpen && !feedbackOpen;
   const {live, trail} = useLiveRace(watchingRace, mapSpace);
-  const showRaceTrack = useCallback((name: string) => { setRaceTrackName(name); void reload(); }, [reload]);
+  const officialMap = tab === "multiplayer" && multiplayerKind === "official";
+  const liveRace = isOn(live) ? live : null;
+  const follow = typeof cameraChoice.target !== "number" ? cameraChoice.target
+    : cameraChoice.raceId !== liveRace?.race_id ? "leader"
+    : liveRace?.cars.some(car => car.slot === cameraChoice.target) ? cameraChoice.target : "free";
+  const viewedTrack = liveRace?.track ? tracks.find(t => t.name === liveRace.track) : raceTrack;
+  const raceCourse = liveRace?.track ? {name: liveRace.track, version: liveRace.track_version} : mapRace.scheduled;
+  const sceneTrack = installedCourse(tracks, raceCourse) ?? (!liveRace ? installedCourse(tracks, mapRace.finished) : undefined);
+  const show3D = officialMap && raceMode === "3d" && !!sceneTrack;
+  const showRaceTrack = useCallback((courses: RaceMapCourses) => { setMapRace(courses); void reload(); }, [reload]);
   const own = tracks.filter(t => !t.official);      // (official ones stand under Official only, never in the Editor)
   const official = useOfficial(tab === "mine" && group === "official", () => void reload());
   const settings = useSettings();
@@ -115,6 +132,7 @@ export function App() {
 
   const chooseTab = (t: Tab) => {
     setTab(t);
+    if (t !== "multiplayer") setRaceMode("2d");
     if (t === "mine") setShowResult(false);
     if (t === "edit") setEditorSeen(true);
     if (t !== "new") void reload();
@@ -295,7 +313,7 @@ export function App() {
 
           <Multiplayer visible={tab === "multiplayer"} sessionHost={sessionHost} acOk={acOk} settings={() => openInstallation("ac")}
             details={raceDetails} onTrack={showRaceTrack} localTrack={raceTrack} live={live}
-            kind={multiplayerKind} onKind={setMultiplayerKind} middle={lobbyList} />
+            kind={multiplayerKind} onKind={kind => { setMultiplayerKind(kind); setRaceMode("2d"); }} middle={lobbyList} />
           <div id="work" className="view" hidden={tab === "edit" || tab === "multiplayer"}>
             <div className={`${styles.panes}${mine ? ` ${styles.mine}` : ""}`}>
               <NewTrackPane track={track} off={tab !== "new"} busy={busy} onMove={setMove} />
@@ -350,8 +368,31 @@ export function App() {
       <main className={`${styles.main} ${tab !== "edit" ? styles.withDetails : ""}`} inert={settingsOpen}>
         <div ref={setSessionHost} className={styles.sessionHost} />
         <div ref={mapSpace} className={styles.mapSpace}>
-          <TrackMap tab={tab} track={track} picked={tab === "multiplayer" ? raceTrack : picked} move={move}
-                    cars={isOn(live) ? live.cars : undefined} trail={trail} />
+          <div hidden={show3D}>
+            <TrackMap tab={tab} track={track} picked={tab === "multiplayer" ? viewedTrack : picked} move={move}
+                      cars={show3D ? undefined : liveRace?.cars} trail={trail} />
+          </div>
+          {show3D && <ErrorBoundary key={sceneTrack.name} message="The 3D race view could not start">
+            <Suspense fallback={<div className={styles.hint}>Loading 3D view …</div>}>
+              <RaceScene key={sceneTrack.official?.version ?? sceneTrack.built} name={sceneTrack.name} live={liveRace}
+                         visible={watchingRace} controls={controls} trail={trail} follow={follow} />
+            </Suspense>
+          </ErrorBoundary>}
+          {officialMap && <div role="toolbar" aria-label="Race view" className={styles.raceViewBar}>
+            <button type="button" aria-pressed={!show3D} onClick={() => setRaceMode("2d")}>2D map</button>
+            <button type="button" aria-pressed={show3D} disabled={!sceneTrack} onClick={() => setRaceMode("3d")}
+                    title={sceneTrack ? "View the installed track and live cars" : "Install the matching race track to view it in 3D"}>3D view</button>
+            {show3D && <label>Follow
+              <select value={follow} onChange={event => {
+                const value = event.target.value;
+                setCameraChoice({target: value === "free" || value === "leader" ? value : Number(value), raceId: liveRace?.race_id});
+              }}>
+                <option value="leader">Race leader</option>
+                <option value="free">Free camera</option>
+                {liveRace?.cars.map(car => <option value={car.slot} key={car.slot}>{car.place} · {car.name}</option>)}
+              </select>
+            </label>}
+          </div>}
           {hint && <div data-testid="map-hint" className={styles.hint}>{hint}</div>}
           {tab === "multiplayer" && multiplayerKind === "hosted" &&   // (over the map, which stays mounted for the other tabs)
             <div ref={setLobbyList} className={styles.lobbies} aria-label="Open lobbies" role="region" />}

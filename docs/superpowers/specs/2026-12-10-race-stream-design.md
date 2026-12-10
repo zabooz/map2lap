@@ -22,7 +22,7 @@ Found on 2026-12-10:
 
 The app holds one authenticated connection per installation. The standard subscription carries the grid, lobby
 list and private lobby views. Visible official race maps request positions through that same stream with
-`GET /api/stream?live=1`. The site samples positions once per 250 ms while it has map subscribers. The API contract
+`GET /api/stream?live=1`. The site samples positions at 18 Hz while it has map subscribers. The API contract
 is in `map2lap-site/docs/api.md`.
 
 ## Goals

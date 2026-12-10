@@ -2,7 +2,7 @@ import {useEffect, useState, useSyncExternalStore, type RefObject} from "react";
 import {LiveTrail, type LiveRace} from "../components/liveRace";
 
 /** No view for this long, ms: the race is gone from view (the race server or the site does not answer). The site
- * sends a view every 250 ms; a race server that does not answer holds it up to 4 s (the site's timeout), so a single
+ * sends up to 18 views per second; a race server that does not answer holds it up to 4 s (the site's timeout), so a single
  * failed read does not empty the map. */
 const STALE_MS = 6000;
 
