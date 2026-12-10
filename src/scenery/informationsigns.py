@@ -55,11 +55,13 @@ def site(ident, x, y, tags):
 
 
 def _texture(image):
-    """Name and PNG bytes of a printable face, shared when the artwork matches. Pure."""
+    """Name and PNG bytes of a printable face, shared when the artwork matches. Pure.
+    The name hashes the pixels, not the PNG: zlib-ng deflates one image to other bytes on AVX-512 than on AVX2, and the
+    name reaches a kn5 node's name, which a lobby's checksum compares between host and joiner."""
     data = io.BytesIO()
     image.save(data, format="PNG")
-    raw = data.getvalue()
-    return "info-" + hashlib.sha256(raw).hexdigest()[:24], raw
+    pixels = f"{image.mode} {image.width}x{image.height}\0".encode() + image.tobytes()
+    return "info-" + hashlib.sha256(pixels).hexdigest()[:24], data.getvalue()
 
 
 def _fit(draw, box, rows, ink, max_size):

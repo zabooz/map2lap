@@ -55,6 +55,21 @@ class InformationSignsTest(unittest.TestCase):
         self.assertEqual(1,len(a))
         self.assertNotEqual(a,b)
 
+    def test_texture_name_follows_pixels_not_png_bytes(self):
+        # zlib-ng compresses one image to other bytes on AVX-512 than on AVX2; a lobby's joiner must get the host's
+        # node names. Here a lower compress level stands in for the other CPU.
+        from PIL import Image
+        from unittest import mock
+        image = Image.new("RGB", (64, 32), "#eee8d7")
+        image.putpixel((3, 5), (10, 20, 30))
+        name, raw = signs._texture(image)
+        save = Image.Image.save
+        with mock.patch.object(Image.Image, "save", lambda self, fp, **kw: save(self, fp, compress_level=1, **kw)):
+            other, other_raw = signs._texture(image)
+        self.assertNotEqual(raw, other_raw)
+        self.assertEqual(name, other)
+        self.assertNotEqual(name, signs._texture(Image.new("RGB", (64, 32), "#eee8d7"))[0])
+
 
 if __name__ == "__main__":
     unittest.main()
