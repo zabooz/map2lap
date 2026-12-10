@@ -1,5 +1,4 @@
 import configparser
-import json
 import sys
 import tempfile
 import unittest
@@ -72,16 +71,25 @@ class MultiplayerTest(unittest.TestCase):
         self.assertEqual([c["place"] for c in view["cars"]], [1, 2, 3])
         self.assertEqual(multiplayer.live_view({**race, "anchor": None})["cars"][0]["at"], None)
 
-    def test_the_live_stream_turns_each_event_into_a_map_view_and_a_comment_into_none(self):
-        car = dict(slot=0, place=1, name="Lea", kind="player", position=[0.0, 0.0, 0.0])
-        race = dict(state="racing", anchor=[47.0, 12.0], cars=[car])
-        lines = [b"data: " + json.dumps(race).encode() + b"\n", b"\n", b": unavailable\n", b"\n",
-                 b"data: " + json.dumps({**race, "state": "idle", "cars": []}).encode() + b"\n", b"\n"]
-        views = list(multiplayer.live_events(lines))
-        self.assertEqual(len(views), 3)
-        self.assertAlmostEqual(views[0]["cars"][0]["at"][0], 47.0, places=6)
-        self.assertIsNone(views[1])
-        self.assertEqual(views[2]["state"], "idle")
+    def test_fallback_retries_network_errors_but_not_http_errors_or_actions(self):
+        from io import BytesIO
+        from urllib.error import HTTPError
+        from unittest.mock import Mock, patch
+        with patch.object(multiplayer.feedback, "installation_key", return_value="example"):
+            opener = Mock()
+            opener.open.side_effect = [TimeoutError(), BytesIO(b'{"ok":true}')]
+            self.assertEqual(multiplayer.site_get("races/next", opener=opener), {"ok": True})
+            self.assertEqual([c.kwargs["timeout"] for c in opener.open.call_args_list], [5, 5])
+            opener.open.reset_mock()
+            opener.open.side_effect = HTTPError("http://local", 503, "busy", {}, BytesIO(b'{"error":"Busy"}'))
+            with self.assertRaisesRegex(multiplayer.Refused, "Busy"):
+                multiplayer.site_get("races/next", opener=opener)
+            self.assertEqual(opener.open.call_count, 1)
+            with patch.object(multiplayer.urllib.request, "urlopen", side_effect=TimeoutError()) as send:
+                with self.assertRaises(multiplayer.Refused):
+                    multiplayer.request("roll", {})
+                self.assertEqual(send.call_count, 1)
+                self.assertEqual(send.call_args.kwargs["timeout"], 10)
 
     def test_a_retired_car_is_marked_out_of_the_race(self):
         car = dict(slot=0, place=1, name="AI 2", kind="ai", position=None, retired=True)

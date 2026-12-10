@@ -1,4 +1,4 @@
-import {useEffect, useState} from "react";
+import {useEffect, useState, useSyncExternalStore, type RefObject} from "react";
 import {LiveTrail, type LiveRace} from "../components/liveRace";
 
 /** No view for this long, ms: the race is gone from view (the race server or the site does not answer). The site
@@ -6,11 +6,27 @@ import {LiveTrail, type LiveRace} from "../components/liveRace";
  * failed read does not empty the map. */
 const STALE_MS = 6000;
 
-/** The race that runs now while `active` (the Multiplayer workspace is open), from the stream of
+function watchVisibility(update: () => void) {
+  document.addEventListener("visibilitychange", update);
+  return () => document.removeEventListener("visibilitychange", update);
+}
+
+const pageVisible = () => document.visibilityState === "visible";
+
+/** The race shown on the visible official map, from the stream of
  * GET /api/multiplayer/live: `live` is the newest view (places, names, gaps; null when inactive or nothing arrived
  * for STALE_MS), `trail` the views to glide the cars on the map between. The browser's EventSource connects again by
  * itself after the stream ends. */
-export function useLiveRace(active: boolean): {live: LiveRace | null; trail: LiveTrail} {
+export function useLiveRace(watchingRace: boolean, map: RefObject<HTMLElement | null>): {live: LiveRace | null; trail: LiveTrail} {
+  const visible = useSyncExternalStore(watchVisibility, pageVisible);
+  const [inViewport, setInViewport] = useState(false);
+  useEffect(() => {
+    if (!map.current) return;
+    const observer = new IntersectionObserver(([entry]) => setInViewport(entry.isIntersecting));
+    observer.observe(map.current);
+    return () => observer.disconnect();
+  }, [map]);
+  const active = watchingRace && visible && inViewport;
   const [live, setLive] = useState<LiveRace | null>(null);
   const [trail] = useState(() => new LiveTrail());
   useEffect(() => {

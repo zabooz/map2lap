@@ -78,6 +78,7 @@ export function App() {
   const [fileHost, setFileHost] = useState<HTMLDivElement | null>(null);       // (where in the sidebar the 3D view's Save and Play are drawn)
   const [savedHost, setSavedHost] = useState<HTMLSpanElement | null>(null);   // (the save state beside loading progress)
   const [toolsHost, setToolsHost] = useState<HTMLDivElement | null>(null);     // (... and its tools)
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTarget, setSettingsTarget] = useState<InstallationTarget | null>(null);
   const [acknowledgedCspVersion, setAcknowledgedCspVersion] = useStored<string>("map2lap.acknowledgedCspVersion", "");
@@ -95,7 +96,9 @@ export function App() {
   const [multiplayerKind, setMultiplayerKind] = useStored<MultiplayerKind>("map2lap.multiplayer", "official",
     MULTIPLAYER_KINDS.map(([k]) => k));
   const raceTrack = tracks.find(t => t.name === raceTrackName);
-  const {live, trail} = useLiveRace(tab === "multiplayer");
+  const mapSpace = useRef<HTMLDivElement>(null);
+  const watchingRace = tab === "multiplayer" && multiplayerKind === "official" && !settingsOpen && !feedbackOpen;
+  const {live, trail} = useLiveRace(watchingRace, mapSpace);
   const showRaceTrack = useCallback((name: string) => { setRaceTrackName(name); void reload(); }, [reload]);
   const own = tracks.filter(t => !t.official);      // (official ones stand under Official only, never in the Editor)
   const official = useOfficial(tab === "mine" && group === "official", () => void reload());
@@ -242,7 +245,6 @@ export function App() {
   );
 
   const feedback = useFeedback();
-  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const unread = feedback.reports.some(feedback.unread);
   const openFeedback = () => { setFeedbackOpen(true); void feedback.reload(true); };
   const hint = HINTS[tab === "new" ? track.mode : tab];
@@ -345,7 +347,7 @@ export function App() {
       </aside>
 
       <main className={`${styles.main} ${tab !== "edit" ? styles.withDetails : ""}`} inert={settingsOpen}>
-        <div className={styles.mapSpace}>
+        <div ref={mapSpace} className={styles.mapSpace}>
           <TrackMap tab={tab} track={track} picked={tab === "multiplayer" ? raceTrack : picked} move={move}
                     cars={isOn(live) ? live.cars : undefined} trail={trail} />
           {hint && <div data-testid="map-hint" className={styles.hint}>{hint}</div>}

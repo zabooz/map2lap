@@ -93,3 +93,62 @@ test("the next grid's registration: open while a race runs, then closing with it
   await expect(track).toContainText(/Registration\s*Paused/, {timeout: 10_000});
   await expect(controls.getByRole("button", {name: "Registration paused"})).toBeDisabled();
 });
+
+test("only a visible official race map subscribes to live positions", async ({page}) => {
+  // Count open browser subscriptions, including closes, independently of the test site's race state.
+  await page.addInitScript(() => {
+    let count = 0;
+    class Subscription {
+      onmessage = null;
+      constructor(url: string) {
+        if (url !== "/api/multiplayer/live") throw new Error("Unexpected event stream " + url);
+        document.documentElement.dataset.liveCount = String(++count);
+      }
+      close() { document.documentElement.dataset.liveCount = String(--count); }
+    }
+    Object.defineProperty(window, "EventSource", {value: Subscription});
+  });
+  await page.goto("/");
+  await page.getByTestId("nav-multiplayer").click();
+  const active = () => page.evaluate(() => Number(document.documentElement.dataset.liveCount ?? 0));
+  await expect.poll(active).toBe(1);
+  await page.getByRole("button", {name: "Self-hosted"}).click();
+  await expect.poll(active, {timeout: 3000}).toBe(0);
+  await page.getByRole("button", {name: "Official", exact: true}).click();
+  await expect.poll(active).toBe(1);
+  const visibility = (value: DocumentVisibilityState) => page.evaluate(state => {
+    Object.defineProperty(document, "visibilityState", {configurable: true, value: state});
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, value);
+  await visibility("hidden");
+  await expect.poll(active).toBe(0);
+  await visibility("visible");
+  await expect.poll(active).toBe(1);
+  await page.getByTestId("nav-my-tracks").click();
+  await expect.poll(active).toBe(0);
+});
+
+test("a reconnect notice preserves a valid Join and the countdown still closes it", async ({page}) => {
+  const raceId = "race-1";
+  let silent = 4;
+  let startAt: number | undefined;
+  await page.route("**/api/multiplayer", async route => {
+    const response = await route.fetch();
+    const grid = await response.json();
+    startAt ??= grid.server_time_ms + 120000;
+    await route.fulfill({response, json: {...grid, feed: {state: "connecting", silent_s: silent},
+      installed: true, join: {track: grid.track, track_version: 1, race_id: raceId, slot: 1, start_at_ms: startAt,
+        car: grid.cars[0], installed: true, car_installed: true}}});
+  });
+  await page.goto("/");
+  await page.getByTestId("nav-multiplayer").click();
+  const join = page.getByRole("button", {name: "Join in Assetto Corsa"});
+  const notice = page.getByText("Race service unavailable. Reconnecting…");
+  await expect(join).toBeEnabled();
+  await expect(notice).toBeHidden();
+  silent = 12;
+  await expect(notice).toBeVisible({timeout: 4000});
+  await expect(join).toBeEnabled();
+  startAt = 1;
+  await expect(join).toBeHidden();
+});

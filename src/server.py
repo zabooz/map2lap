@@ -14,6 +14,7 @@ import json
 import gzip
 import math
 import os
+import queue
 import re
 import secrets
 import shutil
@@ -41,7 +42,7 @@ import plancache  # noqa: E402  (the engine's: generator put it on the path)
 from app import (acplugin, ailanejobs, builtroad, csp, debugapp, feedback, mapcache, materiallibrary, objectlibrary, modeldata, mytracks, railbridges, roadbend, roadnet, roadregion, roadseparation, settings, sidewalkcuts, system, trackband, trackcode, trackcopy, trackedits, trackheights, trackkerbs, tracknative, trackstitch, tracksource, tracksurfaces,  # noqa: E402
                  trackdetail, trackinspect, trackpaint, trackview, updater, version, weather)
 from app.paths import ROOT, SRC  # noqa: E402
-from app import multiplayer, official  # noqa: E402
+from app import multiplayer, official, sitefeed  # noqa: E402
 from app import lobby, lobbydigest, lobbyfresh  # noqa: E402
 from server_editor import EditorHandlers, IMAGE_TYPES  # noqa: E402
 from server_library import LibraryHandlers, MATERIAL_UPLOADS  # noqa: E402
@@ -626,6 +627,20 @@ def _play_blocker():
     return None
 
 
+def _grid_now(snapshot):
+    """The cached grid with its server clock advanced since receipt, including during a short reconnect. Pure."""
+    grid = snapshot["grid"]
+    if grid is None:
+        return None
+    return {**grid, "server_time_ms": grid["server_time_ms"] + int(1000 * snapshot["grid_age_s"])}
+
+
+def fresh_grid():
+    """The current official grid for an action, asking the site only if the stream has no current grid."""
+    snapshot = feed.snapshot()
+    return _grid_now(snapshot) if sitefeed.fresh(snapshot, "grid") else multiplayer.site_get("races/next")
+
+
 def join_multiplayer(race_id):
     """Start only the signed-in installation's current race; no address or password from browser input."""
     if not play_lock.acquire(blocking=False):
@@ -634,7 +649,7 @@ def join_multiplayer(race_id):
         ac = Path(settings.ac_path() or "")
         _remote_ready(ac)
         asked = time.monotonic()
-        next_race = multiplayer.request()
+        next_race = fresh_grid()
         ticket = next_race.get("join")
         if not ticket or ticket["race_id"] != race_id or ticket["start_at_ms"] <= next_race["server_time_ms"]:
             raise multiplayer.Refused("The join window for this race has closed.")
@@ -697,7 +712,24 @@ def _launch_remote(ac, ticket, still_open=lambda: None):
 
 
 # Self-hosted lobbies (app/lobby.py): this installation hosts at most one and is a member of at most one.
-hosting = lobby.Hosting()
+def _feed_busy():
+    """Keep the site connection for a host, a member or an unfinished multiplayer launch after the tab closes."""
+    if hosting.phase != "closed":
+        return True
+    snapshot = feed.snapshot()
+    if sitefeed.fresh(snapshot, "lobby"):
+        member = snapshot["lobby"] or snapshot.get("member_lobby")
+    else:
+        member = lobby_member["id"] or snapshot["lobby"] or snapshot.get("member_lobby")
+    return bool(member or (settings.ac_path() and multiplayer.pending(Path(race_ini()))))
+
+
+feed = sitefeed.SiteFeed(busy=_feed_busy)
+hosting = lobby.Hosting(feed=feed)
+# Serialize member actions with background progress so a late report cannot undo a completed check or leave.
+member_lock = threading.RLock()
+progress_lock = threading.Lock()
+progress_worker, last_progress = None, (None, float("-inf"))
 lobby_member = {"id": None, "state": None, "checksum": None, "track": None}   # state: building, ready, failed
 LOBBY_ID = re.compile(r"[0-9a-f-]{36}")
 JOIN_REASONS = {"version": "The host uses another Map2Lap version: both need the same to build the same track",
@@ -727,36 +759,91 @@ def lobby_overview():
             tracks.append({"name": t["name"], "title": t.get("title"), "kind": t["kind"], "built": t.get("built"),
                            "places": lobbyfresh.lobby_places(ui),
                            "reason": lobbyfresh.hostable(t, ui, time.time(), current)})
-    try:
-        lobbies, error = lobby.request(""), None
-    except multiplayer.Refused as e:
-        lobbies, error = [], str(e)
+    snapshot = feed.snapshot()
+    lobbies = [{**item, "members": len(item["members"])} for item in snapshot["lobbies"] or ()]
+    error = snapshot.get("error")
+    if not sitefeed.fresh(snapshot, "lobbies") and (snapshot["silent_s"] or 0) >= 10:
+        error = error or "Lobby service unavailable. Reconnecting…"
     return {"tracks": tracks, "lobbies": lobbies, "error": error, "hosting": hosting.state(),
             "member": dict(lobby_member), "fresh_s": lobbyfresh.FRESH_S}
 
 
 def _member_state(lobby_id, state, **extra):
     """Tell the site this member's build state; remembered here for the page."""
-    lobby.request(f"{lobby_id}/state", {"state": state, **extra})
+    lobby.report(lobby_id, {"state": state, **extra})
     lobby_member.update(id=lobby_id, state=state)
 
 
+def _build_progress(lobby_id):
+    """Queue this member's latest build progress or completion check without holding up a page read."""
+    global progress_worker, last_progress
+    if lobby_member["id"] != lobby_id or lobby_member["state"] != "building":
+        return
+    with lock:
+        running = job["state"] in ("running", "stopping")
+        progress = job.get("progress")
+    fraction = None
+    if running:
+        if not isinstance(progress, dict) or not progress.get("steps"):
+            return
+        done = progress["step"] - 1 + (progress["done"] / progress["total"] if progress.get("total") else 0)
+        fraction = round(min(1, done / progress["steps"]), 3)
+
+    def send():
+        with member_lock:
+            if lobby_member["id"] != lobby_id or lobby_member["state"] != "building":
+                return
+            try:
+                if running:
+                    lobby.report(lobby_id, {"state": "building", "progress": fraction})
+                else:
+                    lobby_check(lobby_id)
+            except multiplayer.Refused as exc:
+                lobby.log.info("Could not report lobby build state: %s", exc)
+
+    with progress_lock:
+        if progress_worker and progress_worker.is_alive():
+            return
+        now = time.monotonic()
+        if last_progress[0] == (lobby_id, running) and now - last_progress[1] < 3:
+            return
+        last_progress = ((lobby_id, running), now)
+        progress_worker = threading.Thread(target=send, name="Lobby build report", daemon=True)
+        progress_worker.start()
+
+
+def _own_lobby(snapshot, lobby_id, *, current=False):
+    """The matching private lobby view, optionally requiring receipt on the current connection. Pure."""
+    require_fresh = current or sitefeed.fresh(snapshot, "lobby")
+    for topic in ("lobby", "member_lobby"):
+        own = snapshot.get(topic)
+        if own and own["id"] == lobby_id and (not require_fresh or sitefeed.fresh(snapshot, topic)):
+            return own
+    return None
+
+
 def lobby_view(lobby_id):
-    """GET /api/lobby/<id>: the site's view for the page, without the ticket (can_drive tells whether there is one).
-    While this member builds, the build's progress goes to the site with it (which also keeps the member in); once
-    the build has ended, its track is checked (lobby_check)."""
-    if lobby_member["id"] == lobby_id and lobby_member["state"] == "building":
-        with lock:
-            progress, state = job.get("progress"), job["state"]
-        if state not in ("running", "stopping"):        # the build ended: is it the host's track?
-            lobby_check(lobby_id)
-        elif isinstance(progress, dict) and progress.get("steps"):
-            done = progress["step"] - 1 + (progress["done"] / progress["total"] if progress.get("total") else 0)
-            lobby.request(f"{lobby_id}/state", {"state": "building", "progress": round(min(1, done / progress["steps"]), 3)})
-    view = lobby.request(lobby_id)
-    ticket = view.pop("ticket", None)
-    return {**view, "can_drive": ticket is not None,
+    """Read the selected lobby locally. Only the private view for this installation can enable Drive."""
+    snapshot = feed.snapshot()
+    own = _own_lobby(snapshot, lobby_id)
+    view = own or next((item for item in snapshot["lobbies"] or () if item["id"] == lobby_id), None)
+    if view is None:
+        if sitefeed.fresh(snapshot, "lobbies") and sitefeed.fresh(snapshot, "lobby"):
+            raise multiplayer.Refused("No such lobby.", 404)
+        raise multiplayer.Refused("Lobby service unavailable. Reconnecting…", 503)
+    if own and own.get("you"):
+        _build_progress(lobby_id)
+    return {**{k: v for k, v in view.items() if k not in ("ticket", "info")},
+            "you": own.get("you") if own else None, "can_drive": bool(own and own.get("ticket")),
             "member": dict(lobby_member) if lobby_member["id"] == lobby_id else None}
+
+
+def lobby_join(lobby_id, password):
+    """Join once and remember membership as soon as the site has acknowledged it."""
+    view = lobby.request(f"{lobby_id}/join", {"name": multiplayer.driver(Path(race_ini())), "password": password})
+    if lobby_member["id"] != lobby_id:
+        lobby_member.update(id=lobby_id, state=None, checksum=None, track=None)
+    return {k: v for k, v in view.items() if k not in ("ticket", "info")}
 
 
 def lobby_build(lobby_id):
@@ -766,7 +853,7 @@ def lobby_build(lobby_id):
     ac = settings.ac_path()
     if not ac:
         raise multiplayer.Refused("Choose your Assetto Corsa installation in Settings.")
-    view = lobby.request(lobby_id)
+    view = multiplayer.site_get(f"lobbies/{lobby_id}")
     if view.get("you") is None:
         raise multiplayer.Refused("Join the lobby first.")
     if reason := lobbyfresh.join_check(view, lobbyfresh.current_data(True)):
@@ -792,7 +879,9 @@ def lobby_build(lobby_id):
                                  auto_stitch=code["auto_stitch"])
     if status != 200:
         raise multiplayer.Refused(answer.get("error") or "The build could not start.", status)
-    _member_state(lobby_id, "building", progress=0)
+    # The build is already running locally. Its completion still needs a checksum and report after a timeout.
+    lobby_member["state"] = "building"
+    lobby.report(lobby_id, {"state": "building", "progress": 0})
     return dict(lobby_member)
 
 
@@ -821,7 +910,10 @@ def lobby_drive(lobby_id):
     try:
         ac = Path(settings.ac_path() or "")
         _remote_ready(ac)
-        ticket = lobby.request(lobby_id).get("ticket")
+        view = _own_lobby(feed.snapshot(), lobby_id, current=True)
+        if view is None:
+            view = multiplayer.site_get(f"lobbies/{lobby_id}")
+        ticket = view.get("ticket")
         if not ticket:
             raise multiplayer.Refused("The host has not started yet, or your track is not ready.")
         if hosting.state()["lobby"] == lobby_id:
@@ -871,6 +963,7 @@ def lobby_host(body):
 
 def shutdown():
     """Map2Lap ends: a hosted lobby closes (acServer stops, the router's ports close, the site forgets it)."""
+    feed.stop()
     hosting.close()
 
 
@@ -1341,16 +1434,21 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                     raise ValueError()
             if lobby_id is not None and not LOBBY_ID.fullmatch(lobby_id):
                 return self._send(404, {"error": "No such lobby."}, headers=headers)
-            value = {
+            feed.want()
+            run = {
                 "overview": lobby_overview, "view": lambda: lobby_view(lobby_id), "host": lambda: lobby_host(body),
                 "play": hosting.play, "close": lambda: hosting.close() or hosting.state(),
-                "join": lambda: lobby.request(f"{lobby_id}/join", {"name": multiplayer.driver(Path(race_ini())),
-                                                                   "password": body.get("password")}),
+                "join": lambda: lobby_join(lobby_id, body.get("password")),
                 "leave": lambda: (lobby.request(f"{lobby_id}/leave", {}),
                                   lobby_member.update(id=None, state=None, checksum=None, track=None))[0],
                 "build": lambda: lobby_build(lobby_id), "check": lambda: lobby_check(lobby_id),
                 "drive": lambda: lobby_drive(lobby_id),
-            }[action]()
+            }[action]
+            if action in ("join", "leave", "build", "check"):
+                with member_lock:
+                    value = run()
+            else:
+                value = run()
             return self._send(200, value, headers=headers)
         except multiplayer.Refused as exc:
             return self._send(exc.status, {"error": str(exc)}, headers=headers)
@@ -1372,6 +1470,7 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                 body = self._body()
                 if not isinstance(body, dict):
                     raise ValueError()
+            feed.want()
             ac = Path(settings.ac_path() or "")
             if action == "join":
                 return self._send(200, join_multiplayer(body.get("race_id")), headers=headers)
@@ -1385,7 +1484,7 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             elif action == "leave":
                 value = multiplayer.request("leave", {"round_id": body.get("round_id")})
             elif action == "install":
-                value = multiplayer.request()
+                value = fresh_grid()
                 target = value.get("join") if body.get("race_id") else value
                 if (not target or (body.get("race_id") and target.get("race_id") != body["race_id"])
                         or target["track"] != body.get("track") or target["track_version"] != body.get("track_version")):
@@ -1403,8 +1502,14 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                     raise multiplayer.Refused("The exact race track version is not downloadable.")
                 return self._send(*install_official_entry(entries[0]), headers=headers)
             else:
-                value = multiplayer.request()
+                snapshot = feed.snapshot()
+                status = {k: snapshot.get(k) for k in ("state", "silent_s", "error")}
+                value = _grid_now(snapshot)
+                if value is None:
+                    return self._send(200, {"feed": status, "grid": None}, headers=headers)
             view = multiplayer.player_view(value, ac, name)
+            if action == "next":
+                view["feed"] = status
             view["install_progress"] = dict(official_state)
             view["launch_pending"] = multiplayer.pending(Path(race_ini()))
             return self._send(200, view, headers=headers)
@@ -1414,10 +1519,9 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             return self._send(400, {"error": "Could not prepare the race. Check the track and AC settings."}, headers=headers)
 
     def _live_stream(self):
-        """GET /api/multiplayer/live: the site's live race stream passed on to the page as Server-Sent Events, each
-        view put on the map (multiplayer.live_view). Always 200: a browser's EventSource gives up for good on an error
-        status, but connects again after a closed stream. So when the site cannot be reached or the stream stalls,
-        the page gets `: unavailable` and the stream ends; the page's EventSource asks again after `retry` ms."""
+        """Relay the newest positions to this local race map. Release its upstream interest when it closes."""
+        if (self.headers.get("Host") or "").rsplit(":", 1)[0] not in LOCAL_HOSTS:
+            return self._send(403, {"error": "Open the Multiplayer tab in Map2Lap."})
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-store")
@@ -1426,15 +1530,16 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
         try:
             self.end_headers()
             self.wfile.write(b"retry: 1000\n\n")
-            events = multiplayer.live_stream()
+            listener = feed.listen()
             try:
-                for view in events:
-                    self.wfile.write(b": unavailable\n\n" if view is None else
-                                     b"data: " + json.dumps(view, ensure_ascii=False).encode("utf-8") + b"\n\n")
-            except (multiplayer.Refused, OSError, ValueError):
-                self.wfile.write(b": unavailable\n\n")
+                while True:
+                    try:
+                        view = listener.get(timeout=2)
+                        self.wfile.write(b"data: " + json.dumps(view, ensure_ascii=False).encode("utf-8") + b"\n\n")
+                    except queue.Empty:
+                        self.wfile.write(b": ping\n\n")
             finally:
-                events.close()
+                feed.unlisten(listener)
         except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
             pass                            # the page closed the stream (left the Multiplayer workspace)
 

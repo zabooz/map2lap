@@ -8,6 +8,7 @@ import json
 import math
 import os
 from pathlib import Path
+import queue
 import shutil
 import struct
 import sys
@@ -580,7 +581,7 @@ def stand_ins():
                            conditions={k: v for k, v in server.weather.DEFAULT.items() if k != "windscreenSnow"})
         mine = lobby_site["mine"]
         listed = [{**remote_view, "members": 1 + len(lobby_site["remote_members"]), "started": False}]
-        if mine:
+        if mine and mine.get("listed"):
             listed.insert(0, {**mine["item"], "members": 1, "started": lobby_site["starts"] > 0})
         if path == "" and fields is not None:
             lobby_site["mine"] = {"id": "0" * 8 + "-0000-4000-8000-" + "0" * 12, "body": fields, "item": dict(
@@ -658,13 +659,49 @@ def stand_ins():
             return self.up
         def close(self):
             self.up = False
+    class Feed:
+        """Current views from the fixture's race desk and lobbies."""
+        def want(self):
+            pass
+
+        def stop(self):
+            pass
+
+        def snapshot(self):
+            listed, own = [], None
+            for item in lobby_service(""):
+                view = lobby_service(item["id"])
+                listed.append({**item, "members": view["members"], "starts": view["starts"]})
+            mine = lobby_site["mine"]
+            if mine or lobby_site["remote_members"]:
+                own = lobby_service(mine["id"] if mine else REMOTE)
+                own.pop("info")
+            return dict(grid=multiplayer_service(), lobbies=listed, lobby=own, live=None, state="open", silent_s=0,
+                        grid_age_s=0, ready={"grid", "lobbies", "lobby"})
+
+        def listen(self):
+            return queue.Queue(1)
+
+        def unlisten(self, listener):
+            pass
+
+    def site_get(path):
+        prefix, _, item = path.partition("/")
+        if prefix == "races":
+            return multiplayer_service(item)
+        assert prefix == "lobbies"
+        return lobby_service(item)
+
+    server.feed = Feed()
+    server.multiplayer.site_get = site_get
+    server.lobby.report = lambda lobby_id, fields: lobby_service(f"{lobby_id}/state", fields)
     server.lobby.request = lobby_service
     lobby.acserver.install_track_data = lambda ac, folder: calls.append(["acserver track", Path(folder).name])
     # (the test tracks store TRACK_VERSION as the app version that built them: a fresh one is "this version")
     lobbyfresh.current_data = lambda refresh: {"version": version.TRACK_VERSION, "overture": None, "osm": None}
     lobbyfresh.start_places = lambda ui: 8
     lobbydigest.driving_checksum = lambda folder: "e" * 64
-    server.hosting = lobby.Hosting(site=lobby_service, server=AcServer, tunnel=Tunnel,
+    server.hosting = lobby.Hosting(site=lobby_service, feed=server.feed, server=AcServer, tunnel=Tunnel,
                                    current_data=lobbyfresh.current_data, checksum=lobbydigest.driving_checksum,
                                    work=Path(TMP, "out", "lobby"), ticker=False, busy_ports=lambda ports: [])
     server.multiplayer.driver = lambda path: "Test Driver"
@@ -811,6 +848,7 @@ class Handler(server.Handler):
             else:
                 feedback_entry(ticket, type="message", author="admin", text=body["text"], images=0)
         elif self.path == "/__test/lobby-tick":      # (the own lobby's tick: the site lists it now)
+            lobby_site["mine"]["listed"] = True
             server.hosting.tick()
         elif self.path == "/__test/lobby-start":     # (the stranger's lobby: its host presses Start)
             lobby_site["remote_starts"] += 1

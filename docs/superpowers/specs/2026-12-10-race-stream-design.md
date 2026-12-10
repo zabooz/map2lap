@@ -2,16 +2,9 @@
 
 ## Intent
 
-The Multiplayer tab reaches the site through the local server (`src/server.py`), and every site request is a new
-HTTPS connection (`multiplayer.request()`, `lobby.request()`: urllib, 12 s timeout, one try):
-
-- Official races (`ui/src/components/Multiplayer.tsx`, `OfficialRaces`): the page polls `GET /api/multiplayer` every
-  3.5 s, each poll one site request; the live map holds `GET /api/multiplayer/live`, which relays a site stream.
-- Self-hosted (`SelfHosted.tsx`): the overview (`GET /api/lobby`, the site's lobby list) every 10 s, 2 s while the
-  own lobby starts; the picked lobby (`GET /api/lobby/<id>`) every 3.5 s.
-- Hosting (`app/lobby.py`, `Hosting.tick`): every 10 s (2 s until listed) the own lobby and the lobby list; the site
-  drops a host or member that sends nothing for 60 s.
-- Join (`join_multiplayer`) and Drive (`lobby_drive`) ask the site right before starting AC.
+Before the shared stream, the Multiplayer tab reached the site through the local server. Each grid poll (3.5 s),
+lobby detail poll (3.5 s), lobby overview poll (2–10 s) and hosting check (2–10 s) opened its own HTTPS connection.
+Join and Drive also opened a connection just before launching AC.
 
 Found on 2026-12-10:
 
@@ -27,10 +20,10 @@ Found on 2026-12-10:
   connections, short connect timeouts and a fresh connection on retry (a new NAT entry) are what helps.
 - The site is planned for ~1000 players; polling costs it a TLS handshake and a full view per poll.
 
-The site gets one stream per installation (`map2lap-site` `docs/superpowers/specs/2026-12-10-race-stream-design.md`,
-API in its `docs/api.md`): `GET /api/stream` with `grid`, `live`, `lobbies` and `lobby` events, each sent on change,
-and a `: ping` comment at least every 2 s; an open stream keeps the installation in its lobby. This spec is the
-app's side.
+The app holds one authenticated connection per installation. The standard subscription carries the grid, lobby
+list and private lobby views. Visible official race maps request positions through that same stream with
+`GET /api/stream?live=1`. The site samples positions once per 250 ms while it has map subscribers. The API contract
+is in `map2lap-site/docs/api.md`.
 
 ## Goals
 
@@ -39,7 +32,8 @@ app's side.
 - A hung or dead stream is noticed within 6 s and replaced; a short loss shows **no** notice and blocks nothing.
 - **Join and Drive start AC from the ticket the stream delivered**, without asking the site, whenever the stream is
   fresh; otherwise one fallback GET with a second try.
-- Hosting and lobby membership no longer poll: presence is the stream.
+- An open stream keeps lobby hosts and members present. Two visible maps on one installation share the same
+  upstream position frames. Closing the last map releases its subscription while other multiplayer activity continues.
 
 ## Non-goals
 
@@ -63,12 +57,15 @@ Drive, but every poll would still be a network request on a line where new conne
 
 One instance in `src/server.py`: a daemon thread holding the site stream.
 
-State, read under a lock: `grid`, `lobbies`, `lobby` (the newest of each event, or None before the first),
-`live` (newest live view, already through `multiplayer.live_view`), `heard_at` (monotonic time of the last byte:
-event or ping), `state`: `"off" | "connecting" | "open"`.
+A snapshot contains the latest grid, public lobbies, primary private lobby and any secondary membership
+(`member_lobby` when the player hosts one lobby and joins another). The live view contains car positions converted
+for the map. The snapshot also carries the connection state, time since a healthy event, grid age, error and the
+set of topics received on this connection.
 
-**Fresh** means: state `open` and less than 6 s since `heard_at`. A view's own age says nothing (the site sends it
-only on change); the pings say the stream is alive, so the views it holds are the current ones.
+A topic is fresh after the connection has delivered all three standard views, the topic has arrived on this
+connection and the last healthy event or ping was less than six seconds ago. Reconnects and the site's `stale`
+event invalidate tickets until fresh views arrive. The retained grid can still be displayed and its clock advances
+from the monotonic receipt time.
 
 Lifecycle:
 
@@ -79,14 +76,16 @@ Lifecycle:
   - this installation hosts a lobby (`hosting.state()` not closed) or is a member of one (`lobby_member["id"]`):
     without the stream the site would drop it after 60 s;
   - a multiplayer launch is pending (`multiplayer.pending`).
-- Connect: `GET /api/stream` with the Bearer key, socket timeout **6 s** (covers connect, TLS and each read). Any read
+- Connect: `GET /api/stream` (add `?live=1` for map subscribers) with the Bearer key, socket timeout **6 s** (covers connect, TLS and each read). Any read
   waiting 6 s without a byte (the site pings every 2 s) counts as dead.
 - On any failure or end: state `connecting`, wait, connect again. Waits: first a random 0.5–3 s (a site deploy ends
   1000 streams at once), then doubling up to 15 s, each ±50 % random; reset after a stream stayed open 30 s.
 - `replaced` (the site gave the key's stream to another connection, e.g. a second app process on the same install):
   wait 60 s before connecting again, so two processes do not take the stream from each other every few seconds.
 - `401` (bad key): no reconnect for 60 s; shown as today's error text.
-- Each `live` event is also handed to the open local live connections (below).
+- The first local map subscriber asks for live positions. The last one's departure restores the standard
+  subscription. The reader switches modes at the next upstream event or ping. Each visible map receives the
+  newest frame through a one-slot queue so a slow map can skip superseded positions.
 
 `site_get(path)`: the one-shot fallback GET for actions: timeout 5 s; on a network failure (not an HTTP error answer)
 once more on a new connection; `Refused` as today when both fail.
@@ -94,11 +93,10 @@ once more on a new connection; `Refused` as today when both fail.
 ## Local endpoints: Official races
 
 - `GET /api/multiplayer`: `want()`, then answer from `SiteFeed.grid` through `multiplayer.player_view` as today, plus
-  `feed: {"state": ..., "silent_s": <seconds since heard_at, or null>}`. **No site request.** Before the first grid:
+  `feed: {"state": ..., "silent_s": ..., "error": ...}`. **No site request.** Before the first grid:
   `{"feed": ..., "grid": null}`, status 200 (the page shows "Reading the next grid…").
-- `GET /api/multiplayer/live` (the page's EventSource): `want()`, then each live view the feed hands over; a comment
-  when none came for 2 s; ends when the page leaves. Replaces the per-page relay of a site stream
-  (`multiplayer.live_stream`, removed).
+- `GET /api/multiplayer/live` registers one local map listener, relays its latest frames and sends a comment
+  after two quiet seconds. Closing the browser connection releases the listener.
 - `POST /api/multiplayer/roll|leave`: one site request each, timeout 10 s, **no retry**; the answer as today. The
   changed grid also arrives over the stream (the site sends at once).
 - `POST /api/multiplayer/install`: the race's track and version from the feed's grid when fresh, else
@@ -112,13 +110,12 @@ once more on a new connection; `Refused` as today when both fail.
 - `GET /api/lobby` (`lobby_overview`): `want()`; the lobbies from `SiteFeed.lobbies` in today's list shape (`members`
   as the count, no members list); `error` "Lobby service unavailable. Reconnecting…" when the feed has
   not been fresh for 10 s, else null. The installation's tracks as today. **No site request.**
-- `GET /api/lobby/<id>` (`lobby_view`): `want()`; when `SiteFeed.lobby` is this lobby, that view (members, `starts`,
+- `GET /api/lobby/<id>` (`lobby_view`): `want()`; when the primary or secondary private view is this lobby, that view (members, `starts`,
   `you`; `can_drive` from its `ticket`, the ticket itself removed), listed or not; else the lobby's item from
-  `SiteFeed.lobbies` (with its members list and `starts`, `you` null); `404` when the fresh feed has it in neither. Build progress goes to the site as today, from here, but at most every 3 s
-  (the page now asks every second); progress and state reports may be retried once (idempotent). After the build
-  ended: `lobby_check` as today.
+  `SiteFeed.lobbies` (with its members list and `starts`, `you` null); `404` when the fresh feed has it in neither. A worker reports build progress at most every 3 s and checks the checksum when the build ends.
+  Progress and completion reports share a lock with member actions to preserve their order.
 - `lobby_build`: the code and checksum with `site_get(f"lobbies/{id}")` (the stream leaves the code out).
-- `lobby_drive`: the ticket from `SiteFeed.lobby` when fresh and for this lobby, else `site_get(f"lobbies/{id}")`;
+- `lobby_drive`: the ticket from the fresh primary or secondary private view for this lobby, else `site_get(f"lobbies/{id}")`;
   the host keeps driving on `127.0.0.1` as today.
 - Open, join, leave, start, close: one site request each, no retry, as today.
 - `Hosting.tick` (every 10 s, `TICK_S`): the local checks as today (track unchanged, acServer and tunnel alive, back to
@@ -135,7 +132,9 @@ once more on a new connection; `Refused` as today when both fail.
 - `SelfHosted`: the picked lobby every **1 s**, the overview every **2 s** (it also lists the installation's tracks: a
   folder scan; if that shows in a profile, its tracks part gets cached). `listDelay` and the 2 s start polling go:
   the toast "Starting lobby…" → "Lobby started" follows `reachable` as today.
-- `useLiveRace` keeps its EventSource on `/api/multiplayer/live`; only the server behind it changes.
+- `useLiveRace` opens its EventSource only for the Official races map in a visible browser document, when the
+  map intersects the viewport and Settings and Feedback are closed. Leaving for Self-hosted or another tab,
+  scrolling the map away, opening either overlay or hiding the document releases it.
 
 ## Failure semantics
 
@@ -146,13 +145,13 @@ once more on a new connection; `Refused` as today when both fail.
 | Line down > 10 s | the notices ("Race service unavailable…", "Lobby service unavailable…"), buttons blocked except an open Join/Drive | reconnect with backoff up to 15 s |
 | Line down > 60 s while in a lobby | the lobby gone after reconnect, as today | the site dropped the member or closed the hosted lobby |
 | Join / Drive while fresh | AC starts | ticket from the stream, no network |
-| Join / Drive while not fresh | AC starts, or the error after ≤ 10 s | `site_get` twice, 5 s each |
+| Join / Drive while not fresh | AC starts, or an error is shown | `site_get` allows one retry with a 5 s socket timeout per attempt |
 | Roll / lobby action times out | error as today | no retry; the stream shows whether it arrived |
 | Multiplayer tab left, not in a lobby | nothing | stream closes after 30 s, reopens on return (first views within ~1 s) |
 
 ## Tests
 
-- `SiteFeed` with a fake stream source: parses the four events, comments and `replaced`; reconnects after 6 s
+- `SiteFeed` with a fake stream source: parses named events, comments and `replaced`; reconnects after 6 s
   silence; backoff bounds and jitter; `replaced` waits 60 s; stops 30 s after the last reason to run, and not while
   hosting, a member or a launch is pending; one stream for several local readers.
 - `site_get`: retries once after a network failure; not after an HTTP error answer.
@@ -161,5 +160,7 @@ once more on a new connection; `Refused` as today when both fail.
 - Build progress: at most one report per 3 s while the page asks every second.
 - `Hosting.tick`: closes when the fresh feed's `lobby` goes null; does not close on a stale feed.
 - Page: `offline` only after 10 s silence (a small pure function with a unit test).
+- Integration: two visible maps on one installation receive the same upstream sampling cadence. After both close,
+  upstream sampling stops and the official grid stays fresh.
 - By hand: the user's PC with `tc qdisc add dev eno1 root netem loss 5%` for some minutes: no notice, Join and Drive
   on the first click, a hosted lobby stays listed.

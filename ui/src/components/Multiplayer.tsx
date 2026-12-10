@@ -5,6 +5,7 @@ import shell from "../App.module.css";
 import type {Track as InstalledTrack} from "../types";
 import {isOn, type LiveRace, type RaceResult} from "./liveRace";
 import {LiveRacePanel, RaceGridPanel, RaceResultsPanel, RaceTrackPanel, type RaceFacts, type GridPlace} from "./RacePanels";
+import {feedOffline, type Feed} from "./feedState";
 import type {Qualified} from "./QualifyingDialog";
 import {Seg} from "./Seg";
 import {SelfHosted} from "./SelfHosted";
@@ -45,7 +46,7 @@ function remaining(ms: number) {
 }
 
 /** The clock line of the current race's card: what it waits for, or where it stands. The green light is counted on
- * the page's clock, so the card turns to "Racing" at green, not at the next read of the grid (3.5 s later). Pure. */
+ * the page's clock, so the card turns to "Racing" at green, not at the next read of the grid. Pure. */
 function raceClock(race: Current, now: number): [label: string, value: string] {
   if ((race.phase === "waiting" || race.phase === "racing") && race.start_at_ms)
     return now < race.start_at_ms ? ["Green in", remaining(race.start_at_ms - now)] : ["Status", "Racing"];
@@ -91,7 +92,7 @@ function OfficialRaces({acOk, settings, details, onTrack, localTrack, live}: Pro
   const [grid, setGrid] = useState<Grid | null>(null);
   const [car, setCar] = useState("");
   const [issue, setIssue] = useState("");
-  const [offline, setOffline] = useState(false);
+  const [offline, setOffline] = useState("");
   const [working, setWorking] = useState(false);
   const [launched, setLaunched] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -103,19 +104,27 @@ function OfficialRaces({acOk, settings, details, onTrack, localTrack, live}: Pro
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let lastTrack = "";
+    let failures = 0;
+    let feed: Feed | undefined;
+    const started = performance.now();
     async function read() {
-      const next = await get<Grid & {error?: string}>("/api/multiplayer", controller.signal);
+      const next = await get<(Grid | {grid: null}) & {feed?: Feed; error?: string}>("/api/multiplayer", controller.signal);
       if (controller.signal.aborted) return;
-      if (next && !next.error && Array.isArray(next.cars)) {
+      if (next && !next.error) {
+        failures = 0;
+        feed = next.feed;
+      } else failures++;
+      const unavailable = feedOffline(feed, failures, (performance.now() - started) / 1000);
+      setOffline(unavailable ? feed?.error || "Race service unavailable. Reconnecting…" : "");
+      if (next && !next.error && "cars" in next && Array.isArray(next.cars)) {
         const name = next.join?.track ?? next.preparing?.track ?? (running(next.current) ? next.current!.track : next.track);
         const key = `${name}:${next.join?.installed ?? next.installed}`;
         if (key !== lastTrack) { lastTrack = key; onTrack(name); }
         setOffset(next.server_time_ms - Date.now());
         setGrid(next);
         if (!next.launch_pending) setLaunched("");
-        setOffline(false);
-      } else { setOffline(true); }
-      timer = setTimeout(() => void read(), 3500);
+      }
+      timer = setTimeout(() => void read(), 1000);
     }
     void read();
     const tick = setInterval(() => setClock(Date.now()), 500);
@@ -148,13 +157,13 @@ function OfficialRaces({acOk, settings, details, onTrack, localTrack, live}: Pro
   const progress = grid?.install_progress;
   const installing = progress?.state === "downloading";
   const installError = progress?.id === track?.track.replace(/^m2l_/, "") && progress?.state === "error" ? progress.error : "";
-  const blocked = working || offline || installing;
+  const blocked = working || !!offline || installing;
   const current = grid?.current;
   const [clockLabel, clockValue] = current ? raceClock(current, now) : ["", ""];
   const signUp = grid ? registrationClock(grid, now) : null;
 
   return <>
-    {offline && <p role="status" className={styles.notice}>Race service unavailable. Reconnecting…</p>}
+    {offline && <p role="status" className={styles.notice}>{offline}</p>}
     {!grid || !track ? <p>{offline ? "Check your internet connection." : "Reading the next grid…"}</p> : <>
       {details && current && createPortal(<>
         <RaceTrackPanel race={current} local={localTrack} stage={running(current) ? "Current race" : "Last race"}
@@ -177,7 +186,7 @@ function OfficialRaces({acOk, settings, details, onTrack, localTrack, live}: Pro
             : !track.installed ? <button className={shell.primary} disabled={blocked} onClick={() =>
               void action("install", {track: track.track, track_version: track.track_version, race_id: ticket?.race_id})}>
               {installing ? `Installing ${progress?.total ? Math.floor(100 * progress.done / progress.total) + "%" : "…"}` : "Install race track"}</button>
-            : ticket ? <button className={shell.playAct} disabled={blocked || !ticket.car_installed || grid.launch_pending || launched === ticket.race_id}
+            : ticket ? <button className={shell.playAct} disabled={working || installing || !ticket.car_installed || grid.launch_pending || launched === ticket.race_id}
               onClick={() => void action("join", {race_id: ticket.race_id})}>
               {grid.launch_pending || launched === ticket.race_id ? "Assetto Corsa launched" : working ? "Starting…" : ticket.car_installed ? "Join in Assetto Corsa" : "Install the assigned car"}</button>
             : grid.entry ? <p className={styles.entered}>Entered · rolled {grid.entry.roll}. Join here when the grid closes.</p>
@@ -186,7 +195,7 @@ function OfficialRaces({acOk, settings, details, onTrack, localTrack, live}: Pro
               onClick={() => setQualifying(true)}>
                 {!signUp!.signUp ? `Registration ${grid.registration === "paused" ? "paused" : "closed"}`
                   : grid.entries.length >= grid.grid_size ? "Grid full" : "Qualifying"}</button>}
-          {grid.entry && <button type="button" disabled={working || offline || !signUp!.signUp}
+          {grid.entry && <button type="button" disabled={working || !!offline || !signUp!.signUp}
             title="Give up your place and roll for this round" onClick={() => void action("leave", {round_id: grid.round_id})}>Leave queue</button>}
           </div>
           {(issue || installError) && <p className={styles.notice} role="alert">{issue || installError}</p>}

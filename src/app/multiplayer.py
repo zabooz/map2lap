@@ -2,6 +2,7 @@
 import base64
 import configparser
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -26,10 +27,10 @@ class Refused(Exception):
         self.status = status
 
 
-def _site(path, fields=None):
-    """The authenticated request for the race site's `/api/races/<path>`; never forwards credentials on redirects."""
+def api_request(path, fields=None, method=None):
+    """The authenticated request for the site's `/api/<path>`; never forwards credentials on redirects."""
     base = os.environ.get("MAP2LAP_RACES_URL", feedback.BASE_URL).rstrip("/")
-    req = urllib.request.Request(f"{base}/api/races/{path}", headers={"User-Agent": version.USER_AGENT})
+    req = urllib.request.Request(f"{base}/api/{path}", method=method, headers={"User-Agent": version.USER_AGENT})
     req.add_unredirected_header("Authorization", "Bearer " + feedback.installation_key())
     if fields is not None:
         req.add_header("Content-Type", "application/json")
@@ -52,43 +53,31 @@ def _open(req, timeout, opener=None):
         raise Refused("Race service unavailable. Check your internet connection.", 503) from exc
 
 
-def request(path="next", fields=None):
-    """Authenticated request to the race site, its JSON answer."""
-    with _open(_site(path, fields), 12) as response:
+def site_json(req, timeout=10, retry=False, opener=None):
+    """Send req and read its JSON. Retry a read or idempotent report once on a broken connection."""
+    for attempt in range(2 if retry else 1):
         try:
-            return json.load(response)
-        except (ValueError, OSError) as exc:
-            raise Refused("Race service unavailable. Check your internet connection.", 503) from exc
+            with _open(req, timeout, opener) as response:
+                return json.load(response)
+        except Refused as exc:
+            if (not retry or attempt or isinstance(exc.__cause__, urllib.error.HTTPError)
+                    or not isinstance(exc.__cause__, OSError)):
+                raise
+        except (OSError, http.client.HTTPException, ValueError) as exc:
+            if not retry or attempt or isinstance(exc, ValueError):
+                raise Refused("Race service unavailable. Check your internet connection.", 503) from exc
 
 
-# The site sends a view every 250 ms, or a comment every few seconds when the race server does not answer; a stream
-# silent this long has stalled (a lost connection), and the page connects again.
-LIVE_SILENT_S = 15
+def site_get(path, opener=None):
+    """Read an API path on a fresh connection, with a second try after a network failure."""
+    return site_json(api_request(path), timeout=5, retry=True, opener=opener)
 
 
-def live_stream():
-    """The site's live race stream (`GET /api/races/live`, Server-Sent Events) as `live_events`; Refused when it
-    cannot be opened. Close the returned generator to close the connection."""
-    response = _open(_site("live"), LIVE_SILENT_S)
-    try:
-        yield from live_events(response)
-    finally:
-        response.close()
-
-
-def live_events(lines):
-    """Each event of a Server-Sent Events stream (`lines`: bytes lines) as the page's view of it (`live_view`), each
-    comment (the site's keep-alive) as None. Pure."""
-    data = []
-    for raw in lines:
-        line = raw.decode("utf-8").rstrip("\r\n")
-        if line.startswith(":"):
-            yield None
-        elif line.startswith("data:"):
-            data.append(line[5:].removeprefix(" "))
-        elif not line and data:
-            yield live_view(json.loads("\n".join(data)))
-            data = []
+def request(path="next", fields=None):
+    """Send a race action once, or fetch a race resource by path."""
+    if fields is None:
+        return site_get(f"races/{path}")
+    return site_json(api_request(f"races/{path}", fields))
 
 
 LIVE_CAR = ("slot", "place", "name", "kind", "heading_deg", "progress_m", "gap_ahead_ms", "gap_leader_ms", "total_ms",
@@ -96,7 +85,7 @@ LIVE_CAR = ("slot", "place", "name", "kind", "heading_deg", "progress_m", "gap_a
 
 
 def live_view(race):
-    """One view of the site's live race stream (GET /api/races/live) for the page: each car's AC position (metres,
+    """One live race event from the site's stream for the page: each car's AC position (metres,
     x east, z south of the track's anchor) as "at": [lat, lon] on the map, None without a position or anchor. Pure."""
     cars = [car for car in race.get("cars") or [] if isinstance(car, dict)]
     anchor, frame = race.get("anchor"), None

@@ -3,7 +3,6 @@ import {createPortal} from "react-dom";
 import {get, post} from "../api";
 import type {WeatherOptions} from "../editor/scene/weather";
 import {HostPanel} from "./HostPanel";
-import {listDelay} from "./lobbyStart";
 import {LobbyDetails} from "./LobbyDetails";
 import {LobbyList} from "./LobbyList";
 import styles from "./SelfHosted.module.css";
@@ -33,8 +32,6 @@ export interface Hosting {
 export interface HostTrack {name: string; title: string | null; kind: LobbyKind; built: number | null; places: number; reason: string | null}
 interface Overview {tracks: HostTrack[]; lobbies: LobbyItem[]; error: string | null; hosting: Hosting}
 
-const VIEW_MS = 3_500;      // the picked lobby, as official races' grid
-
 /** Multiplayer → Self-hosted: host a lobby (left), the open lobbies (middle), the picked lobby (right). */
 export function SelfHosted({acOk, settings, details, middle}: {
   acOk: boolean; settings: () => void; details: HTMLElement | null; middle: HTMLElement | null;
@@ -52,11 +49,16 @@ export function SelfHosted({acOk, settings, details, middle}: {
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
     async function read() {
       const next = await get<Overview & {error?: string}>("/api/lobby", controller.signal);
       if (controller.signal.aborted) return;
-      if (next && Array.isArray(next.tracks)) { setOverview(next); setOffline(false); } else setOffline(true);
-      timer = setTimeout(() => void read(), listDelay(next?.hosting));
+      if (next && Array.isArray(next.tracks)) {
+        failures = 0;
+        setOverview(next);
+        setOffline(false);
+      } else if (++failures >= 2) setOffline(true);
+      timer = setTimeout(() => void read(), 2000);
     }
     void read();
     return () => { controller.abort(); clearTimeout(timer); };
@@ -81,7 +83,7 @@ export function SelfHosted({acOk, settings, details, middle}: {
           if (answer.error) setIssue(answer.error);
         }
       } else if (next?.error) { setView(null); setIssue(next.error); }
-      timer = setTimeout(() => void read(), VIEW_MS);
+      timer = setTimeout(() => void read(), 1000);
     }
     void read();
     return () => { controller.abort(); clearTimeout(timer); };

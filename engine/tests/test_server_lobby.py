@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -38,12 +39,19 @@ class LobbyRoutes(unittest.TestCase):
         (self.ac / "acs.exe").write_bytes(b"")
         self.answers = {ID: view()}
         self.posted = []
+        self.feed = mock.Mock()
+        self.frame = {"grid": None, "grid_age_s": None, "state": "open", "silent_s": 0,
+                      "ready": {"lobbies", "lobby"}, "lobbies": [], "lobby": None}
+        self.feed.snapshot.side_effect = lambda: {**self.frame, "lobby": self.answers.get("own", self.answers[ID])}
+        self.enterContext(mock.patch.object(server, "feed", self.feed, create=True))
+        self.get = self.enterContext(mock.patch.object(multiplayer, "site_get", create=True,
+                                     side_effect=lambda path: self.answers[path.removeprefix("lobbies/")]))
 
         def site(path, fields=None, method=None):
             if fields is not None:
                 self.posted.append((path, fields))
                 return {}
-            return self.answers[path]
+            raise AssertionError(f"Unexpected site GET {path}")
         for obj, name, value in ((server, "job", {"state": "idle", "progress": None}),
                                  (server, "lobby_member", {"id": None, "state": None, "checksum": None, "track": None}),
                                  (server.settings, "ac_path", lambda: str(self.ac)),
@@ -51,6 +59,8 @@ class LobbyRoutes(unittest.TestCase):
                                  (lobbyfresh, "current_data", lambda refresh: dict(CURRENT)),
                                  (multiplayer, "driver", lambda path: "Bob")):
             self.enterContext(mock.patch.object(obj, name, value))
+        self.enterContext(mock.patch.object(lobby, "report", create=True,
+                          side_effect=lambda lobby_id, fields: site(f"{lobby_id}/state", fields)))
         self.build = self.enterContext(mock.patch.object(server, "start_build", return_value=(200, {"ok": True})))
 
     def track(self, checksum):
@@ -114,6 +124,15 @@ class LobbyRoutes(unittest.TestCase):
         self.assertEqual(self.posted, [(f"{ID}/state", {"state": "failed", "reason": "version"})])
         self.build.assert_not_called()
 
+    def test_a_started_build_is_still_tracked_if_its_first_state_report_times_out(self):
+        with mock.patch.object(lobby, "report", side_effect=multiplayer.Refused("timeout", 503)):
+            self.assertEqual(self.request(f"/api/lobby/{ID}/build", {})[0], 503)
+        self.build.assert_called_once()
+        self.assertEqual(server.lobby_member["state"], "building")
+        server.job.update(state="done")
+        with self.track("a" * 64):
+            self.assertEqual(self.request(f"/api/lobby/{ID}/check", {})[1]["state"], "ready")
+
     def test_check_after_a_differing_build_fails_with_build(self):
         self.request(f"/api/lobby/{ID}/build", {})
         server.job.update(state="done")
@@ -134,9 +153,88 @@ class LobbyRoutes(unittest.TestCase):
         self.assertEqual(self.request(f"/api/lobby/{ID}")[1]["member"]["state"], "building")
         server.job.update(state="done")
         self.posted.clear()
-        with self.track("a" * 64):
-            self.assertEqual(self.request(f"/api/lobby/{ID}")[1]["member"]["state"], "ready")
+        finished = threading.Event()
+        with self.track("a" * 64), mock.patch.object(lobby, "report",
+                side_effect=lambda i, fields: (self.posted.append((f"{i}/state", fields)), finished.set())):
+            self.request(f"/api/lobby/{ID}")
+            self.assertTrue(finished.wait(2))
         self.assertIn((f"{ID}/state", {"state": "ready"}), self.posted)
+
+    def test_other_lobby_comes_from_the_list_and_missing_fresh_lobby_is_404(self):
+        self.answers["own"] = None
+        self.frame["lobbies"] = [view(members=[{"name": "Bob"}], you=None, starts=2)]
+        code, body = self.request(f"/api/lobby/{ID}")
+        self.assertEqual((code, body["members"], body["starts"], body["you"]), (200, [{"name": "Bob"}], 2, None))
+        self.assertEqual(self.request("/api/lobby")[1]["lobbies"][0]["members"], 1)
+        self.frame["lobbies"] = []
+        self.assertEqual(self.request(f"/api/lobby/{ID}")[0], 404)
+        self.frame.update(state="connecting", silent_s=12, ready=set())
+        self.assertEqual(self.request(f"/api/lobby/{ID}")[0], 503)
+        self.assertIn("unavailable", self.request("/api/lobby")[1]["error"])
+        self.get.assert_not_called()
+
+    def test_fresh_drive_uses_its_private_ticket_and_a_stale_drive_gets_one(self):
+        self.answers[ID] = view(ticket=TICKET)
+        with mock.patch.object(server, "_remote_ready"), mock.patch.object(server, "_launch_remote") as launch, \
+                mock.patch.object(multiplayer, "installed", return_value=True), mock.patch.object(multiplayer, "has_car", return_value=True):
+            self.assertEqual(self.request(f"/api/lobby/{ID}/drive", {})[0], 200)
+            launch.assert_called_once_with(self.ac, TICKET)
+            self.get.assert_not_called()
+            self.frame.update(state="connecting", ready=set())
+            self.assertEqual(self.request(f"/api/lobby/{ID}/drive", {})[0], 200)
+            self.get.assert_called_once_with(f"lobbies/{ID}")
+
+    def test_a_host_can_view_and_drive_its_other_lobby(self):
+        self.answers["own"] = view(id="11111111-0000-4000-8000-111111111111", you="host")
+        self.frame.update(member_lobby=view(ticket=TICKET, starts=2))
+        self.frame["ready"].add("member_lobby")
+        self.assertTrue(self.request(f"/api/lobby/{ID}")[1]["can_drive"])
+        with mock.patch.object(server, "_remote_ready"), mock.patch.object(server, "_launch_remote") as launch, \
+                mock.patch.object(multiplayer, "installed", return_value=True), mock.patch.object(multiplayer, "has_car", return_value=True):
+            self.assertEqual(self.request(f"/api/lobby/{ID}/drive", {})[0], 200)
+            launch.assert_called_once_with(self.ac, TICKET)
+        self.get.assert_not_called()
+
+    def test_old_secondary_ticket_is_hidden_once_the_primary_snapshot_is_current(self):
+        self.answers["own"] = view(id="11111111-0000-4000-8000-111111111111", you="host")
+        self.frame.update(member_lobby=view(ticket=TICKET, starts=2), lobbies=[view(you=None)])
+        code, shown = self.request(f"/api/lobby/{ID}")
+        self.assertEqual((code, shown["you"], shown["can_drive"]), (200, None, False))
+
+    def test_membership_keeps_the_feed_without_a_page_until_the_site_removes_it(self):
+        server.lobby_member["id"] = ID
+        self.assertTrue(server._feed_busy())
+        self.frame.update(state="connecting", ready=set())
+        self.answers["own"] = None
+        self.assertTrue(server._feed_busy())
+        self.frame.update(state="open", ready={"lobby", "lobbies"})
+        with mock.patch.object(multiplayer, "pending", return_value=False):
+            self.assertFalse(server._feed_busy())
+
+    def test_join_keeps_membership_and_hides_the_returned_secret(self):
+        with mock.patch.object(lobby, "request", return_value=view(ticket=TICKET)):
+            code, body = self.request(f"/api/lobby/{ID}/join", {})
+        self.assertEqual(code, 200)
+        self.assertNotIn("acs-secret-1", json.dumps(body))
+        self.assertEqual(server.lobby_member["id"], ID)
+
+    def test_progress_reports_do_not_wait_for_the_site_or_overlap(self):
+        self.request(f"/api/lobby/{ID}/build", {})
+        server.job.update(state="running", progress={"step": 1, "steps": 2, "done": 4, "total": 10})
+        started, release = threading.Event(), threading.Event()
+
+        def report(lobby_id, fields):
+            started.set()
+            release.wait(2)
+
+        with mock.patch.object(lobby, "report", side_effect=report) as send:
+            try:
+                self.assertEqual(self.request(f"/api/lobby/{ID}")[0], 200)
+                self.assertTrue(started.wait(1))
+                self.assertEqual(self.request(f"/api/lobby/{ID}")[0], 200)
+                send.assert_called_once_with(ID, {"state": "building", "progress": 0.2})
+            finally:
+                release.set()
 
     def test_the_page_never_sees_the_ticket(self):
         self.answers[ID] = view(ticket=TICKET, starts=1)

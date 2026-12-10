@@ -7,22 +7,19 @@ passwords stay in this process: the page sees neither.
 """
 import json
 import logging
-import os
 from pathlib import Path
 import random
 import secrets
 import threading
 import time
-import urllib.request
 
-from app import acserver, feedback, lobbydigest, lobbyfresh, mytracks, relaytunnel, version, weather
-from app.multiplayer import Refused, _open
+from app import acserver, lobbydigest, lobbyfresh, multiplayer, mytracks, relaytunnel, sitefeed, weather
+from app.multiplayer import Refused
 from app.paths import ROOT
 
 log = logging.getLogger(__name__)
 
-TICK_S = 10             # the site drops a lobby whose host sends nothing for 60 s
-START_TICK_S = 2        # until the site lists a new lobby: the page shows "Starting lobby…" that long
+TICK_S = 10             # Check the local acServer, relay tunnel and hosted track while the site stream keeps presence.
 # The site's limits on a lobby's conditions (map2lap-site src/race-conditions.ts)
 SITE_LIMITS = {"airTemperature": (-30, 50), "roadTemperature": (-30, 80), "windSpeed": (0, 40)}
 
@@ -30,18 +27,13 @@ SITE_LIMITS = {"airTemperature": (-30, 50), "roadTemperature": (-30, 80), "windS
 def request(path, fields=None, method=None):
     """The site's `/api/lobbies/<path>` ("" for /api/lobbies) with the installation key; its JSON answer.
     fields: the JSON body (POST by default); method overrides. Refused with the site's message and status."""
-    base = os.environ.get("MAP2LAP_RACES_URL", feedback.BASE_URL).rstrip("/")
-    url = f"{base}/api/lobbies" + (f"/{path}" if path else "")
-    req = urllib.request.Request(url, method=method, headers={"User-Agent": version.USER_AGENT})
-    req.add_unredirected_header("Authorization", "Bearer " + feedback.installation_key())
-    if fields is not None:
-        req.add_header("Content-Type", "application/json")
-        req.data = json.dumps(fields).encode()
-    with _open(req, 12) as response:
-        try:
-            return json.load(response)
-        except (ValueError, OSError) as exc:
-            raise Refused("Lobby service unavailable. Check your internet connection.", 503) from exc
+    endpoint = "lobbies" + (f"/{path}" if path else "")
+    return multiplayer.site_json(multiplayer.api_request(endpoint, fields, method))
+
+
+def report(lobby_id, fields):
+    """Report idempotent build state for lobby_id, retrying a failed connection once."""
+    return multiplayer.site_json(multiplayer.api_request(f"lobbies/{lobby_id}/state", fields), timeout=5, retry=True)
 
 
 def site_conditions(options):
@@ -74,13 +66,13 @@ def _stamp(track_dir):
 class Hosting:
     """The lobby this installation hosts: at most one. Collaborators are the real ones unless given (tests)."""
 
-    def __init__(self, *, site=request, server=acserver.Server, tunnel=relaytunnel.Tunnel,
+    def __init__(self, *, feed, site=request, server=acserver.Server, tunnel=relaytunnel.Tunnel,
                  current_data=lobbyfresh.current_data, checksum=lobbydigest.driving_checksum, listing=mytracks.listing,
                  now=time.time, work=None, ticker=True, busy_ports=acserver.busy_ports):
         self.site, self.server_class, self.tunnel_class, self.busy_ports = site, server, tunnel, busy_ports
         self.current_data, self.checksum, self.listing, self.now = current_data, checksum, listing, now
         self.work = Path(work) if work else Path(ROOT) / "out" / "lobby"
-        self.ticker = ticker
+        self.ticker, self.feed = ticker, feed
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._reset(None)
@@ -89,11 +81,27 @@ class Hosting:
         self.phase, self.error, self.lobby_id, self.reachable, self.members, self.starts = "closed", error, None, False, [], 0
         self.server = self.tunnel = self.ports = self.track_dir = self.setup = self.sum = self.stamp = None
         self.kind, self.started, self.password = None, 0.0, None
+        self.seen_in_feed = False
+
+    def _read_lobby(self, snapshot):
+        """Apply this host's fresh listing and members. Return whether the site removed its confirmed lobby."""
+        if sitefeed.fresh(snapshot, "lobbies"):
+            self.reachable = any(item["id"] == self.lobby_id for item in snapshot["lobbies"])
+        if sitefeed.fresh(snapshot, "lobby"):
+            own = snapshot["lobby"]
+            if not own or own["id"] != self.lobby_id:
+                return self.seen_in_feed
+            self.seen_in_feed = True
+            self.members = own["members"]
+            self.starts = max(self.starts, own["starts"])
+        return False
 
     def state(self):
         """What the page shows: phase (closed, waiting, race, free), lobby id, reachable (the site lists it),
         members, starts, track, error. No address, token or password."""
         with self._lock:
+            if self.phase != "closed":
+                self._read_lobby(self.feed.snapshot())
             return {"phase": self.phase, "lobby": self.lobby_id, "reachable": self.reachable,
                     "members": self.members, "starts": self.starts, "kind": self.kind, "error": self.error,
                     "track": self.track_dir.name if self.track_dir else None}
@@ -188,7 +196,7 @@ class Hosting:
 
     def tick(self):
         """Every TICK_S: the track unchanged, back to waiting after a race, acServer and the relay tunnel alive, and the
-        site's view of the lobby (members, reachable; it keeps the lobby only while the host asks)."""
+        site's latest pushed membership and listing."""
         with self._lock:
             if self.phase == "closed":
                 return
@@ -203,28 +211,19 @@ class Hosting:
                 return self.close("The connection to the lobby relay ended")
             if self.phase == "race" and self.server.race_over(self.started):
                 self._start("waiting")
-            try:
-                view = self.site(self.lobby_id)
-                self.members, self.starts = view.get("members", []), view.get("starts", self.starts)
-                self.reachable = any(item.get("id") == self.lobby_id for item in self.site(""))
-            except Refused as e:
-                if e.status == 404:
-                    return self.close("The site closed the lobby")
-                log.info("lobby: the site did not answer (%s)", e)
-
-    def wait_s(self):
-        """Seconds to the next tick: START_TICK_S while the site does not list the lobby yet, else TICK_S."""
-        return TICK_S if self.reachable else START_TICK_S
+            if self._read_lobby(self.feed.snapshot()):
+                # The site may already host a replacement under this key. Only stop the old local resources.
+                self.close("The site closed the lobby", notify_site=False)
 
     def _run(self):
         stop = self._stop
-        while not stop.wait(self.wait_s()):
+        while not stop.wait(TICK_S):
             try:
                 self.tick()
             except Exception:                   # a tick must never end the thread silently while hosting
                 log.exception("lobby: tick failed")
 
-    def close(self, message=None):
+    def close(self, message=None, *, notify_site=True):
         """End hosting: acServer stops, the relay tunnel closes, the site forgets the lobby. message: why, shown."""
         with self._lock:
             self._stop.set()
@@ -232,7 +231,7 @@ class Hosting:
                 self.server.stop()
             if self.tunnel is not None:
                 self.tunnel.close()
-            if self.lobby_id is not None:
+            if self.lobby_id is not None and notify_site:
                 try:
                     self.site("mine", None, "DELETE")
                 except Refused as e:

@@ -1,16 +1,7 @@
 import {describe, expect, test} from "bun:test";
-import {LOBBY_TOAST, listDelay, lobbyToast} from "./lobbyStart";
+import {LOBBY_TOAST, lobbyToast} from "./lobbyStart";
 
 const hosting = (phase: "closed" | "waiting" | "race" | "free", reachable: boolean) => ({phase, reachable});
-
-describe("listDelay", () => {
-  test("every 2 s while the own lobby starts, else every 10 s", () => {
-    expect(listDelay(hosting("waiting", false))).toBe(2_000);
-    expect(listDelay(hosting("waiting", true))).toBe(10_000);
-    expect(listDelay(hosting("closed", false))).toBe(10_000);
-    expect(listDelay(undefined)).toBe(10_000);
-  });
-});
 
 describe("lobbyToast", () => {
   test("Starting lobby… with a spinner and no × until the site lists the lobby", () => {

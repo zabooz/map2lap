@@ -129,7 +129,7 @@ class LaunchTest(unittest.TestCase):
                     patch.object(system, 'ensure_steam', return_value=True), \
                     patch.object(system, 'proton', return_value='proton'), \
                     patch.object(system, 'start_ac') as launch, \
-                    patch.object(multiplayer, 'request', return_value={'join': ticket, 'server_time_ms': 0}), \
+                    patch.object(multiplayer, 'site_get', return_value={'join': ticket, 'server_time_ms': 0}), \
                     patch.object(multiplayer, 'installed', return_value=True), \
                     patch.object(multiplayer, 'has_car', return_value=True), \
                     patch.object(multiplayer, 'watch'), \

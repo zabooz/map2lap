@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from app import lobby  # noqa: E402
@@ -108,7 +109,12 @@ class Hosting(unittest.TestCase):
         def current(refresh):
             self.refreshed.append(refresh)
             return dict(CURRENT)
-        self.hosting = lobby.Hosting(site=self.site, server=Server, tunnel=Tunnel,
+        self.feed = mock.Mock()
+        self.frame = {"state": "open", "silent_s": 0, "ready": {"lobby", "lobbies"},
+                      "lobby": self.site("L1"), "lobbies": []}
+        self.site.calls.clear()
+        self.feed.snapshot.side_effect = lambda: self.frame
+        self.hosting = lobby.Hosting(site=self.site, feed=self.feed, server=Server, tunnel=Tunnel,
                                      current_data=current, checksum=lambda d: self.sums[0],
                                      listing=lambda ac: [self.entry], now=lambda: NOW, work=Path(self.tmp.name) / "work",
                                      ticker=False, busy_ports=lambda ports: self.busy)
@@ -245,27 +251,33 @@ class Hosting(unittest.TestCase):
         self.assertTrue(Tunnel.instances[0].closed)
         self.assertIn(("DELETE", "mine", None), self.site.calls)
 
-    def test_ticks_come_every_2_s_until_the_site_lists_the_lobby_then_every_10_s(self):
+    def test_hosting_uses_the_feed_for_members_and_listing_without_requests(self):
         self.open()
-        self.assertEqual(self.hosting.wait_s(), 2)
-        self.hosting.tick()
-        self.assertEqual(self.hosting.wait_s(), 10)
-
-    def test_tick_polls_the_lobby_and_tells_reachability(self):
-        self.open()
-        self.site.listed = False
+        self.frame["lobbies"] = []
         self.hosting.tick()
         state = self.hosting.state()
         self.assertFalse(state["reachable"])
         self.assertEqual(state["members"][0]["name"], "Alice")
-        self.assertIn(("GET", "L1", None), self.site.calls)
+        self.frame["lobbies"] = [{"id": "L1"}]
+        self.assertTrue(self.hosting.state()["reachable"])
+        self.assertFalse([call for call in self.site.calls if call[0] == "GET"])
 
-    def test_a_lobby_the_site_dropped_closes(self):
+    def test_only_a_confirmed_removal_closes_the_local_host(self):
+        saved = self.frame["lobby"]
+        self.frame["lobby"] = None
         self.open()
-        self.site.gone = True
+        self.hosting.tick()
+        self.assertEqual(self.hosting.state()["phase"], "waiting")
+        self.frame["lobby"] = saved
+        self.hosting.tick()
+        self.frame.update(lobby=None, state="connecting", ready=set())
+        self.hosting.tick()
+        self.assertEqual(self.hosting.state()["phase"], "waiting")
+        self.frame.update(state="open", ready={"lobby", "lobbies"})
         self.hosting.tick()
         self.assertEqual(self.hosting.state()["phase"], "closed")
         self.assertTrue(Tunnel.instances[0].closed)
+        self.assertNotIn(("DELETE", "mine", None), self.site.calls)
 
     def test_close_stops_the_server_and_the_tunnel_and_deletes(self):
         self.open()
