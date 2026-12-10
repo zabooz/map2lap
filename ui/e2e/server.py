@@ -491,6 +491,17 @@ def fill():
     make_track("alpha", "Alpha Test", built=now)
     make_track("beta", "Beta Test", built=now - 60)
     make_track("gamma", "Gamma Old", files=False, built=now - 120, track_version="0.0.1", north=42.91)
+    brands = Path(AC, "content/tracks/ks_brands_hatch")
+    brands.mkdir()
+    (brands / "ks_brands_hatch.kn5").touch()
+    for layout in ("gp", "indy"):
+        (brands / layout / "data").mkdir(parents=True)
+        (brands / layout / "data/surfaces.ini").touch()
+        (brands / f"models_{layout}.ini").write_text("[MODEL_0]\nFILE=ks_brands_hatch.kn5\n")
+        ui = brands / "ui" / layout
+        ui.mkdir(parents=True)
+        (ui / "ui_track.json").write_text(json.dumps({"name": f"Brands Hatch - {layout.title()}",
+                                                      "tags": ["original", "circuit"], "pitboxes": 22}))
     catalog["offline"] = False
     official_track()
     server.official_state.update(state="idle", id=None, done=0, total=0, error=None)
@@ -619,7 +630,8 @@ def stand_ins():
                 id="0" * 8 + "-0000-4000-8000-" + "0" * 12, track=fields["track"], title=fields["title"],
                 kind=fields["kind"], session=fields["session"], length_m=fields["length_m"], region=fields["region"], car=fields["car"],
                 laps=fields["laps"], host=fields["name"], slots=fields["slots"], password=False,
-                version=fields["version"], overture=fields["overture"], osm=fields["osm"],
+                source=fields.get("source"), layout=fields.get("layout"),
+                version=fields.get("version"), overture=fields.get("overture"), osm=fields.get("osm"),
                 conditions=fields["conditions"])}
             lobby_site["starts"] = 0
             return {**notice, "id": lobby_site["mine"]["id"], "reachable": False,
@@ -638,10 +650,10 @@ def stand_ins():
                 mine.pop("password")
             view = {**mine["item"], "started": bool(mine.get("password")), "members": [dict(name=mine["body"]["name"], state="ready", progress=1, reason=None,
                                                     host=True), *mine.get("guests", {}).values()], "starts": lobby_site["starts"], "you": "host",
-                    "info": {"code": mine["body"]["code"], "checksum": mine["body"]["checksum"]}, "ticket": None}
+                    "info": None if mine["body"].get("source") == "kunos" else {"code": mine["body"]["code"], "checksum": mine["body"]["checksum"]}, "ticket": None}
             if mine.get("password"):
                 view["ticket"] = dict(host="198.51.100.1", port=9600, password=mine["password"], car=mine["item"]["car"],
-                                      track=mine["item"]["track"], conditions=mine["item"]["conditions"],
+                                      track=mine["item"]["track"], source=mine["item"].get("source"), layout=mine["item"].get("layout") or "", conditions=mine["item"]["conditions"],
                                       laps=mine["item"]["laps"], session=mine["item"]["session"], kind=mine["item"]["kind"], name=mine["body"]["name"])
             return view
         if lobby_id != REMOTE:
@@ -756,6 +768,7 @@ def stand_ins():
         ac_open.set()
         ini = server.multiplayer._ini(Path(server.race_ini()).read_bytes())
         if ini.get("REMOTE","ACTIVE",fallback="0") == "1":
+            calls.append(["online layout", ini["RACE"]["TRACK"], ini["RACE"]["CONFIG_TRACK"]])
             calls.append(["online session", ini["SESSION_0"]["TYPE"]])
             calls.append(["online",ini.get("REMOTE","SERVER_IP"),ini.get("RACE","TRACK"),ini.get("REMOTE","REQUESTED_CAR")])
             calls.append(["race weather",ini["LIGHTING"]["__CM_WEATHER_TYPE"],ini["LIGHTING"]["__MAP2LAP_SEASON"],

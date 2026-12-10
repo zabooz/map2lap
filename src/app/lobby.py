@@ -13,7 +13,7 @@ import secrets
 import threading
 import time
 
-from app import acserver, lobbydigest, lobbyfresh, multiplayer, mytracks, relaytunnel, sitefeed, weather
+from app import acserver, kunostracks, lobbydigest, lobbyfresh, multiplayer, mytracks, relaytunnel, sitefeed, weather
 from app.multiplayer import Refused
 from app.paths import ROOT
 
@@ -62,6 +62,17 @@ def sessions(kind, ui):
     if kind == "area" or (kind == "route" and ui.get("run") == "free"):
         return ("practice",)
     return ("race", "practice")
+
+
+def build_choice(folder, entry, now, current):
+    """The lobby picker's track and eligibility for a Map2Lap listing entry in folder."""
+    try:
+        ui = json.loads((Path(folder) / "ui/ui_track.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        ui = {}
+    return {"name": entry["name"], "title": entry.get("title"), "kind": entry["kind"], "built": entry.get("built"),
+            "length_m": entry.get("length_m"), "region": _region(ui), "sessions": sessions(entry["kind"], ui),
+            "places": lobbyfresh.lobby_places(ui), "reason": lobbyfresh.hostable(entry, ui, now, current)}
 
 
 def _stamp(track_dir):
@@ -113,48 +124,62 @@ class Hosting:
             return {"phase": self.phase, "lobby": self.lobby_id, "reachable": self.reachable,
                     "members": self.members, "starts": self.starts, "kind": self.kind, "error": self.error,
                     "session": self.setup["session"] if self.setup else None,
+                    "layout": self.setup["layout"] if self.setup else None,
                     "track": self.track_dir.name if self.track_dir else None}
 
+    def _course(self, ac, track_dir, source, layout):
+        """Read the selected local course and the fields a guest needs to identify it."""
+        if source == "kunos":
+            entry = kunostracks.entry(ac, track_dir.name, layout)
+            if not entry:
+                raise Refused("The selected Kunos track or layout is not installed.", 409)
+            return entry, {"source": source, "layout": layout}
+        entry = next((t for t in self.listing(ac) if t["name"] == track_dir.name), None)
+        if not entry:
+            raise Refused("Not built", 409)
+        current = self.current_data(True)
+        return build_choice(track_dir, entry, self.now(), current), {**current, "code": entry.get("code")}
+
     def open(self, ac, track_dir, options):
-        """Host a lobby on the fresh build in track_dir of the AC folder ac. options: car, laps (circuits), sun_angle,
-        weather (weather.parse's), slots (capped at lobbyfresh.lobby_places), lobby_password, name (the host's
-        driver name). The site opens the lobby and signs a relay token; the tunnel gives the lobby's public port, and
-        acServer runs on this PC on that port. Refused with the reason when the track cannot be hosted, or the site,
-        the relay or acServer refuses (then nothing stays open)."""
+        """Host the build or stock layout in track_dir using options and the ac installation's dedicated server."""
         track_dir = Path(track_dir)
         with self._lock:
-            current = self.current_data(True)
-            entry = next((t for t in self.listing(ac) if t["name"] == track_dir.name), None)
-            try:
-                ui = json.loads((track_dir / "ui" / "ui_track.json").read_text(encoding="utf-8-sig"))
-            except (OSError, ValueError):
-                ui = {}
-            reason = lobbyfresh.hostable(entry, ui, self.now(), current) if entry else "Not built"
-            if reason:
-                raise Refused(reason, 409)
-            conditions = site_conditions(options["weather"])
-            kind = entry["kind"]
-            allowed = sessions(kind, ui)
+            source, layout = options.get("source", "m2l"), options.get("layout", "")
+            stock = source == "kunos"
+            entry, identity = self._course(ac, track_dir, source, layout)
+            if entry["reason"]:
+                raise Refused(entry["reason"], 409)
+            sky = options["weather"]
+            if stock:
+                # The stock track uses CSP's server weather. Seasonal materials and additive fog are Map2Lap scenery.
+                sky = {**sky, "season": "summer", "fog": sky["kind"] == "dry" and sky["fog"]}
+                if sky["fog"] and sky["intensity"] == "medium":
+                    sky["intensity"] = "light"
+            conditions = site_conditions(sky)
+            kind, allowed = entry["kind"], entry["sessions"]
             session = options.get("session", allowed[0])
             if session not in allowed:
                 raise Refused("Choose a session available for this track.", 400)
             self.close()
-            slots = min(int(options["slots"]), lobbyfresh.lobby_places(ui))
-            setup = {"track": track_dir.name, "car": options["car"], "slots": slots,
+            slots = min(int(options["slots"]), entry["places"])
+            setup = {"track": track_dir.name, "layout": layout, "source": source,
+                     "car": options["car"], "slots": slots,
                      "session": session, "laps": options.get("laps") if kind == "circuit" and session == "race" else None,
                      "sun_angle": options["sun_angle"],
                      "ambient": conditions["airTemperature"], "road": conditions["roadTemperature"],
                      "graphics": weather.online_name(conditions)}
-            body = {"track": track_dir.name, "car": options["car"], "code": entry["code"], "checksum": None,
-                    "version": current["version"], "overture": current["overture"], "osm": current["osm"],
+            body = {**identity, "track": track_dir.name, "car": options["car"],
                     "title": entry.get("title") or track_dir.name, "kind": kind, "length_m": entry.get("length_m"),
-                    "region": _region(ui), "session": session, "laps": setup["laps"], "conditions": conditions, "slots": slots,
+                    "region": entry["region"], "session": session, "laps": setup["laps"], "conditions": conditions, "slots": slots,
                     "name": options["name"]}
             if options.get("lobby_password"):
                 body["lobby_password"] = options["lobby_password"]
-            body["checksum"] = self.sum = self.checksum(track_dir)
-            self.stamp = _stamp(track_dir)
-            acserver.install_track_data(ac, track_dir)
+            if stock:
+                kunostracks.install_server_data(ac, track_dir, layout)
+            else:
+                body["checksum"] = self.sum = self.checksum(track_dir)
+                self.stamp = _stamp(track_dir)
+                acserver.install_track_data(ac, track_dir)
             self.server = self.server_class(ac, self.work)
             self.track_dir, self.setup, self.kind = track_dir, setup, kind
             answer = self.site("", body)
@@ -208,6 +233,7 @@ class Hosting:
             if self.phase == "closed":
                 return None
             return {"host": "127.0.0.1", "port": self.ports["tcp"], "password": self.password,
+                    "source": self.setup["source"], "layout": self.setup["layout"],
                     "car": self.setup["car"], "track": self.setup["track"], "laps": self.setup["laps"],
                     "kind": self.kind, "session": self.setup["session"]}
 
@@ -222,7 +248,10 @@ class Hosting:
         with self._lock:
             if self.phase == "closed":
                 return
-            stamp = _stamp(self.track_dir)
+            if self.setup["source"] == "kunos":
+                if not kunostracks.entry(self.track_dir.parents[2], self.track_dir.name, self.setup["layout"]):
+                    return self.close("The hosted Kunos layout is no longer installed")
+            stamp = _stamp(self.track_dir) if self.stamp is not None else None
             if stamp != self.stamp:
                 if self.checksum(self.track_dir) != self.sum:
                     return self.close("The hosted track changed")

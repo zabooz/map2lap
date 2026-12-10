@@ -131,7 +131,7 @@ function OfficialRaces({acOk, settings, details, onTrack, localTrack, live, visi
   const [grid, setGrid] = useState<Grid | null>(null);
   const [car, setCar] = useState("");
   const [lobbies, setLobbies] = useState<SessionLobby[]>([]);
-  const lastLobbies = useRef<SessionLobby[]>([]);
+  const lastLobbies = useRef<SessionLobby[] | null>(null);
   const driven = useRef(new Map<string, number>());
   const [hostError, setHostError] = useState("");
   const [offline, setOffline] = useState("");
@@ -160,14 +160,17 @@ function OfficialRaces({acOk, settings, details, onTrack, localTrack, live, visi
           lastLobbies.current = next.lobbies;
           setLobbies(next.lobbies);
           for (const lobby of next.lobbies) {
-            const before = previous.find(l => l.id === lobby.id);
+            const before = previous?.find(l => l.id === lobby.id);
             const changes = before ? lobbyActivity(before.members, lobby.members) : [];
             if (changes.length) {
               const id = "lobby-activity-" + lobby.id;
               toasts.post({id, tone: "info", title: changes.join(" · "), message: `${lobby.title} · ${lobbyCount(lobby)}`,
                 duration: BRIEF_TOAST_MS, onDismiss: () => toasts.remove(id)});
             }
-            const last = driven.current.get(lobby.id) ?? (lobbySession(lobby) === "race" ? lobby.starts : -1);
+            // A newly hosted race can start between two polls. Its host initiated that start.
+            // A restored race or a late guest waits for the next start as before.
+            const waitForStart = lobbySession(lobby) === "race" && (!previous || lobby.you === "member");
+            const last = driven.current.get(lobby.id) ?? (waitForStart ? lobby.starts : -1);
             driven.current.set(lobby.id, last);
             if (lobby.can_drive && lobby.starts > last) {
               driven.current.set(lobby.id, lobby.starts);

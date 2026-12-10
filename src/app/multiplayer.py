@@ -210,6 +210,9 @@ def prepare(path, ticket, skin, *, effects=True):
             not re.fullmatch(r"[A-Za-z0-9.-]+", ticket["host"]) or type(ticket.get("port")) is not int or
             not 1 <= ticket["port"] <= 65535):
         raise Refused("The site returned an invalid race address or car.")
+    layout = ticket.get("layout", "")
+    if not isinstance(layout, str) or (layout and not _FOLDER.fullmatch(layout)):
+        raise Refused("The site returned an invalid track layout.")
     with _files:
         if pending(path):
             raise Refused("A multiplayer drive is already being prepared.")
@@ -221,7 +224,7 @@ def prepare(path, ticket, skin, *, effects=True):
                 ini.remove_section(section)
         if "RACE" not in ini:
             ini.add_section("RACE")
-        ini["RACE"].update(TRACK=ticket["track"], CONFIG_TRACK="", MODEL=ticket["car"], MODEL_CONFIG="", SKIN=skin, CARS="1")
+        ini["RACE"].update(TRACK=ticket["track"], CONFIG_TRACK=layout, MODEL=ticket["car"], MODEL_CONFIG="", SKIN=skin, CARS="1")
         ini["CAR_0"] = dict(MODEL="-", SKIN=skin, DRIVER_NAME=ticket["name"])
         session = ticket.get("session", "practice" if ticket.get("kind") == "area" else "race")
         if session == "race":

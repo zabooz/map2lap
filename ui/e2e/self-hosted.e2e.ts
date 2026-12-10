@@ -45,6 +45,29 @@ test("hosting a fresh track opens the lobby, and Start drives the host on its ow
   await expect(host.getByRole("button", {name: "Open lobby"})).toBeVisible();
 });
 
+test("switch between M2L and Kunos and drive the selected Kunos layout", async ({page, backend}) => {
+  await openSelfHosted(page);
+  const host = page.getByRole("region", {name: "Host a lobby"});
+  await host.getByRole("button", {name: "Kunos", exact: true}).click({timeout: 3000});
+  await expect(host.getByLabel("Season")).toHaveCount(0, {timeout: 3000});
+  await host.getByRole("combobox", {name: "Weather", exact: true}).selectOption("rain");
+  await expect(host.getByRole("checkbox", {name: /fog/i})).toHaveCount(0);
+  await host.getByRole("combobox", {name: "Weather", exact: true}).selectOption("dry");
+  await expect(host.getByLabel("Fog", {exact: true})).toBeVisible();
+  const track = host.getByRole("combobox", {name: "Track", exact: true});
+  await track.selectOption({label: "Brands Hatch - Indy"});
+  await host.getByRole("button", {name: "M2L", exact: true}).click();
+  await expect(host.getByLabel("Season")).toBeVisible();
+  await expect(track.getByRole("option", {name: "Beta Test"})).toHaveCount(1);
+  await host.getByRole("button", {name: "Kunos", exact: true}).click();
+  await track.selectOption({label: "Brands Hatch - Indy"});
+  await host.getByRole("button", {name: "Open lobby"}).click();
+  await expect(host.getByText("Brands Hatch - Indy", {exact: false})).toBeVisible();
+  await backend.post("/__test/lobby-tick", {});
+  await host.getByRole("button", {name: "Start"}).click();
+  await expect.poll(backend.calls).toContainEqual(["online layout", "ks_brands_hatch", "indy"]);
+});
+
 test("an old track shows its reason and Rebuild", async ({page, backend}) => {
   await openSelfHosted(page);
   const host = page.getByRole("region", {name: "Host a lobby"});

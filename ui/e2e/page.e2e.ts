@@ -173,5 +173,8 @@ test("the shared highlight follows the selected mode in New track, My tracks and
     await expect.poll(async () => Math.abs((await centre(indicator)).x - target.x)).toBeLessThan(1);
   }
   await page.emulateMedia({reducedMotion: "reduce"});
-  await expect(panel.getByTestId("choice-indicator").filter({visible: true})).toHaveCSS("transition-duration", "0s");
+  for (const name of ["Lobbies", "M2L"]) {
+    const switcher = panel.getByRole("button", {name, exact: true}).locator("..");
+    await expect(switcher.getByTestId("choice-indicator")).toHaveCSS("transition-duration", "0s");
+  }
 });

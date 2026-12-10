@@ -46,6 +46,10 @@ export function LobbyDetails({view, act, onLeft}: {
       {view.you === "member" && <>
         {state === "ready" ? <p className={styles.ready}>Ready. Assetto Corsa starts when the host starts.</p>
           : state === "checking" ? <p className={styles.note}>Checking installed track…</p>
+          : view.source === "kunos" ? <div className={styles.join}>
+              <p className={styles.note}>Install this track and layout in Steam, including its DLC if required.</p>
+              <button disabled={working} onClick={() => void run("build")}>Check installation</button>
+            </div>
           : state === "building" ? null
           : <div className={shell.actions}><button className={shell.primary} disabled={working}
               onClick={() => void run("build")}>{state === "failed" ? "Build again" : "Build track"}</button></div>}
@@ -55,7 +59,7 @@ export function LobbyDetails({view, act, onLeft}: {
         }}>Leave</button></div>
       </>}
       {view.you === "host" && <p className={styles.note}>Start and close your lobby on the left.</p>}
-      {view.you === "member" && state === null && <p className={styles.note}>Build the track to get your tick.</p>}
+      {view.you === "member" && view.source !== "kunos" && state === null && <p className={styles.note}>Build the track to get your tick.</p>}
     </div>
   </section>;
 }

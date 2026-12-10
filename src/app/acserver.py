@@ -44,7 +44,7 @@ def server_cfg(phase, setup, password, ports, admin_password=""):
     if phase not in PHASES:
         raise ValueError(f"unknown acServer phase {phase!r}")
     server = {
-        "NAME": "Map2Lap lobby", "CARS": setup["car"], "CONFIG_TRACK": "", "TRACK": setup["track"],
+        "NAME": "Map2Lap lobby", "CARS": setup["car"], "CONFIG_TRACK": setup.get("layout", ""), "TRACK": setup["track"],
         "SUN_ANGLE": f"{setup['sun_angle']:g}", "PASSWORD": password, "ADMIN_PASSWORD": admin_password,
         "UDP_PORT": ports["udp"], "TCP_PORT": ports["tcp"], "HTTP_PORT": ports["http"],
         "PICKUP_MODE_ENABLED": 1, "LOOP_MODE": 1, "SLEEP_TIME": 1, "CLIENT_SEND_INTERVAL_HZ": 18,

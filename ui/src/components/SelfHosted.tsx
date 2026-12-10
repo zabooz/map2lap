@@ -12,13 +12,13 @@ import styles from "./SelfHosted.module.css";
 export type LobbyKind = "route" | "circuit" | "area";
 /** One lobby in the site's list (no address, password or code: those stay with the local server). */
 export interface LobbyItem {
-  id: string; track: string; title: string; kind: LobbyKind; length_m: number | null; region: string; car: string;
+  id: string; source?: "kunos"; layout?: string; track: string; title: string; kind: LobbyKind; length_m: number | null; region: string; car: string;
   session?: LobbySession; laps: number | null; host: string; members: number; slots: number; password: boolean; started: boolean;
   conditions: Omit<WeatherOptions, "windscreenSnow">;
 }
 export interface Member {
   name: string; state: "joined" | "building" | "ready" | "failed"; progress: number | null;
-  reason: "version" | "data" | "build" | null; host: boolean;
+  reason: "version" | "data" | "build" | "content" | null; host: boolean;
 }
 /** This installation's own build state in a lobby, as the local server keeps it. */
 export interface Membership {id: string | null; state: "checking" | "building" | "ready" | "failed" | null}
@@ -28,10 +28,10 @@ export interface LobbyView extends Omit<LobbyItem, "members"> {
 }
 export interface Hosting {
   phase: "closed" | "waiting" | "race" | "free"; session: LobbySession | null; lobby: string | null; reachable: boolean;
-  members: Member[]; starts: number; kind: LobbyKind | null; error: string | null; track: string | null;
+  members: Member[]; starts: number; kind: LobbyKind | null; error: string | null; track: string | null; layout?: string | null;
 }
 /** One of the user's tracks: reason says why it cannot host a lobby (null: it can). */
-export interface HostTrack {name: string; title: string | null; kind: LobbyKind; sessions: LobbySession[]; built: number | null; places: number; reason: string | null}
+export interface HostTrack {source?: "kunos"; layout?: string; name: string; title: string | null; kind: LobbyKind; sessions: LobbySession[]; built?: number | null; places: number; reason: string | null}
 interface Overview {tracks: HostTrack[]; lobbies: LobbyItem[]; error: string | null; hosting: Hosting}
 
 /** Multiplayer → Lobbies: host a lobby (left), the open lobbies (middle), the picked lobby (right). */

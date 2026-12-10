@@ -88,6 +88,32 @@ class LobbyRoutes(unittest.TestCase):
         with mock.patch.object(server.mytracks, "listing", return_value=[entry]):
             self.assertEqual(self.request("/api/lobby")[1]["tracks"][0]["places"], 8)
 
+    def test_kunos_layout_lists_and_becomes_ready_only_when_installed(self):
+        track, layout = "ks_brands_hatch", "indy"
+        folder = self.ac / "content/tracks" / track
+        ui = folder / "ui" / layout
+        ui.mkdir(parents=True)
+        (ui / "ui_track.json").write_text(json.dumps({"name": "Brands Hatch - Indy", "tags": ["original", "circuit"],
+                                                      "pitboxes": 22}))
+        (folder / f"{track}.kn5").touch()
+        (folder / "models_indy.ini").write_text(f"[MODEL_0]\nFILE={track}.kn5\n")
+        for root in (self.ac, self.ac / "server"):
+            data = root / "content/tracks" / track / layout / "data"
+            data.mkdir(parents=True)
+            (data / "surfaces.ini").touch()
+        tracks = self.request("/api/lobby")[1]["tracks"]
+        self.assertEqual([(t["name"], t["layout"], t["title"], t["places"]) for t in tracks
+                          if t.get("source") == "kunos"], [(track, layout, "Brands Hatch - Indy", 8)])
+        self.answers[ID] = view(source="kunos", track=track, layout="gp", info=None)
+        with mock.patch.object(lobby, "request", return_value=self.answers[ID]):
+            self.request(f"/api/lobby/{ID}/join", {})
+        self.assertEqual(self.posted[-1][1], {"state": "failed", "reason": "content"})
+        self.answers[ID]["layout"] = layout
+        self.assertEqual(self.request(f"/api/lobby/{ID}/build", {})[1]["state"], "ready")
+        (folder / "models_indy.ini").write_text("[MODEL_0]\nFILE=missing_indy_geometry.kn5\n")
+        self.assertEqual(self.request(f"/api/lobby/{ID}/build", {})[1]["state"], "failed")
+        self.build.assert_not_called()
+
     def test_hosting_more_than_eight_places_is_refused(self):
         with mock.patch.object(multiplayer, "has_car", return_value=True):
             status, answer = self.request("/api/lobby/host", {"track": "m2l_pass", "car": "abarth", "slots": 9})

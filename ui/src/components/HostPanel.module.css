@@ -12,3 +12,6 @@
 .muted { color: var(--muted); font-size: 13px; }
 .open { color: var(--ok); font-weight: 700; text-transform: uppercase; font-size: 12px; letter-spacing: .04em; }
 .trackName { font-size: 17px; font-weight: 600; }
+
+.trackHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--sidebar-label); }
+.trackSelect { width: 100%; min-width: 0; height: 38px; }
