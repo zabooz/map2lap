@@ -294,15 +294,19 @@ test("the two race countdowns change color in opposite directions, including in 
 });
 
 test("race map starts in 2D and switches to the installed track with live cars in 3D", async ({page}) => {
-  let started = false;
+  let started = false, waiting = true;
+  const carFiles: string[] = [];
+  page.on("response", r => {
+    if (r.ok() && r.url().includes("/api/multiplayer/car/")) carFiles.push(r.url());
+  });
   let position: number[] | null = [128, 1, -40], aiZ = -37;
   const assets: string[] = [];
   page.on("request", r => { if (r.url().includes("/api/multiplayer/track/")) assets.push(r.url()); });
   await page.route("**/api/multiplayer/live", r => r.fulfill({contentType: "text/event-stream",
     body: `retry: 250\n\ndata: ${JSON.stringify(!started ? {state: "idle", cars: []} : {race_id: "one", track: "m2l_delta", track_version: 1,
-      state: "racing", server_time_ms: Date.now(), cars: [{slot: 0, name: "Lea", kind: "player", place: 1,
-        heading_deg: 90, position, at: [47, 12]},
-        {slot: 1, name: "AI", kind: "ai", place: 2, heading_deg: 90, position: [122, 1, aiZ], at: [47, 12]}]})}\n\n`}));
+      state: waiting ? "waiting" : "racing", server_time_ms: Date.now(), cars: [{slot: 0, name: "Lea", kind: "player", place: 1,
+        heading_deg: 90, position: waiting ? null : position, at: [47, 12]},
+        {slot: 1, name: "AI", kind: "ai", place: 2, heading_deg: 90, position: waiting ? null : [122, 1, aiZ], at: [47, 12]}]})}\n\n`}));
   await page.goto("/");
   await page.getByTestId("nav-multiplayer").click();
   const bar = page.getByRole("toolbar", {name: "Race view"});
@@ -327,6 +331,10 @@ test("race map starts in 2D and switches to the installed track with live cars i
   const label = scene.getByText("1 · Lea");
   await expect(label).toHaveCount(0);
   started = true;
+  await expect.poll(() => carFiles.filter(url => url.includes("/image?")).length).toBe(2);
+  expect(carFiles.filter(url => url.includes("/geometry?"))).toHaveLength(1);
+  await expect(label).toHaveCount(0);
+  waiting = false;
   await expect(label).toBeVisible();
   expect(assets.some(url => url.includes("/mesh/"))).toBe(true);
   const ai = scene.getByText("2 · AI");

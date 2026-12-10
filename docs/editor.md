@@ -40,6 +40,11 @@ background check for the repair notice. Rebuild checks that track's current draf
 
 The official Multiplayer map opens in 2D. Its 3D view reuses the Editor renderer and camera controls.
 The read-only track endpoint (`app/raceview.py`) reads the installed KN5 and TreeFX placements used by AC.
+During grid countdown or a late join, the 3D view fetches the race's slot/model/skin list once from the race server via
+the site. The generator reads exterior LOD B and the assigned diffuse skin from local AC content. It bakes the KN5
+node transforms, batches solid parts by material and shares geometry and texture URLs across slots. A player with an
+empty skin uses AC's first installed skin. A missing model keeps its compact marker. The position stream is independent
+of these local assets; changing races releases the scene's GPU resources.
 Both views use the same live stream. In 3D the reported AC height selects the road level at a bridge or tunnel.
 The wheel samples set the displayed height, pitch and bank so the tyres meet the road while retaining the reported
 horizontal position and compass heading. Three wheel contacts suffice at an edge. With fewer contacts the model stays

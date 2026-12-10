@@ -104,3 +104,63 @@ test("grid cars with different reported origins sit on the same flat start surfa
   cars.road.add(road("1ROAD_ground_0_0", 12, 0, 0));
   for (const y of [12, 12.35, 12.8]) expectTyresOnRoad(place([1, y, -2], 90), 12, 0, 0);
 });
+
+test("the waiting grid prepares each appearance once before positions arrive and shares its geometry", async () => {
+  const shape = new THREE.BoxGeometry();
+  const loads: string[] = [];
+  const labels = {append() {}, ownerDocument: {createElement: () => ({style: {}, dataset: {}})}} as unknown as HTMLElement;
+  const cars = new RaceCars(labels, new LiveTrail(), async (model, skin) => {
+    loads.push(model + "/" + skin);
+    return new THREE.Group().add(new THREE.Mesh(shape));
+  });
+  const grid = [0, 1, 2].map(slot => ({slot, model: "sport", skin: slot ? "blue" : "red"}));
+  cars.setGrid(grid);
+  const slots = grid.map(({slot}) => ({slot, position: null} as LiveCar));
+  cars.update({cars: slots});
+  cars.update({cars: slots});
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(loads.sort()).toEqual(["sport/blue", "sport/red"]);
+  cars.update({cars: slots.map(c => ({...c, position: [1, 1, 1]}))});
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(cars.group.children).toHaveLength(3);
+  for (const car of cars.group.children) {
+    const meshes: THREE.Mesh[] = [];
+    car.traverse(o => { if (o instanceof THREE.Mesh) meshes.push(o); });
+    expect(meshes.map(m => m.geometry)).toEqual([shape]);
+  }
+});
+
+test("a late model from the previous race cannot replace the next slot's fallback", async () => {
+  let finish!: (asset: THREE.Group) => void;
+  const late = new Promise<THREE.Group>(resolve => { finish = resolve; });
+  const labels = {append() {}, ownerDocument: {createElement: () => ({style: {}, dataset: {}})}} as unknown as HTMLElement;
+  const cars = new RaceCars(labels, new LiveTrail(), async model => {
+    if (model === "old") return late;
+    throw new Error("Car not installed");
+  });
+  cars.setGrid([{slot: 0, model: "old", skin: "red"}]);
+  cars.update({cars: [{slot: 0, position: [1, 0, 0]} as LiveCar]});
+  cars.clearGrid();
+  cars.setGrid([{slot: 0, model: "missing", skin: ""}]);
+  finish(new THREE.Group());
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(cars.group.children[0].children[0]).toBeInstanceOf(THREE.Mesh);
+});
+
+test("returning to the same livery keeps the new race's geometry after the discarded load completes", async () => {
+  const finishes: ((asset: THREE.Group) => void)[] = [];
+  const labels = {append() {}, ownerDocument: {createElement: () => ({style: {}, dataset: {}})}} as unknown as HTMLElement;
+  const cars = new RaceCars(labels, new LiveTrail(), () => new Promise(resolve => finishes.push(resolve)));
+  const grid = [{slot: 0, model: "sport", skin: "red"}];
+  cars.setGrid(grid);
+  cars.update({cars: [{slot: 0, position: [1, 0, 0]} as LiveCar]});
+  cars.clearGrid();
+  cars.setGrid(grid);
+  const recent = new THREE.Group();
+  recent.name = "fresh";
+  finishes[1](recent);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  finishes[0](new THREE.Group());
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(cars.group.children[0].children[0].name).toBe("fresh");
+});

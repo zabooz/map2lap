@@ -1,9 +1,12 @@
 import * as THREE from "three";
 import type {FollowTarget, LiveRace, LiveTrail} from "../../components/liveRace";
 import {HALF_TRACK, HALF_WHEELBASE, RaceRoad} from "./raceRoad";
+import {RaceCarAssets} from "./raceCarAssets";
 import type {Navigation} from "./navigation";
 
-interface CarMarker {model: THREE.Group; label: HTMLSpanElement; heading: number; reportedY?: number; roadRevision: number}
+export interface SlotAppearance {slot: number; model: string; skin: string}
+
+interface CarMarker {appearance?: Promise<THREE.Group | null>; model: THREE.Group; label: HTMLSpanElement; heading: number; reportedY?: number; roadRevision: number}
 
 /** A compact car silhouette in AC metres. Its nose points towards north (negative Z) at zero heading. */
 function carModel(paint: THREE.Material, glass: THREE.Material, tyre: THREE.Material) {
@@ -44,7 +47,31 @@ export class RaceCars {
   private changed = false;
   private race: LiveRace | null = null;
 
-  constructor(private readonly labels: HTMLElement, private readonly trail: LiveTrail) {}
+  private grid = new Map<number, string>();
+  private assets = new RaceCarAssets();
+  private appearances = new Map<string, Promise<THREE.Group | null>>();
+
+  constructor(private readonly labels: HTMLElement, private readonly trail: LiveTrail,
+              private readonly load = (model: string, skin: string) => this.assets.load(model, skin)) {}
+
+  setGrid(cars: SlotAppearance[]) {
+    this.grid.clear();
+    for (const {slot, model, skin} of cars) {
+      const key = JSON.stringify([model, skin]);
+      this.grid.set(slot, key);
+      if (!this.appearances.has(key))
+        this.appearances.set(key, this.load(model, skin).catch(() => null));
+    }
+    this.update(this.race);
+  }
+
+  clearGrid() {
+    this.grid.clear();
+    this.appearances.clear();
+    this.assets.dispose();
+    this.assets = new RaceCarAssets();
+    this.update(this.race);
+  }
 
   follow(target: FollowTarget) {
     if (target === this.target) return;
@@ -71,7 +98,21 @@ export class RaceCars {
       marker.label.textContent = `${car.place} · ${car.name}`;
       marker.label.dataset.kind = car.kind;
       marker.label.style.zIndex = String(1000 - car.place);
-      (marker.model.children[0] as THREE.Mesh).material = this.materials[car.kind === "player" ? 0 : 1];
+      const key = this.grid.get(car.slot);
+      const appearance = key ? this.appearances.get(key) : undefined;
+      if (marker.appearance !== appearance) {
+        marker.appearance = appearance;
+        marker.model.clear().add(...this.template.clone().children);
+        const current = marker;
+        void appearance?.then(asset => {
+          if (asset && current.appearance === appearance && this.markers.get(car.slot) === current) {
+            current.model.clear().add(asset.clone());
+            this.changed = true;
+          }
+        });
+      }
+      const body = marker.model.children[0];
+      if (body instanceof THREE.Mesh) body.material = this.materials[car.kind === "player" ? 0 : 1];
       if (car.heading_deg != null) {
         const heading = THREE.MathUtils.degToRad(car.heading_deg);
         if (marker.heading !== heading) marker.roadRevision = -1;
@@ -140,7 +181,11 @@ export class RaceCars {
   }
 
   dispose() {
+    this.race = null;
     this.group.removeFromParent();
+    this.markers.clear();
+    this.appearances.clear();
+    this.assets.dispose();
     this.labels.replaceChildren();
     const geometries = new Set(this.template.children.map(mesh => (mesh as THREE.Mesh).geometry));
     for (const geometry of geometries) geometry.dispose();

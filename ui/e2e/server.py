@@ -472,6 +472,14 @@ def fill():
         remove_tree(d)
     os.makedirs(os.path.join(AC, "content", "cars", "car_a", "skins", "default"))
     os.makedirs(os.path.join(AC, "content", "cars", "car_b", "skins", "default"))
+    car = Path(AC, "content/cars/car_b")
+    roof = ground("Body", 0, -1, -2, size=2, grid=1)
+    model = kn5.Node(1, "car", 1, matrix=IDENTITY, children=[roof])
+    paint = [material("Carpaint", "paint.dds")]
+    kn5.write(car / "car_b.kn5", [("paint.dds", dds_mipmaps(Image.new("RGB", (4, 4), "red"), smallest=1))], paint, model)
+    kn5.write(car / "car_b_lod_b.kn5", [], paint, model)
+    (car / "skins/team_blue").mkdir()
+    (car / "skins/team_blue/paint.dds").write_bytes(dds_mipmaps(Image.new("RGB", (4, 4), "blue"), smallest=1))
     car_ui = Path(AC, "content/cars/car_b/ui")
     car_ui.mkdir()
     (car_ui / "ui_car.json").write_text('{"name":"Touring car B"}', encoding="utf-8")
@@ -554,6 +562,9 @@ def stand_ins():
     # Ordinary page tests start with a working patch; installation warnings supply their own local-status responses.
     server.feedback._call = feedback_service
     def multiplayer_service(path="next", fields=None):
+        if path == "appearance":
+            return {"race_id": "one", "cars": [{"slot": 0, "model": "car_b", "skin": ""},
+                                                {"slot": 1, "model": "car_b", "skin": "team_blue"}]}
         if path == "live":
             return {"state": "idle", "cars": []}
         if path == "track/delta/1":

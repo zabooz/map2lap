@@ -362,8 +362,10 @@ def walk_meshes(node):
     return out
 
 
-def read(path):
-    r = Reader(open(path, "rb").read())
+def read(path, *, bind_pose=False):
+    """Read the model at path. bind_pose also reads skinned car parts as static bind-pose geometry."""
+    with open(path, "rb") as source:
+        r = Reader(source.read())
     assert r.raw(6) == b"sc6969", "not a kn5"
     version = r.take("<i")
     extra = r.take("<i") if version > 5 else None
@@ -383,16 +385,22 @@ def read(path):
         n = Node(cls, name, active)
         if cls == 1:
             n.matrix = r.take("<16f")
-        elif cls == 2:
+        elif cls == 2 or (bind_pose and cls == 3):
             n.cast_shadows, n.visible, n.transparent = r.take("<B"), r.take("<B"), r.take("<B")
+            if cls == 3:
+                for _ in range(r.take("<i")):
+                    r.string()
+                    r.raw(64)
             nv = r.take("<i")
-            n.vertices = np.frombuffer(r.raw(nv * VERTEX.itemsize), VERTEX)
+            stride = VERTEX.itemsize + (32 if cls == 3 else 0)  # Four bone weights and indices.
+            n.vertices = np.ndarray(nv, VERTEX, buffer=r.raw(nv * stride), strides=(stride,))
             ni = r.take("<i")
             n.indices = np.frombuffer(r.raw(ni * 2), "<u2")
             n.material, n.layer = r.take("<i"), r.take("<i")
             n.lod_in, n.lod_out = r.take("<f"), r.take("<f")
-            n.bs_center, n.bs_radius = r.take("<3f"), r.take("<f")
-            n.renderable = r.take("<B")
+            if cls == 2:
+                n.bs_center, n.bs_radius = r.take("<3f"), r.take("<f")
+                n.renderable = r.take("<B")
         else:
             raise ValueError(f"node class {cls} ({name}) not supported")
         for _ in range(nchildren):

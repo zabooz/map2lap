@@ -10,6 +10,7 @@ Editor data, library and road-tool HTTP handlers live in server_editor.py, serve
 
     .venv\\Scripts\\python.exe server.py
 """
+import configparser
 import json
 import gzip
 import math
@@ -42,7 +43,7 @@ import plancache  # noqa: E402  (the engine's: generator put it on the path)
 from app import (acplugin, ailanejobs, builtroad, csp, debugapp, feedback, mapcache, materiallibrary, objectlibrary, modeldata, mytracks, railbridges, roadbend, roadnet, roadregion, roadseparation, settings, sidewalkcuts, system, trackband, trackcode, trackcopy, trackedits, trackheights, trackkerbs, tracknative, trackstitch, tracksource, tracksurfaces,  # noqa: E402
                  trackdetail, trackinspect, trackpaint, trackview, updater, version, weather)
 from app.paths import ROOT, SRC  # noqa: E402
-from app import multiplayer, official, raceview, sitefeed  # noqa: E402
+from app import multiplayer, official, racecarassets, raceview, sitefeed  # noqa: E402
 from app import lobby, lobbydigest, lobbyfresh  # noqa: E402
 from server_editor import EditorHandlers, IMAGE_TYPES  # noqa: E402
 from server_library import LibraryHandlers, MATERIAL_UPLOADS  # noqa: E402
@@ -1532,6 +1533,8 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                 body = self._body()
                 if not isinstance(body, dict):
                     raise ValueError()
+            if action == "appearance":
+                return self._send(200, multiplayer.request(action), headers=headers)
             feed.want()
             ac = Path(settings.ac_path() or "")
             if action == "join":
@@ -1624,6 +1627,17 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             return self._lobby("view", route[1])
         if self.path == "/api/multiplayer":
             return self._multiplayer("next")
+        if self.path == "/api/multiplayer/appearance":
+            return self._multiplayer("appearance")
+        if self.path.startswith(racecarassets.PREFIX):
+            if (self.headers.get("Host") or "").rsplit(":", 1)[0] not in LOCAL_HOSTS:
+                return self._send(403, {"error": "Open the Multiplayer tab in Map2Lap."})
+            try:
+                body, mime = racecarassets.serve(settings.ac_path(), self.path)
+                cache = "no-cache" if mime == "application/json" else "private, max-age=31536000, immutable"
+                return self._send(200, body, mime, headers={"Cache-Control": cache})
+            except (ValueError, KeyError, OSError, TypeError, struct.error, configparser.Error, AssertionError):
+                return self._send(404, {"error": "The installed car appearance is unavailable."})
         if match := RACE_TRACK_PATH.fullmatch(self.path) or RACE_TREES_PATH.fullmatch(self.path):
             read = raceview.asset if match.re is RACE_TRACK_PATH else raceview.trees
             try:
