@@ -75,6 +75,34 @@ class PlayAtAnHourTest(unittest.TestCase):
         mytracks.save(track, {"kind": "circuit", "title": "My Brands Hatch"})
         self.assertFalse(server.kunostracks.listing(self.ac))
 
+    def test_kunos_modes_follow_layout_spawns_and_its_own_ai_line(self):
+        track = self.ac / "content/tracks/ks_brands_hatch"
+        for layout in ("gp", "indy"):
+            (track / layout / "data").mkdir(parents=True)
+            (track / layout / "data/surfaces.ini").touch()
+            ui = track / "ui" / layout
+            ui.mkdir(parents=True)
+            (ui / "ui_track.json").write_text('{"pitboxes": 24}')
+            (track / f"models_{layout}.ini").write_text(f"[MODEL_0]\nFILE={layout}.kn5")
+            root = obj_to_kn5.empty("root", (0, 0, 0), (0, 0, 1))
+            names = ["AC_TIME_0_L", "AC_TIME_0_R", "AC_HOTLAP_START_0"]
+            if layout == "indy":
+                names += ["AC_START_0", "AC_START_1", "AC_START_2"]
+            for name in names:
+                point = obj_to_kn5.empty(name, (0, 0, 0), (0, 0, 1))
+                point.children.append(obj_to_kn5.empty("child", (0, 0, 0), (0, 0, 1)))
+                root.children.append(point)
+            kn5.write(track / f"{layout}.kn5", [], [], root)
+        options = server.kunostracks.play_options
+        self.assertEqual(options(self.ac, track.name, "gp")["sessions"], ["practice", "hotlap"])
+        self.assertEqual(options(self.ac, track.name, "indy")["max_opponents"], 0)
+        ai = track / "indy/ai"
+        ai.mkdir()
+        (ai / "fast_lane.ai").write_bytes(b"installed line")
+        self.assertEqual(options(self.ac, track.name, "indy")["max_opponents"], 2)
+        self.assertEqual((400, False), self.started(name=track.name, stock_layout="gp", session="race", laps=2))
+        self.assertEqual((400, False), self.started(name=track.name, stock_layout="indy", session="race", laps=2, ai={"opponents": 3}))
+
     def test_global_effects_switch_disables_script_and_helper_but_keeps_native_weather(self):
         for enabled in (True, False, True):
             self.assertEqual((200, True), self.started(10, {'kind': 'rain'}, weather_effects=enabled))

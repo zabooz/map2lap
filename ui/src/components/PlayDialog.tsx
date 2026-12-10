@@ -15,13 +15,14 @@ const TABS = [["session", "Session"], ["air", "Air and road"]] as const;
 const MODES: Record<SessionMode, string> = {practice: "Practice", hotlap: "Hotlap", race: "Race"};
 
 /** Configure one drive while the Editor may be saving its track. */
-export function PlayDialog({name, timedMode, initialClock, initialWeather, saving, saveFailed, onStart, onCancel}: {
-  name: string; timedMode?: TimedMode; initialClock?: number; initialWeather: WeatherOptions; saving: boolean; saveFailed: boolean;
+export function PlayDialog({name, layout, timedMode, initialClock, initialWeather, saving, saveFailed, onStart, onCancel}: {
+  name: string; layout?: string; timedMode?: TimedMode; initialClock?: number; initialWeather: WeatherOptions; saving: boolean; saveFailed: boolean;
   onStart: (session: PlaySession) => Promise<{ok?: boolean; error?: string; lane?: "manual" | "failed"; token?: string}>; onCancel: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [cars, setCars] = useState<Cars | null>(null);
   const [car, setCar] = useState("");
+  const [stockSessions, setStockSessions] = useState<SessionMode[]>(["practice"]);
   const [sessionMode, setSessionMode] = useState<SessionMode>("practice");
   const [tab, setTab] = useState<(typeof TABS)[number][0]>("session");
   const [laps, setLaps] = useState(LAP_OPTIONS[0]);
@@ -42,16 +43,19 @@ export function PlayDialog({name, timedMode, initialClock, initialWeather, savin
   useEffect(() => {
     if (saving) return;
     let alive = true;
-    void get<{max_opponents: number; grip: GripOptions}>(`/api/play/options?name=${encodeURIComponent(name)}`).then(result => {
+    const query = new URLSearchParams({name});
+    if (layout !== undefined) query.set("layout", layout);
+    void get<{max_opponents: number; grip: GripOptions; sessions?: SessionMode[]}>(`/api/play/options?${query}`).then(result => {
       if (!alive) return;
       setGripOptions(result?.grip ?? null);
+      if (layout !== undefined) setStockSessions(result?.sessions ?? ["practice"]);
       const limit = result?.max_opponents;
       setGridError(typeof limit !== "number");
       setMaxOpponents(limit ?? null);
       setAi(value => ({...value, opponents: Math.min(value.opponents, limit ?? 0)}));
     });
     return () => { alive = false; };
-  }, [name, saving]);
+  }, [name, layout, saving]);
   useEffect(() => {
     let alive = true;
     Promise.all([get<Cars>("/api/cars"), get<{car: string | null}>("/api/settings")]).then(([available, settings]) => {
@@ -77,19 +81,19 @@ export function PlayDialog({name, timedMode, initialClock, initialWeather, savin
   const [phase, setPhase] = useState("");
   const [answer, setAnswer] = useState<{error?: string; lane?: "manual" | "failed"; token?: string}>({});
   useEffect(() => {
-    if (!busy || !race || !ai.opponents) return;
+    if (!busy || !race || !ai.opponents || layout !== undefined) return;
     let active = true;
     const timer = setInterval(async () => {
       const progress = await get<{phase?: string}>(`/api/editor/${encodeURIComponent(name)}/ai-line/progress`);
       if (active && progress?.phase) setPhase(progress.phase);
     }, 250);
     return () => { active = false; clearInterval(timer); };
-  }, [busy, name, race, ai.opponents]);
+  }, [busy, name, race, ai.opponents, layout]);
   const start = async (overrides: Partial<NonNullable<PlaySession["ai"]>> = {}) => {
     if (busy || saving || saveFailed || !cars || waitingForGrid) return;
     setBusy(true);
     const grid = {...ai, ...overrides};
-    setPhase(race && grid.opponents ? "Checking AI line inputs …" : "Starting …");
+    setPhase(race && grid.opponents && layout === undefined ? "Checking AI line inputs …" : "Starting …");
     const result = await onStart({car, ...(minutes === null ? {} : {clock: minutes / 60}), weather, session: mode,
       ...(grip ? {grip} : {}), ...(race ? {laps: timedMode === "route" ? 1 : laps, ai: grid} : {})});
     setBusy(false);
@@ -114,8 +118,8 @@ export function PlayDialog({name, timedMode, initialClock, initialWeather, savin
           <section className={styles.section} aria-label="Drive">
             <h3>Drive</h3>
             {timedMode && <label className={styles.field}>Session
-              <select aria-label="Session" value={mode} onChange={e => setSessionMode(e.target.value as SessionMode)}>
-                {Object.entries(MODES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              <select aria-label="Session" value={mode} disabled={layout !== undefined && stockSessions.length === 1} onChange={e => setSessionMode(e.target.value as SessionMode)}>
+                {(layout === undefined ? Object.keys(MODES) as SessionMode[] : stockSessions).map(value => <option key={value} value={value}>{MODES[value]}</option>)}
               </select>
             </label>}
             {race && timedMode === "circuit" && <label className={styles.field}>Laps

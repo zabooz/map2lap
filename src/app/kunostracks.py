@@ -1,11 +1,13 @@
-"""Installed Kunos tracks and layouts for self-hosted AC lobbies."""
+"""Installed Kunos layouts and their offline and lobby sessions."""
 import configparser
 from functools import lru_cache
 import json
 from pathlib import Path
 import shutil
+import struct
 
 from app import lobbyfresh, mytracks
+from track import kn5, route_race
 
 # AC also loads mods from content/tracks, including extra layouts inside original track folders.
 # The stock folder and layout pair identifies the base-game or DLC content on both PCs.
@@ -36,18 +38,26 @@ def _models(path, mtime_ns, size):
     """Static KN5 names in the model list at path, cached until its mtime_ns or size changes."""
     ini = configparser.ConfigParser(interpolation=None, strict=False)
     ini.read_string(path.read_text(encoding="utf-8-sig"))
-    return tuple(ini[section]["FILE"] for section in ini.sections() if section.startswith("MODEL_"))
+    names = tuple(ini[section]["FILE"] for section in ini.sections() if section.startswith("MODEL_"))
+    if any(Path(name).name != name for name in names):
+        raise ValueError("Invalid layout model filename")
+    return names
+
+
+def _layout_models(folder, layout):
+    """Static model names loaded by AC for the selected layout."""
+    manifest = folder / models_name(layout)
+    if not layout and not manifest.is_file():
+        return (f"{folder.name}.kn5",)
+    stat = manifest.stat()
+    return _models(manifest, stat.st_mtime_ns, stat.st_size)
 
 
 def _installed_models(folder, layout):
     """Whether folder contains the static geometry of layout. Optional dynamic objects may be absent."""
-    manifest = folder / models_name(layout)
-    if not manifest.is_file():
-        return not layout and (folder / f"{folder.name}.kn5").is_file()
     try:
-        stat = manifest.stat()
-        names = _models(manifest, stat.st_mtime_ns, stat.st_size)
-        return bool(names) and all(Path(name).name == name and (folder / name).is_file() for name in names)
+        names = _layout_models(folder, layout)
+        return bool(names) and all((folder / name).is_file() for name in names)
     except (OSError, KeyError, ValueError, configparser.Error):
         return False
 
@@ -92,6 +102,46 @@ def listing(ac):
     """The installed stock layouts in ac, in the order shown by the lobby track picker."""
     tracks = (entry(ac, name, layout) for name, layouts in LAYOUTS.items() for layout in layouts)
     return sorted((t for t in tracks if t), key=lambda t: t["title"].casefold())
+
+
+@lru_cache(maxsize=256)
+def _session_nodes(path, mtime_ns, size):
+    """Grid, Hotlap and timing node names in one installed model revision."""
+    names = kn5.scan(path, node_names=True)["node_names"]
+    return frozenset(n for n in names if n.startswith(("AC_START_", "AC_HOTLAP_", "AC_TIME_", "AC_AB_")))
+
+
+def play_options(ac, name, layout):
+    """Offline session modes and opponent slots from the selected layout's models and AI line."""
+    track = entry(ac, name, layout)
+    if not track:
+        return None
+    folder = Path(ac, "content/tracks", name)
+    try:
+        models = _layout_models(folder, layout)
+    except (OSError, KeyError, ValueError, configparser.Error):
+        return None
+    nodes = set()
+    for model in models:
+        path = folder / model
+        try:
+            stat = path.stat()
+            nodes.update(_session_nodes(path, stat.st_mtime_ns, stat.st_size))
+        except (OSError, ValueError, struct.error, AssertionError):
+            continue
+    grid = 0
+    while f"AC_START_{grid}" in nodes:
+        grid += 1
+    timed = route_race.has_gates(nodes) if track["kind"] == "route" else {"AC_TIME_0_L", "AC_TIME_0_R"} <= nodes
+    sessions = ["practice"]
+    if timed and "AC_HOTLAP_START_0" in nodes:
+        sessions.append("hotlap")
+    if timed and grid:
+        sessions.append("race")
+    slots = min(grid, track["pitboxes"] or grid)
+    line = folder / layout / "ai/fast_lane.ai"
+    limit = max(0, slots - 1) if "race" in sessions and line.is_file() else 0
+    return {"sessions": sessions, "kind": track["kind"], "max_opponents": limit}
 
 
 def map_image(ac, name, layout):

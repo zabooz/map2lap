@@ -502,7 +502,7 @@ def _opponent_limit(track_dir):
         return 0
 
 
-def _race_ai(ai, track_dir, installed):
+def _race_ai(ai, track_dir, installed, *, limit=None):
     """Validate a Race's opponent count, common strength, aggression and optional car."""
     # Aggression 50 by default: at 0 opponents held back from the car ahead and rarely overtook (2026-11-25).
     if ai is None:
@@ -511,7 +511,8 @@ def _race_ai(ai, track_dir, installed):
         raise ValueError("Invalid AI settings")
     opponents, strength, aggression, car = (ai.get(key, default) for key, default in
                                             (("opponents", 0), ("strength", 95), ("aggression", 50), ("car", "")))
-    limit = _opponent_limit(track_dir)
+    if limit is None:
+        limit = _opponent_limit(track_dir)
     if type(opponents) is not int or not 0 <= opponents <= limit:
         raise ValueError(f"Choose up to {limit} AI opponents" if limit else "This track has no AI grid and line")
     # Content Manager's standard Quick Drive ranges. Per-car aggression is written as a percentage.
@@ -1073,7 +1074,7 @@ def _launch_play(ac, track_file, race_file, ini, selected_weather, effects, *, t
         with lock:
             if error := _play_blocker():
                 return 409, {"error": error}
-            if ini.getint("RACE", "CARS") > 1 and ini.getint("SESSION_0", "TYPE") == 3:
+            if not stock and ini.getint("RACE", "CARS") > 1 and ini.getint("SESSION_0", "TYPE") == 3:
                 try:
                     with trackcopy.alone():
                         if route_race.ac_running():
@@ -1083,7 +1084,7 @@ def _launch_play(ac, track_file, race_file, ini, selected_weather, effects, *, t
                     return 409, {"error": "Wait for the current Editor save before racing"}
                 except OSError as error:
                     return 409, {"error": f"Could not prepare retired AI parking: {error}"}
-            if ini.getint("SESSION_0", "TYPE") == 3:
+            if not stock and ini.getint("SESSION_0", "TYPE") == 3:
                 try:
                     acplugin.install(ac)
                 except (OSError, UnicodeError) as error:
@@ -1138,18 +1139,19 @@ def play(name, clock=None, weather_options=None, car=None, *, session=None, laps
     track_dir = os.path.join(ac, "content", "tracks", name)
     track_file = os.path.join(track_dir, name + ".kn5")
     stock = stock_layout is not None or (name in kunostracks.LAYOUTS and not Path(track_dir, mytracks.FILE).is_file())
+    if session is None:
+        session = "practice" if laps is None else "race"
     if stock:
-        if not kunostracks.entry(ac, name, stock_layout or ""):
+        options = kunostracks.play_options(ac, name, stock_layout or "")
+        if options is None:
             return 404, {"error": "This Kunos track or layout is not installed"}
-        if session not in (None, "practice") or laps is not None or ai is not None or record:
-            return 400, {"error": "Choose Practice for this Kunos track"}
+        if session not in options["sessions"] or record:
+            return 400, {"error": "This session is unavailable for the selected Kunos layout"}
         selected_weather = selected_weather or weather.parse({})
     elif not os.path.exists(track_file):
         return 404, {"error": "This track has no track file (build it again)"}
-    circuit = not stock and mytracks.is_circuit(track_dir)
-    timed_route = not stock and not circuit and _has_ab_timing(track_file)
-    if session is None:
-        session = "practice" if laps is None else "race"
+    circuit = options["kind"] == "circuit" if stock else mytracks.is_circuit(track_dir)
+    timed_route = not circuit and (stock or _has_ab_timing(track_file))
     if session not in ("practice", "hotlap", "race"):
         return 400, {"error": "Choose Practice, Hotlap or Race"}
     if session != "race" and (laps is not None or ai is not None):
@@ -1168,7 +1170,7 @@ def play(name, clock=None, weather_options=None, car=None, *, session=None, laps
         if not circuit and not (timed_route and laps == 1):
             return 400, {"error": "Race requires a Circuit or one run on a Route with start and finish timing"}
         try:
-            ai = _race_ai(ai, track_dir, installed)
+            ai = _race_ai(ai, track_dir, installed, limit=options["max_opponents"] if stock else None)
         except ValueError as error:
             return 400, {"error": str(error)}
     with lock:
@@ -1230,7 +1232,7 @@ def play(name, clock=None, weather_options=None, car=None, *, session=None, laps
         except (OSError, ValueError) as error:
             return 400, {"error": str(error)}
     ini.remove_section("MAP2LAP_AI")
-    if session == "race":
+    if session == "race" and not stock:
         ini["MAP2LAP_AI"] = acplugin.AI_SPACING  # opponents race closer (map2lap.dll, race sessions only)
     if clock is not None:
         if not ini.has_section("LIGHTING"):
@@ -1248,10 +1250,10 @@ def play(name, clock=None, weather_options=None, car=None, *, session=None, laps
     ini['LIGHTING']['__MAP2LAP_WEATHER_EFFECTS'] = str(int(effects))
 
     def launch():
-        return _launch_play(ac, track_file, race_file, ini, selected_weather, effects, timed=circuit or timed_route,
+        return _launch_play(ac, track_file, race_file, ini, selected_weather, effects, timed=not stock and (circuit or timed_route),
                             record=record, stock=stock)
 
-    if session == "race" and ai[0]:
+    if not stock and session == "race" and ai[0]:
         return ailanejobs.race(Path(track_file), circuit, lane_choice, launch)
     return launch()
 
@@ -1790,9 +1792,16 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             last = last_car()
             self._send(200, {"cars": cars(), "last": car_name(last) if last else None})
         elif urlsplit(self.path).path == "/api/play/options":
-            name = generator.slug(parse_qs(urlsplit(self.path).query).get("name", [""])[0])
-            track = os.path.join(settings.ac_path(), "content", "tracks", name)
-            self._send(200, {"max_opponents": _opponent_limit(track), "grip": weather.grip_options(race_ini())})
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+            name = query.get("name", [""])[0]
+            if "layout" in query:
+                options = kunostracks.play_options(settings.ac_path(), name, query["layout"][0])
+                if options is None:
+                    return self._send(404, {"error": "This Kunos track or layout is not installed"})
+            else:
+                track = Path(settings.ac_path(), "content/tracks", generator.slug(name))
+                options = {"max_opponents": _opponent_limit(track)}
+            self._send(200, {**options, "grip": weather.grip_options(race_ini())})
         elif self.path in ("/api/update", "/api/update?fresh=1"):   # (a newer Map2Lap on GitHub: the page links it)
             rel = version.latest(fresh=self.path.endswith("fresh=1"))
             newer = bool(rel) and version.key(rel["version"]) > version.key(version.VERSION)
@@ -2107,7 +2116,8 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                 if not isinstance(name, str) or name not in kunostracks.LAYOUTS or not isinstance(layout, str):
                     return self._send(400, {"error": "Choose an installed Kunos track and layout"})
                 self._send(*play(name, body.get("clock"), body.get("weather"), body.get("car"),
-                                 session="practice", grip=body.get("grip"), stock_layout=layout))
+                                 session=body.get("session"), laps=body.get("laps"), ai=body.get("ai"),
+                                 grip=body.get("grip"), stock_layout=layout))
             elif self.path == "/api/play":
                 if body.get("hotlap", False) is not False:
                     self._send(400, {"error": "Choose the session with the session field"})

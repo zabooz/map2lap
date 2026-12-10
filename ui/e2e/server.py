@@ -493,7 +493,11 @@ def fill():
     make_track("gamma", "Gamma Old", files=False, built=now - 120, track_version="0.0.1", north=42.91)
     brands = Path(AC, "content/tracks/ks_brands_hatch")
     brands.mkdir()
-    (brands / "ks_brands_hatch.kn5").touch()
+    nodes = [kn5.Node(1, name, 1, matrix=IDENTITY) for name in
+             ("AC_START_0", "AC_START_1", "AC_START_2", "AC_HOTLAP_START_0", "AC_TIME_0_L", "AC_TIME_0_R")]
+    kn5.write(brands / "ks_brands_hatch.kn5", [], [], kn5.Node(1, "root", 1, matrix=IDENTITY, children=nodes))
+    (brands / "indy/ai").mkdir(parents=True)
+    (brands / "indy/ai/fast_lane.ai").write_bytes(b"fixture lane")
     for layout in ("gp", "indy"):
         (brands / layout / "data").mkdir(parents=True)
         (brands / layout / "data/surfaces.ini").touch()
@@ -767,7 +771,7 @@ def stand_ins():
             if not race.exists():
                 race.parent.mkdir(exist_ok=True)
                 race.write_text("[RACE]\nMODEL=car_a\n")
-            return real_play(name, clock, weather_options, car, session=session, grip=grip, stock_layout=stock_layout)
+            return real_play(name, clock, weather_options, car, session=session, laps=laps, ai=ai, grip=grip, stock_layout=stock_layout)
         calls.append(["play", name] if laps is None else ["play", name, laps])
         if record:
             return real_play(name, clock, weather_options, car, session=session, record=True)
@@ -785,6 +789,7 @@ def stand_ins():
             calls.append(["race weather",ini["LIGHTING"]["__CM_WEATHER_TYPE"],ini["LIGHTING"]["__MAP2LAP_SEASON"],
                           Path(AC, "extension/weather-controllers/map2lap/controller.lua").is_file()])
         else:
+            calls.append(["offline session", ini["SESSION_0"]["TYPE"], ini["RACE"]["CARS"], ini["SESSION_0"].get("LAPS")])
             calls.append(["offline layout", ini["RACE"]["TRACK"], ini["RACE"]["CONFIG_TRACK"]])
     system.start_ac = start_ac
     calculate = server.ailanejobs.compute

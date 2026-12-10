@@ -101,13 +101,15 @@ def _materials(r):
     return materials
 
 
-def scan(path, *, point_offsets=False):
+def scan(path, *, point_offsets=False, node_names=False):
     """Where everything lies in the kn5 at path, without loading its textures and meshes (a long track's kn5: 9.9 GB):
     {"textures": [(name, offset, size)], "materials": [Material], "meshes": [{name, material, offset, vertices, indices,
     lod_in, lod_out, center, radius, renderable}], "points": {name: matrix}}. A mesh's offset is its vertices', its
     index count (int32) and indices follow them. Points: the nodes with a matrix and no children (AC_START_0, ...).
-    With point_offsets, also return the byte offsets of point names, after their length fields."""
+    With point_offsets, also return the byte offsets of point names, after their length fields.
+    With node_names, include names of parent nodes too (Kunos grid dummies often have children)."""
     textures, meshes, points, offsets = [], [], {}, {}
+    names = set() if node_names else None
     with open(path, "rb") as f:
         r = FileReader(f)
         assert f.read(6) == b"sc6969", "not a kn5"
@@ -124,6 +126,8 @@ def scan(path, *, point_offsets=False):
             cls = r.take("<i")
             name_at = f.tell() + 4 if cls == 1 and point_offsets else None
             name = r.string()
+            if names is not None:
+                names.add(name)
             nchildren = r.take("<i")
             active = r.take("<B")
             if cls == 1:
@@ -153,6 +157,8 @@ def scan(path, *, point_offsets=False):
                 node()
         node()
     result = {"textures": textures, "materials": materials, "meshes": meshes, "points": points}
+    if names is not None:
+        result["node_names"] = names
     if point_offsets:
         result["point_offsets"] = offsets
     return result

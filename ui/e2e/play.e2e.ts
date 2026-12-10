@@ -103,3 +103,27 @@ test("Play asks before using a manual line or starting a failed Race solo", asyn
   }
   expect(grid).toEqual([1, 1, 0, 1, 1, 1, 1]);
 });
+
+
+for (const mode of ["hotlap", "race"]) {
+  test(`Kunos Play starts the selected ${mode} session on Indy`, async ({page, backend}) => {
+    await page.goto("/");
+    await page.getByTestId("nav-my-tracks").click();
+    await page.getByRole("button", {name: "Kunos", exact: true}).click();
+    await page.getByRole("button", {name: "Brands Hatch - Indy", exact: true}).click();
+    await page.locator("#actions").getByRole("button", {name: "▶ Play"}).click();
+    const dialog = page.getByRole("dialog", {name: "Play"});
+    const session = dialog.getByRole("combobox", {name: "Session", exact: true});
+    await expect(session.getByRole("option")).toHaveText(["Practice", "Hotlap", "Race"], {timeout: 3000});
+    await session.selectOption(mode);
+    if (mode === "race") {
+      const opponents = dialog.getByLabel("Opponents", {exact: true});
+      await expect(opponents.getByRole("option")).toHaveCount(3);
+      await opponents.selectOption("2");
+      await dialog.getByLabel("Laps", {exact: true}).selectOption("4");
+    }
+    await startDriving(page);
+    await expect.poll(backend.calls).toContainEqual(mode === "race"
+      ? ["offline session", "3", "3", "4"] : ["offline session", "4", "1", null]);
+  });
+}

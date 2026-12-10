@@ -351,7 +351,7 @@ export function App() {
                         disabled={busy || !acOk || !picked?.kn5_bytes} onClick={editPickedTrack}>Edit</button>
               )}
               {kunos && <button type="button" className={styles.playAct} title={playTitle(layout?.kind)}
-                disabled={busy || starting || !acOk || !layout} onClick={() => { if (layout) choose(layout); }}>
+                disabled={busy || starting || !acOk || !layout} onClick={() => { if (layout) choose(layout, layout.kind); }}>
                 {starting ? "Starting …" : "▶ Play"}</button>}
               {mine && group === "built" && (
                 <button className={styles.playAct} title={playTitle(picked?.kind)} onClick={() => { if (picked) void startPlay(picked.name, picked.kind, picked.ab_timing); }}

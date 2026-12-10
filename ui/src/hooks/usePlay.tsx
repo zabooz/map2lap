@@ -37,6 +37,6 @@ export function usePlay() {
   };
 
   return {starting, choose, choosing: !!asking,
-    dialog: asking && <PlayDialog name={asking.name} timedMode={asking.timedMode} initialClock={asking.clock} initialWeather={asking.weather} saving={asking.saving}
+    dialog: asking && <PlayDialog name={asking.name} layout={asking.layout} timedMode={asking.timedMode} initialClock={asking.clock} initialWeather={asking.weather} saving={asking.saving}
       saveFailed={asking.saveFailed} onStart={start} onCancel={() => setAsking(null)} />};
 }

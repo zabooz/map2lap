@@ -91,7 +91,10 @@ from the Map2Lap site's `GET /api/tracks`, which lists only what the admin activ
 
 My tracks → Kunos lists the locally installed base-game and DLC layouts through `kunostracks.listing`.
 The selected layout supplies its length, location and pit count from Kunos metadata. Its map comes from the
-layout’s own `map.png`, with its launcher outline as a fallback. Play opens a practice session for that layout.
+layout’s own `map.png`, with its launcher outline as a fallback. Offline Play offers Practice on each layout.
+The selected models’ timing gates, Hotlap spawn and numbered race starts determine whether Hotlap and Race
+are available. A–B races use one run. AI opponents use the layout’s installed fast lane, with one grid place
+reserved for the player and the field limited to the available pit boxes.
 The session backup restores the previous AC settings and removes any temporary precipitation script when AC closes.
 
 ## Parallel (`track/parallel.py`)
