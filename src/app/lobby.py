@@ -15,7 +15,7 @@ import threading
 import time
 import urllib.request
 
-from app import acserver, feedback, lobbydigest, lobbyfresh, mytracks, relaytunnel, version
+from app import acserver, feedback, lobbydigest, lobbyfresh, mytracks, relaytunnel, version, weather
 from app.multiplayer import Refused, _open
 from app.paths import ROOT
 
@@ -122,8 +122,7 @@ class Hosting:
             setup = {"track": track_dir.name, "car": options["car"], "slots": slots,
                      "laps": options.get("laps") if kind == "circuit" else None, "sun_angle": options["sun_angle"],
                      "ambient": conditions["airTemperature"], "road": conditions["roadTemperature"],
-                     "graphics": "3_clear" if (conditions["kind"], conditions["intensity"]) == ("dry", "light")
-                     else "7_heavy_clouds"}
+                     "graphics": weather.online_name(conditions)}
             body = {"track": track_dir.name, "car": options["car"], "code": entry["code"], "checksum": None,
                     "version": current["version"], "overture": current["overture"], "osm": current["osm"],
                     "title": entry.get("title") or track_dir.name, "kind": kind, "length_m": entry.get("length_m"),

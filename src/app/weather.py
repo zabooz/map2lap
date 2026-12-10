@@ -111,6 +111,21 @@ def weather_type(options):
     return TYPES[options['kind']][LEVELS.index(options['intensity'])]
 
 
+def online_name(options):
+    """The weather name a race server sends for validated weather settings. Online, CSP loads no weather controller
+    ("fallback mode" in its log) and ignores __CM_WEATHER_TYPE: it guesses its type from words in this name, without
+    a content/weather folder of that name. The m2l_ names give weather_type's types (measured in AC, CSP 0.2.11,
+    2026-12-10). A name with "fog" turns rain or snow into fog, so fog is dry weather's only. Pure."""
+    kind, level = options['kind'], LEVELS.index(options['intensity'])
+    if kind == 'rain':
+        return ('m2l_light_rain', 'm2l_rain', 'm2l_heavy_thunderstorm')[level]
+    if kind == 'snow':
+        return ('m2l_light_snow', 'm2l_snow', 'm2l_heavy_snow')[level]
+    if options['fog']:
+        return '1_heavy_fog' if options['intensity'] == 'heavy' else '2_light_fog'
+    return ('3_clear', '6_mid_clouds', '7_heavy_clouds')[level]
+
+
 def scenery_options(ini, options=None):
     """Use the Editor's options, or preserve My tracks' existing session season and native snow. Pure."""
     if options is not None:

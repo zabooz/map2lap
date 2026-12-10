@@ -85,3 +85,10 @@ Play: off removes only Map2Lap's owned effect include and skips its snow helper,
 time, temperatures and seasons still reach the session; unrelated track scripts and global CSP settings stay intact.
 With the switch on, the controller keeps water/wetness at zero for the visual effects. With it off, native CSP rain/surface
 conditions pass through. Air and road temperatures are ordinary AC session conditions.
+
+Online (official races and lobbies) CSP loads no weather controller ("fallback mode" in its log) and ignores the
+race.ini's weather type: it guesses the type from words in the weather name the race server sends.
+`weather.online_name` gives the names (`m2l_heavy_snow`, `m2l_light_rain`, ...) that yield the offline types; the
+Rust race server sends the same. CSP then draws rain or snow, sky and clouds from that type, and the track script
+follows it. Fog mixes with rain or snow offline only: a name with "fog" replaces them, so online they stay and the
+fog goes.

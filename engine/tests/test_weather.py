@@ -37,6 +37,19 @@ class WeatherTest(unittest.TestCase):
                 with self.subTest(kind=kind, intensity=intensity):
                     self.assertEqual(weather.weather_type(self.options(kind=kind, intensity=intensity)), expected)
 
+    def test_the_online_weather_name_gives_csp_the_offline_type(self):
+        # CSP's type online, read in AC's CSP log (CSP 0.2.11, build 3465, 2026-12-10)
+        cases = [('rain', 'light', False, 'm2l_light_rain'), ('rain', 'medium', False, 'm2l_rain'),
+                 ('rain', 'heavy', False, 'm2l_heavy_thunderstorm'), ('snow', 'light', False, 'm2l_light_snow'),
+                 ('snow', 'medium', False, 'm2l_snow'), ('snow', 'heavy', False, 'm2l_heavy_snow'),
+                 ('snow', 'heavy', True, 'm2l_heavy_snow'), ('rain', 'light', True, 'm2l_light_rain'),
+                 ('dry', 'light', False, '3_clear'), ('dry', 'medium', False, '6_mid_clouds'),
+                 ('dry', 'heavy', False, '7_heavy_clouds'), ('dry', 'heavy', True, '1_heavy_fog'),
+                 ('dry', 'light', True, '2_light_fog')]
+        for kind, intensity, fog, name in cases:
+            options = self.options(kind=kind, intensity=intensity, fog=fog)
+            self.assertEqual(weather.online_name(options), name, (kind, intensity, fog))
+
     def test_invalid_values_are_rejected_before_a_session_is_changed(self):
         for field, values in {'kind': ['storm', 1], 'intensity': ['extreme', None],
                               'windDirection': [-2, 361, float('nan'), True],

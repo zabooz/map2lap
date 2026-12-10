@@ -145,6 +145,11 @@ class Hosting(unittest.TestCase):
         self.assertEqual((state["phase"], state["lobby"], state["reachable"]), ("waiting", "L1", False))
         self.assertNotIn("ports", state)
 
+    def test_acserver_sends_the_weather_name_csp_reads_rain_or_snow_from(self):
+        self.open(weather={**WEATHER, "kind": "snow", "intensity": "heavy", "season": "winter"})
+        (server,) = Server.instances
+        self.assertEqual(server.starts[0][1]["graphics"], "m2l_heavy_snow")
+
     def test_acserver_runs_on_the_relays_lobby_port_and_the_host_drives_there(self):
         self.open()
         (tunnel,) = Tunnel.instances

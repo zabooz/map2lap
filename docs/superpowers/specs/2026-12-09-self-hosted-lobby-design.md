@@ -262,8 +262,8 @@ Python server with the installation key, like the race calls.
 1. **Windows vs Linux** (deferred by the user 2026-12-09: the work goes on with what can be done on Linux): build
    `guillaumes_daluis` on Windows at the same commit, compare the driving checksum with Linux's. If it differs: find
    the step and make it OS-independent (the Rust module's math is the suspect); separate lobbies per OS only meanwhile.
-2. **acServer weather**: Kunos' server sends its own weather packet (`0x78`: graphics, temperatures, wind). Does it
-   override the conditions the joiner's `race.ini` sets (and Map2Lap's weather effects)?
+2. ~~acServer weather~~ answered (2026-12-10): yes; online CSP takes its weather type only from the packet's
+   weather name (`weather.online_name`, [editor-weather.md](../../editor-weather.md)).
 3. **Time of day**: acServer takes any `SUN_ANGLE` (tested); whether AC shows night from it needs a drive.
 4. ~~Slots vs start places~~ answered: acServer does not check; the app limits `MAX_CLIENTS`.
 5. ~~UPnP library~~ answered: our own, standard library only.
