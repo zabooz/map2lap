@@ -20,6 +20,25 @@ def tagged(lines, classes, records, tags):
 
 
 class JoinTest(unittest.TestCase):
+    def test_general_sidewalk_evidence_is_from_the_exact_source_way(self):
+        import sidewalktags
+        f = features([[(0, 0), (100, 0)]] * 3, ["residential"] * 3)
+        f.attrs["src_record"] = np.array(["w1000014111@1", "w5103394@17", "r1000014111@1"])
+        # Older cached cells can carry a neighbouring same-name way's general tag.
+        f.attrs["osm_sidewalk"] = np.array(["", "both", "left"])
+        sidewalktags.join(f)
+        self.assertEqual(list(f.attrs["osm_sidewalk"]), ["left", "", ""])
+
+    def test_shipped_sidewalk_sides_join_only_the_source_way(self):
+        import sidewalktags
+        # Paris, Rue du Cirque and a street with a different tag on each side.
+        f = features([[(0, 0), (100, 0)]] * 3, ["residential"] * 3)
+        f.attrs["src_record"] = np.array(["w5103394@17", "w19712764@23", "r5103394@17"])
+        sidewalktags.join(f)
+        self.assertEqual(list(f.attrs["osm_sidewalk_both"]), ["separate", "", ""])
+        self.assertEqual(list(f.attrs["osm_sidewalk_left"]), ["", "yes", ""])
+        self.assertEqual(list(f.attrs["osm_sidewalk_right"]), ["", "separate", ""])
+
     def test_way_id(self):
         self.assertEqual(osmtags.way_id("w1360453999@2"), 1360453999)
         self.assertIsNone(osmtags.way_id("n12@1"))

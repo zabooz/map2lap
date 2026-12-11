@@ -162,7 +162,7 @@ export function App() {
   const showBuildOptions = tab === "new" || (!!picked && !picked.edited && !picked.official);
   const pickedOfficial = picked?.official;
   const installingPicked = official.installing && official.installing.id === pickedOfficial?.id ? official.installing : null;
-  const options: BuildOptions = mine ? {terrain_cell_m: picked?.terrain_cell_m ?? 2, parked_cars: picked?.parked_cars ?? true,
+  const options: BuildOptions = mine ? {infer_sidewalks: picked?.infer_sidewalks ?? true, terrain_cell_m: picked?.terrain_cell_m ?? 2, parked_cars: picked?.parked_cars ?? true,
     tree_spacing_m: picked?.tree_spacing_m ?? 0, ground_quality: picked?.ground_quality ?? "sd", auto_stitch: picked?.auto_stitch ?? false,
     generate_ai_line: picked?.generate_ai_line ?? true, ...(picked ? rebuildOptions[picked.name] : {})} : track.options;
   const setOptions = (value: Partial<BuildOptions>) => {

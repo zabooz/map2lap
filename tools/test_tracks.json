@@ -1,4 +1,38 @@
 {
+ "paris_rue_du_cirque_test": {
+  "title": "Paris Rue du Cirque Test",
+  "about": "Paris: the Rue du Cirque between the Champs-Élysées gardens and Rue du Faubourg Saint-Honoré, with separately mapped sidewalks and park paths",
+  "points": [
+   [
+    48.8695,
+    2.31344
+   ],
+   [
+    48.8713,
+    2.31566
+   ]
+  ],
+  "width": 100,
+  "reference": {
+   "road_obstructions": 1,
+   "clearance_partial_m": 2.0,
+   "clearance_missing_m": 0.0,
+   "off_road_m": 0,
+   "over_deck_spots": 0,
+   "max_over_deck": 0.0,
+   "length_m": 258,
+   "over_05g_m": 0,
+   "lanes_over_05g_m": 0,
+   "max_g": 0.25,
+   "max_g_at_m": 253.0,
+   "edges_m": 0,
+   "transitions": 0,
+   "max_g_transition": 0.0,
+   "warp_m": 0,
+   "max_warp": 0.0,
+   "max_warp_at_m": 0.0
+  }
+ },
  "heiligenblut_test": {
   "title": "Heiligenblut Test",
   "about": "Großglockner road from Heiligenblut, 13.5 km: mountain road with hairpins, avalanche galleries, short tunnels, bridges over mountain streams, rocks and scree",

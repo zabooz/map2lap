@@ -358,7 +358,7 @@ def terrain_mesh(frame, aid, tx, ty, g, dem, zoom, depth, md, walls, log):
     return p, faces, owners, lift, keep
 
 
-def build(frame, aid, tx, ty, g, dem, zoom, depth, md, tex_src, gc_dir, out_tex, log=print, walls=(), paint=None, dry=None, volumes=(), borders=(), paint_rows=(), approach_strips=None, road_footprints=None):
+def build(frame, aid, tx, ty, g, dem, zoom, depth, md, tex_src, gc_dir, out_tex, log=print, walls=(), paint=None, dry=None, volumes=(), borders=(), paint_rows=(), approach_strips=None, road_footprints=None, left_hand=False):
     """Terrain of tile (tx, ty): (ENU vertices, UV, triangles by AC prefix,
     texture file). Vertices start with the lattice, then wall cuts and tunnel
     edge patches. depth (n, n) lowers water; walls are cut lines. Writes the
@@ -381,7 +381,7 @@ def build(frame, aid, tx, ty, g, dem, zoom, depth, md, tex_src, gc_dir, out_tex,
         if feats:
             opened = blockworker._open_tunnels(g, keep)
             idx = surfacemod.paint_roads(idx, keep["lat"], keep["lon"], feats, CELL, s.surface.urban, s.widths,
-                                         opened)
+                                         opened, left_hand=left_hand)
         if hasattr(s.surface, "lots"):
             idx = surfacemod.paint_lots(idx, keep["lat"], keep["lon"], s.surface.lots(keep["lat"], keep["lon"]))
         if getattr(s.surface, "gas_pads", False):          # gas station forecourts (make_obj._init_scenery)

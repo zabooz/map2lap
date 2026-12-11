@@ -99,8 +99,8 @@ def look_of(spec):
     return LOOK[spec.kind]
 
 
-Spec = namedtuple("Spec", "width kind urban cls oneway walk dir kmh gap median lanes surf link sides depth portal_joined",
-                  defaults=(False, 2.5, 0, None, None, None, None, None, False, None, None, False))   # median: m to the other carriageway's centre line
+Spec = namedtuple("Spec", "width kind urban cls oneway walk dir kmh gap median lanes surf link sides depth portal_joined sidewalk_unknown",
+                  defaults=(False, 2.5, 0, None, None, None, None, None, False, None, None, False, 0))   # median: m to the other carriageway's centre line
 # (depth: a solved bridge part's slab and girders, m: BridgeProfiles keeps it with the part's heights; None elsewhere)
 # (sides: the sidewalk sides OpenStreetMap's sidewalk tag gives (_osm_sidewalks; walk_sides' +1 left / -1 right of the
 # geometry, () none), None where it has none: the class and land-cover rule, has_sidewalks)
@@ -136,6 +136,7 @@ LADDER_LINE_W = 0.30            # a ladder crosswalk's side lines (MUTCD 3C.04: 
 EDGE_DECAL_GAP_M = 1.5          # ... none where another carriageway's edge is this near past the decal (gores, medians)
 MEASURE_SKIP = {"service"}      # classes not measured between buildings (lots, alleys: far walls)
 MEASURE_MAX = 3.0               # a measured carriageway at most this times the class default
+INFER_SIDEWALKS = os.environ.get("BNE_INFER_SIDEWALKS", "1") != "0"
 SIDEWALK_CLASSES = {"residential", "tertiary", "secondary", "primary", "unclassified", "living_street"}
 CENTRE_CLASSES = {"primary", "secondary", "tertiary", "trunk"}
 EDGE_LINE_CLASSES = {"primary", "secondary", "tertiary", "trunk", "motorway"}

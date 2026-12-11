@@ -11,6 +11,7 @@ The parts, each importing only the ones above it (tests/test_part_order.py):
     levels    which stretches of a road are bridges and tunnels: lengthened ranges, lidar, parts by level
     tiles     tile geometry and the helpers for polylines and chunks
     walks     sidewalks, medians and markings beside a road
+    mappedwalks  separate OSM sidewalk lines beside the carriageway
     decks     a bridge's height profile: end joins, curves, deck heights, what covers a road
     bridges   BridgeProfiles: the deck profiles of a tile, its crossings and piers
     chains    ChainStore, ChainView: parts chained across tiles
@@ -22,12 +23,12 @@ The parts, each importing only the ones above it (tests/test_part_order.py):
 import sys
 import types
 
-from . import style, tags, specs, levels, tiles, walks, decks, bridges, chains, rows, groundedges, deckmesh, sharedtube, tunnels, walls, build
+from . import style, tags, specs, levels, tiles, walks, mappedwalks, decks, bridges, chains, rows, groundedges, deckmesh, sharedtube, tunnels, walls, build
 
 from .style import (
     BUILT, CENTRE, DRAIN, EDGE_DECAL, EDGE_DECAL_AT, EDGE_DECAL_GAP_M, EDGE_LINE, EDGE_LINE_CLASSES, GUTTER,
     LANE_CLASSES, LANE_W, LANE_W_DEFAULT, LINK_LANE_M, LINK_M, LOOK, MAX_NODES, MAX_SPACING, ONEWAY_STYLE, OSM_WIDTH_M,
-    OVERLAP, ROADS_IN_GROUND, SEND_M, SIDEWALK, SIDEWALK_CLASSES, SIMPLIFY_Z_M, DECK_SIMPLIFY_Z_M, DECK_ROWS_KEPT_M, STYLE, Spec, TILE, URBAN_ARTERIAL,
+    OVERLAP, ROADS_IN_GROUND, SEND_M, INFER_SIDEWALKS, SIDEWALK, SIDEWALK_CLASSES, SIMPLIFY_Z_M, DECK_SIMPLIFY_Z_M, DECK_ROWS_KEPT_M, STYLE, Spec, TILE, URBAN_ARTERIAL,
     VERSION, look_of, surface_material_kind, terrain_surface
 )
 from .tags import PIECE_MIN_M, _feature_length_m, _level_ranges, _osm, _rule_value, piece_min, tag_level_ranges
@@ -92,7 +93,7 @@ class _Package(types.ModuleType):
     only here would change nothing and a test of it would pass without testing."""
 
     def __setattr__(self, name, value):
-        for part in (style, tags, specs, levels, tiles, walks, decks, bridges, chains, rows, groundedges, deckmesh, sharedtube, tunnels, walls, build,):
+        for part in (style, tags, specs, levels, tiles, walks, mappedwalks, decks, bridges, chains, rows, groundedges, deckmesh, sharedtube, tunnels, walls, build,):
             if hasattr(part, name):
                 setattr(part, name, value)
         super().__setattr__(name, value)

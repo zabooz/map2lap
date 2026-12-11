@@ -3,7 +3,7 @@ import math
 import os
 
 DEFAULTS = {"terrain_cell_m": 2, "parked_cars": True, "tree_spacing_m": 0.0, "ground_quality": "sd", "auto_stitch": False,
-            "generate_ai_line": True}
+            "generate_ai_line": True, "infer_sidewalks": True}
 
 
 def terrain_cell(value=2):
@@ -16,6 +16,9 @@ def terrain_cell(value=2):
 def checked(values):
     """The build choices from saved settings or an API request, with legacy defaults. Pure."""
     grid = terrain_cell(values.get("terrain_cell_m", 2))
+    infer = values.get("infer_sidewalks", True)
+    if type(infer) is not bool:
+        raise ValueError("Infer missing sidewalks must be on or off")
     cars = values.get("parked_cars", True)
     spacing = values.get("tree_spacing_m", 0.0)
     if type(cars) is not bool:
@@ -31,14 +34,15 @@ def checked(values):
     generate_ai_line = values.get("generate_ai_line", True)
     if type(generate_ai_line) is not bool:
         raise ValueError("AI line must be on or off")
-    return {"ground_quality": quality, "terrain_cell_m": grid, "parked_cars": cars, "tree_spacing_m": float(spacing),
+    return {"infer_sidewalks": infer, "ground_quality": quality, "terrain_cell_m": grid, "parked_cars": cars, "tree_spacing_m": float(spacing),
             "auto_stitch": stitch, "generate_ai_line": generate_ai_line or bool(values.get("area"))}
 
 
 def environment(values):
     """The worker's environment entries for validated build choices. Pure."""
     options = checked(values)
-    return {"BNE_AC_GRID_M": str(options["terrain_cell_m"]), "BNE_PARKED_CARS": "1" if options["parked_cars"] else "0",
+    return {"BNE_INFER_SIDEWALKS": "1" if options["infer_sidewalks"] else "0",
+            "BNE_AC_GRID_M": str(options["terrain_cell_m"]), "BNE_PARKED_CARS": "1" if options["parked_cars"] else "0",
             "BNE_TREE_SPACING_M": str(options["tree_spacing_m"]), "BNE_GROUND_QUALITY": options["ground_quality"],
             "BNE_AUTO_STITCH": "1" if options["auto_stitch"] else "0",
             "M2L_GENERATE_AI_LINE": "1" if options["generate_ai_line"] else "0"}
@@ -47,6 +51,9 @@ def environment(values):
 def from_environment():
     """Build choices inherited by this build and its workers."""
     cars, stitch = os.environ.get("BNE_PARKED_CARS", "1"), os.environ.get("BNE_AUTO_STITCH", "0")
+    infer = os.environ.get("BNE_INFER_SIDEWALKS", "1")
+    if infer not in ("0", "1"):
+        raise ValueError("BNE_INFER_SIDEWALKS must be 0 or 1")
     line = os.environ.get("M2L_GENERATE_AI_LINE", "1")
     if line not in ("0", "1"):
         raise ValueError("M2L_GENERATE_AI_LINE must be 0 or 1")
@@ -54,7 +61,7 @@ def from_environment():
         raise ValueError("BNE_PARKED_CARS must be 0 or 1")
     if stitch not in ("0", "1"):
         raise ValueError("BNE_AUTO_STITCH must be 0 or 1")
-    return checked({"terrain_cell_m": float(os.environ.get("BNE_AC_GRID_M", "2")), "parked_cars": cars == "1",
+    return checked({"infer_sidewalks": infer == "1", "terrain_cell_m": float(os.environ.get("BNE_AC_GRID_M", "2")), "parked_cars": cars == "1",
                     "tree_spacing_m": float(os.environ.get("BNE_TREE_SPACING_M", "0")),
                     "ground_quality": os.environ.get("BNE_GROUND_QUALITY", "sd"), "auto_stitch": stitch == "1",
                     "generate_ai_line": line == "1"})

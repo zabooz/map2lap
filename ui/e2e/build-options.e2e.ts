@@ -2,6 +2,20 @@
 import {card, clickMap, expect, openEditor, test} from "./fixtures";
 import {deleteTree, meshes, saved, saveTrack, stored, treeCount} from "./edit-helpers";
 
+test("inferred sidewalks can be switched off for the build and its track code", async ({page}) => {
+  await page.goto("/");
+  const toggle = page.getByRole("switch", {name: "Infer missing sidewalks"});
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await page.getByLabel("Track name").fill("Mapped sidewalks");
+  await clickMap(page, .3, .3);
+  await clickMap(page, .6, .6);
+  await expect(page.getByRole("textbox", {name: "Track code"})).toHaveValue(/^M2L6-/);
+  const request = page.waitForRequest(r => r.url().endsWith("/api/build"));
+  await page.locator("#go").click();
+  expect((await request).postDataJSON().infer_sidewalks).toBe(false);
+});
+
 test("new builds start at 2 m tree spacing with half-metre steps from Original to 20 m", async ({page}) => {
   await page.goto("/");
   const spacing = page.getByRole("slider", {name: "Build tree minimum spacing"});

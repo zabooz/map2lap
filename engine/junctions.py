@@ -293,7 +293,7 @@ def _near_node_pairs(pos, radius):
 
 
 def find(roads, has_walk, walk_w, parking_m=0.0, has_parking=lambda spec: False, debug=None, pavement=False,
-         pavement_bounds=None):
+         pavement_bounds=None, side_walk=None):
     """Corners, cuts and crosswalks of the junctions among `roads` [(fid, spec, pts (k, 3), lon)].
     has_walk(spec) -> bool; walk_w: sidewalk width. Returns
         corners: [dict(arc (n, 3) curb points, inward (n, 2) unit vectors toward the sidewalk,
@@ -412,9 +412,17 @@ def find(roads, has_walk, walk_w, parking_m=0.0, has_parking=lambda spec: False,
             spi, spj = roads[ri][1], roads[rj][1]
             na, nb = node_of[(ri, vi)], node_of[(rj, vj)]
             cr = connector.get(frozenset((na, nb))) if na != nb else None
-            if cr is not None and has_walk(spi) and has_walk(spj) and not pavement:     # (a curb's: not pavement's)
+            joined = (side_walk(spi, li) and side_walk(spj, -lj) if side_walk is not None
+                      else has_walk(spi) and has_walk(spj))
+            if cr is not None and joined and not pavement:     # (a curb's: not pavement's)
                 # two nodes of a merged junction: the curb turns onto the connector's edge at one node,
                 # runs along it and turns off at the other (an offset junction, Fells Point)
+                cp = roads[cr][2][:, :2]
+                ki = int(np.argmin(np.hypot(*(cp - Pi).T)))
+                kj = int(np.argmin(np.hypot(*(cp - Pj).T)))
+                connector_side = -1 if kj > ki else 1
+                if side_walk is not None and not side_walk(roads[cr][1], connector_side):
+                    continue
                 got = _across(roads, branches[i], branches[j], cr, X, walk_w, debug)
                 if got is not None:
                     corner, ci, cj = got
@@ -425,14 +433,11 @@ def find(roads, has_walk, walk_w, parking_m=0.0, has_parking=lambda spec: False,
                     side_t[(j, "R")] = (cj, corner, ("inc", None, cj), 0.0)
                     # the connector's sidewalk on the corner's side goes (it keeps the other one: a side
                     # street on one side of a through road)
-                    cp = roads[cr][2][:, :2]
-                    ki = int(np.argmin(np.hypot(*(cp - Pi).T)))
-                    kj = int(np.argmin(np.hypot(*(cp - Pj).T)))
                     uc = _unit(Pj - Pi)
-                    cuts.setdefault((roads[cr][0], -1 if kj > ki else 1), []).append(
+                    cuts.setdefault((roads[cr][0], connector_side), []).append(
                         (Pi.copy(), uc, float(math.hypot(*(Pj - Pi)))))
                     continue
-            if not (has_walk(spi) and has_walk(spj)) or not (CORNER_ANGLES[0] < theta < CORNER_ANGLES[1]):
+            if not joined or not (CORNER_ANGLES[0] < theta < CORNER_ANGLES[1]):
                 if debug is not None:
                     debug.append(('walk/angle', round(theta), has_walk(spi), has_walk(spj), X.round(1).tolist()))
                 continue

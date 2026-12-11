@@ -188,6 +188,16 @@ from `data/map2lap_route.txt` and place the timing lines and grid on the rebuilt
 the generator routes the pins again. A malformed saved line stops the rebuild.
 The code prefix identifies the options needed to reproduce a build. See [Sharing a track](ac-reports.md#sharing-a-track).
 
+**Infer missing sidewalks** defaults to on. With `BNE_INFER_SIDEWALKS=0`, only mapped sides get roadside slabs.
+A left or right tag overrides the both-sides tag, which overrides the general street tag. An unspecified side may use
+the town-street rule when inference is on. The carriageway and its grading retain their own widths in either mode.
+The bare `sidewalk=yes` confirms a sidewalk somewhere on the street but supplies no side for a mapped-only slab.
+
+A `footway=sidewalk` on its own ground-level line gets its curb on the edge facing an adjacent parallel carriageway.
+Where the build cannot identify a road-facing edge the path follows the normal terrain painting. An ordinary footway,
+including a park path or a crossing, also uses terrain painting. OSM's `separate` value directs the build to the
+independent path. Both modes use the same path geometry and the same visible and collision sidewalk profiles.
+
 ### Auto-Stitch
 
 `BNE_AUTO_STITCH=1` (the Auto-Stitch switch) runs `app/autostitch.py` once after the converter, before the AI line. It

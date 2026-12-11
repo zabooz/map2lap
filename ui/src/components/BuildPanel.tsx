@@ -43,6 +43,17 @@ export function BuildPanel({options, onOptions, corridor, disabled}: {
           <span className={parkedCars ? styles.active : ""}>On</span>
         </div>
       </div>
+      <div className={`${styles.row} ${styles.sidewalks}`}>
+        <div><b className={styles.label}>Infer missing sidewalks</b><span id="sidewalk-hint" className={styles.detail}>
+          Add sidewalks on likely town streets where the map gives no sidewalk information.</span></div>
+        <div className={styles.choice}>
+          <span className={!options.infer_sidewalks ? styles.active : ""}>Off</span>
+          <button type="button" role="switch" aria-label="Infer missing sidewalks" aria-checked={options.infer_sidewalks}
+                  aria-describedby="sidewalk-hint" disabled={disabled} className={styles.toggle}
+                  onClick={() => onOptions({infer_sidewalks: !options.infer_sidewalks})}><span /></button>
+          <span className={options.infer_sidewalks ? styles.active : ""}>On</span>
+        </div>
+      </div>
       <div className={`${styles.row} ${styles.stitch}`}>
         <div><b className={styles.label}>Auto-Stitch</b><span id="auto-stitch-hint" className={styles.detail}>
           Experimental. Smooths bridge and tunnel joins.</span></div>

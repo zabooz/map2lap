@@ -46,7 +46,7 @@
 .count.warn { color: var(--warn); border-color: var(--warn); background: var(--warn-soft); }
 /* Forms and lists scroll in low windows; actions stay whole. */
 .panes { position: relative; flex: 0 1 auto; min-height: 0; display: flex; }
-.panes.mine { flex: 0 1 50%; min-height: 160px; margin-bottom: 12px; }
+.panes.mine { flex: 1 1 65%; min-height: 160px; margin-bottom: 12px; }
 
 .actions { flex: none; display: grid; grid-template-columns: 1fr; gap: 8px; }
 .actions button { height: 42px; border-radius: 10px; border: 1px solid var(--line); background: var(--raised);

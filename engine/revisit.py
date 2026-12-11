@@ -67,7 +67,7 @@ def code_files(here):
             # (a packaged app's modules are in its archive, not beside __file__: the build's CODE_ID, their
             # fingerprint, is; without it a Python-only update reused the older build's items)
             if name.endswith(".py") or (rel == "buildings" and name == "styles.json") or \
-                    (rel == "." and (name == "CODE_ID" or name.startswith("earthfast"))):
+                    (rel == "." and (name in ("CODE_ID", "sidewalk_tags.npz") or name.startswith("earthfast"))):
                 out.append(name if rel == "." else f"{rel}/{name}")
     return sorted(out)
 

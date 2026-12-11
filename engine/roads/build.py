@@ -19,8 +19,9 @@ from .levels import bridge_parts, bridge_specs, ground_parts
 from .tiles import _along, _chunk, box_owns, lane_layout, lane_tags, split, tile_bbox
 from .walks import (
     _on_level, clip_polyline, cut_outside, densify, drape_walks, extras, has_sidewalks, join_walk_ends, offset_polyline,
-    sidewalk_stop, simplify
+    sidewalk_stop, simplify, walk_sides
 )
+from .mappedwalks import mapped_walks
 from .bridges import NEAR_M, _joined_at
 from .deckmesh import _bridge_chunks, _corner_look
 from .tunnels import _tunnel_chunks
@@ -364,7 +365,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             props.extend(cliff_rows([w for w in tile_walls if w["rock"]], roads))
         chunks = _off_wall_tops(chunks, [w for w in tile_walls if not w["rock"]])
     corners, jcuts, crosswalks, jramps, jlines, jinternal = ({}, {}, [], {}, {}, set()) if walks is None else \
-        junctions.find(roads, has_sidewalks, None)
+        junctions.find(roads, has_sidewalks, None, side_walk=lambda sp, side: side in walk_sides(sp, left_hand))
     # (no curb extensions: they were on every town street with parking, after Fells Point's, and most streets have none:
     # the corners stuck out into the road in Tustin's suburbs)
     # small road loops (roundabouts, turnaround loops): no sidewalks facing their inside, a curbed island instead
@@ -463,6 +464,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
         roads, box, not ROADS_IN_GROUND, country, left_hand,
         rings={fid for fid, (f, i, sp) in seen.items() if is_ring(f, i)}, no_decal=lot_aisles, exact=wexact)
     chunks.extend(corner_chunks)
+    mapped, mapped_cuts = mapped_walks(frame, cells, roads, wexact) if walks is not None else ([], {})
     going_on = _going_on(roads)
     for fid, spec, pts, lon in roads:
         ex = extras(spec, pts, lon, left_hand, country, lane_tags(*seen[fid][:2]) if fid in seen else None) \
@@ -486,6 +488,9 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
             walk = look["m"] == SIDEWALK["m"]
             side = look.get("side")
             wb = curb_blockers if look.get("median") else walk_blockers
+            replacements = mapped_cuts.get((fid, side), []) if not look.get("median") else []
+            if walk and replacements:
+                wb = wb + replacements
             if (walk or look["m"] == GUTTER["m"]) and (fid, side) in inner:
                 continue                        # facing a traffic island: no sidewalk there
             if walk and walks is not None:
@@ -504,7 +509,8 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 continue
             if walks is not None and look["m"] == GUTTER["m"]:     # gutters end where their curb turns
                 gcuts = jcuts.get((fid, side), [])
-                pieces = [cp for p in clip_polyline(line, *box) for cp, _ in junctions.apply_cuts(p, gcuts)]
+                pieces = [r for p in clip_polyline(line, *box) for cp, _ in junctions.apply_cuts(p, gcuts)
+                          for r in cut_outside(cp, replacements, 0.5)]
             elif walks is not None and jlines.get(fid):             # markings stop at the crosswalks
                 pieces = [cp for p in clip_polyline(line, *box) for cp, _ in junctions.apply_cuts(p, jlines[fid])]
             else:
@@ -545,6 +551,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                               "fids": fids, "median": rn.get("median", False)})
                 if not rn.get("median"):                # (a median: a bare curb, no storm drains)
                     drain_runs.append((walks[-1], side, (caps[0] or at_j0, caps[1] or at_j1), w))
+        walks.extend(mapped)
         if walks_raw is not None:               # (the skin's: put on its anchor's ground there)
             import copy
             walks_raw.extend(copy.deepcopy(walks))

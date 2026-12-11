@@ -168,6 +168,24 @@ class RulesTest(unittest.TestCase):
         rural = roads.road_specs(features([[(0, 0), (100, 0)]], ["residential"]))[0]
         self.assertFalse(roads.has_sidewalks(rural))                                     # untagged, rural: none
 
+    def test_unsided_yes_can_be_located_by_a_mapped_absence(self):
+        f = features([[(0, 0), (100, 0)]] * 2, ["residential"] * 2)
+        f.attrs["osm_sidewalk"] = np.array(["yes", "yes"])
+        f.attrs["osm_sidewalk_left"] = np.array(["no", ""])
+        with unittest.mock.patch.object(roads, "INFER_SIDEWALKS", False):
+            known, unknown = roads.road_specs(f)
+            self.assertEqual(roads.walk_sides(known), (-1,))
+            self.assertFalse(roads.has_sidewalks(unknown))
+
+    def test_side_tags_follow_source_way_direction(self):
+        f = features([[(0, 0), (100, 0)]] * 2, ["residential"] * 2)
+        f.rules["oneway"] = rules([(0, -1), (1, 1)], "float")
+        f.attrs["osm_oneway"] = np.array(["yes", "-1"])
+        f.attrs["osm_sidewalk_left"] = np.array(["yes", "yes"])
+        f.attrs["osm_sidewalk_right"] = np.array(["no", "no"])
+        for sp in roads.road_specs(f):
+            self.assertEqual(roads.walk_sides(sp), (-1,))
+
     def test_urban_links_need_own_sidewalk_tag(self):
         f = features([[(0, 0), (100, 0)]] * 9,
                      ["primary", "secondary", "tertiary", "primary", "primary", "primary", "primary", "primary", "primary"])
@@ -382,6 +400,43 @@ class BuildTileTest(unittest.TestCase):
 
     def tearDown(self):
         roads.ROADS_IN_GROUND = self._rig
+
+    def test_only_confirmed_sidewalks_or_infer_each_unknown_side(self):
+        town = lambda lat, lon: np.ones(len(lat), bool)
+        for enabled, expected in ((False, [{1}, set(), set()]), (True, [{1}, {-1}, {1, -1}])):
+            with unittest.mock.patch.object(roads, "INFER_SIDEWALKS", enabled):
+                f = features([[(0, y), (250, y)] for y in (40, 100, 160)], ["residential"] * 3)
+                f.attrs["osm_sidewalk_left"] = np.array(["yes", "separate", ""])
+                f.attrs["osm_sidewalk_right"] = np.array(["no", "", ""])
+                specs = roads.road_specs(f, town)
+                self.assertEqual(len({s.width for s in specs}), 1)
+                walks = []
+                roads.build_tile(FRAME, 0, 0, [f], flat, town, walks=walks)
+                self.assertEqual([{w["side"] for w in walks if w.get("fid") == fid} for fid in f.ids], expected)
+
+    def test_separate_sidewalk_uses_its_own_line_park_path_stays_flat(self):
+        f = features([[(0, y), (250, y)] for y in (100, 108, 116)],
+                     ["residential", "footway", "footway"], widths=[(0, 6), (1, 2)])
+        f.attrs["osm_sidewalk"] = np.array(["separate", "", ""])
+        f.attrs["osm_footway"] = np.array(["", "sidewalk", ""])
+        for enabled in (False, True):
+            with unittest.mock.patch.object(roads, "INFER_SIDEWALKS", enabled):
+                walks = []
+                roads.build_tile(FRAME, 0, 0, [f], flat, walks=walks)
+                self.assertEqual({w["fid"] for w in walks}, {f.ids[1]})
+                self.assertEqual(walks[0]["w"], 2)
+                self.assertAlmostEqual(walks[0]["pts"][0, 1], 108, delta=.5)
+                self.assertEqual(walks[0]["side"], 1)
+
+    def test_independent_mapped_curb_is_clipped_to_the_carriageway(self):
+        f = features([[(0, y), (250, y)] for y in (100, 103.5)],
+                     ["residential", "footway"], widths=[(0, 6), (1, 2)])
+        f.attrs["osm_footway"] = np.array(["", "sidewalk"])
+        walks = []
+        roads.build_tile(FRAME, 0, 0, [f], flat, walks=walks)
+        path = next(w for w in walks if w["fid"] == f.ids[1])
+        self.assertTrue(path["blockers"])
+        self.assertFalse(any(own for _, _, own in path["blockers"]))
 
     def test_build_clips_and_styles(self):
         f = features([[(-300, 50), (300, 50)], [(100, 10), (100, 200)]], ["primary", "track"])
@@ -1027,6 +1082,14 @@ class PaintRoadsTest(unittest.TestCase):
         self.assertEqual(int(out[64, 74]), sf.ASPHALT, "paved wins at the crossing")
         self.assertEqual(int(idx[64, 10]), sf.GRASS, "input untouched")
 
+    def test_single_sidewalk_extends_the_ground_material_on_its_own_side(self):
+        lat, lon = self.grid()
+        f = features([[(-200, 0), (200, 0)]], ["residential"], widths=[(0, 8)])
+        f.attrs["osm_sidewalk"] = np.array(["left"])
+        out = sf.paint_roads(np.full(lat.shape, sf.GRASS, np.uint8), lat, lon, [f], 2.0)
+        self.assertEqual(out[61, 10], sf.ASPHALT)
+        self.assertEqual(out[67, 10], sf.VERGE)
+
     def test_bare_verge_beside_roads(self):
         """Grass tufts stood on the asphalt along road edges: a road without sidewalks gets a
         bare verge (VERGE_M a side) where the ground carries grass; rock stays rock."""
@@ -1297,6 +1360,14 @@ if __name__ == "__main__":
 
 
 class MedianTest(unittest.TestCase):
+    def test_mapped_only_preserves_the_median(self):
+        sp = roads.Spec(7.0, "paved", True, "secondary", True, 2.5, 1, None, None, 19.0)
+        line = np.array([[0., 0., 0.], [50., 0., 0.]])
+        with unittest.mock.patch.object(roads, "INFER_SIDEWALKS", False):
+            for left_hand in (False, True):
+                bands = [look for look, _, _ in roads.extras(sp, line, 0, left_hand) if look["m"] == roads.SIDEWALK["m"]]
+                self.assertEqual([(b["median"], b["side"]) for b in bands], [(True, -1 if left_hand else 1)])
+
     def test_divided_road_has_a_median(self):
         # report #48 (Boston Street): the carriageways' inner sides a curbed band and lawn, not two sidewalks
         sp = roads.Spec(7.0, "paved", True, "secondary", True, 2.5, 1, None, None, 19.0)

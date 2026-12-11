@@ -1110,7 +1110,7 @@ def code(entry, track=None):
         try:
             with open(anchor, encoding="utf-8") as stream:
                 saved = json.load(stream)
-            options = {k: saved[k] for k in ("terrain_cell_m", "parked_cars", "tree_spacing_m", "ground_quality")
+            options = {k: saved[k] for k in ("terrain_cell_m", "parked_cars", "tree_spacing_m", "ground_quality", "infer_sidewalks")
                        if k in saved}
         except (OSError, ValueError):
             pass

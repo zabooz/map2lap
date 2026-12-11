@@ -35,6 +35,7 @@ export function buildOptionRows(options: Partial<BuildOptions>, area = false) {
   return [
     ["Terrain grid", grid === undefined ? "—" : `${grid} m`],
     ["Ground textures", textures?.toUpperCase() ?? "—"],
+    ["Infer missing sidewalks", onOff(options.infer_sidewalks ?? true)],
     ["Parked cars", onOff(cars)],
     ["Auto-Stitch", onOff(stitch)],
     ...(area ? [] : [["AI line", onOff(options.generate_ai_line ?? true)]]),

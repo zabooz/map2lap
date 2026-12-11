@@ -46,15 +46,17 @@ test("Editor Details shows the installed track's build options", async ({page}) 
     const response = await route.fetch();
     const body = await response.json();
     const track = body.tracks.find((entry: {name: string}) => entry.name === "alpha");
-    Object.assign(track, {terrain_cell_m: 1, ground_quality: "hd", parked_cars: false, auto_stitch: true, generate_ai_line: false, tree_spacing_m: 6.5, width: 140});
+    Object.assign(track, {terrain_cell_m: 1, ground_quality: "hd", infer_sidewalks: false, parked_cars: false,
+      auto_stitch: true, generate_ai_line: false, tree_spacing_m: 6.5, width: 140});
     await route.fulfill({response, json: body});
   });
   await loadEditor(page);
   const inspector = page.getByRole("complementary", {name: "Inspector"});
   await inspector.getByRole("tab", {name: "Details", exact: true}).click();
   const options = inspector.getByRole("region", {name: "Build options"});
-  await expect(options.locator("dt")).toHaveText(["Terrain grid", "Ground textures", "Parked cars", "Auto-Stitch", "AI line", "Tree spacing", "Corridor each side"]);
-  await expect(options.locator("dd")).toHaveText(["1 m", "HD", "Off", "On", "Off", "Min. 6.5 m", "±140 m"]);
+  await expect(options.locator("dt")).toHaveText(["Terrain grid", "Ground textures", "Infer missing sidewalks",
+    "Parked cars", "Auto-Stitch", "AI line", "Tree spacing", "Corridor each side"]);
+  await expect(options.locator("dd")).toHaveText(["1 m", "HD", "Off", "Off", "On", "Off", "Min. 6.5 m", "±140 m"]);
 });
 
 test("the Editor tools scroll at the right edge of the sidebar", async ({page}) => {

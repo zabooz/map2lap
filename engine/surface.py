@@ -245,7 +245,7 @@ ROAD_EDGE_M = 1.0    # m past a carriageway's edge its material reaches: a squar
                      # on dirt; the grain beyond lies under the edge decal, roads.EDGE_DECAL)
 
 
-def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, extra=()):
+def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, extra=(), left_hand=False):
     """idx (material per sample, [row, col], as classify gives it) with the roads of feats_list (the
     "roads" Features of the cells around) drawn in at their width: ROAD_MATERIAL by surface kind.
     lat / lon: the samples' positions; square: m between samples; urban_fn: as roads.road_specs (the
@@ -282,24 +282,27 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
         width, kind = spec.width, roadsmod.surface_material_kind(spec)
         if aisle:
             width += 2 * AISLE_STALLS_M         # the stalls either side (parking.aisle_spots): no grass under cars
-        walks = roadsmod.has_sidewalks(spec)
-        if walks:
-            width += 2 * (spec.walk + square)   # the sidewalks (+ a sample: tufts at the outer edge): grass grew up
-                                                # through them (ground cover is the terrain's: Lauterbrunnen, Baltimore
-                                                #)
+        sides = roadsmod.walk_sides(spec, left_hand)
+        apron = spec.walk + square  # sidewalk plus one terrain sample to keep grass clear of its outer edge
         c, r = to_px(x, y)
         c, r = np.asarray(c, np.float64), np.asarray(r, np.float64)
-        reach = (width / 2 + ROAD_EDGE_M + (0 if walks else VERGE_M)) / square + 2
+        reach = (width / 2 + ROAD_EDGE_M + max(apron, VERGE_M)) / square + 2
         if c.max() < -reach or c.min() > w + reach or r.max() < -reach or r.min() > h + reach:
             return
-        add(segs[kind], c, r, width / 2 + ROAD_EDGE_M)
-        if not walks:
-            add(verge, c, r, width / 2 + ROAD_EDGE_M + VERGE_M)    # (VERGE_M past the road's material)
+        half = width / 2 + ROAD_EDGE_M
+        if len(sides) < 2:
+            add(verge, c, r, half + VERGE_M)
+        if len(sides) == 1:
+            # Move the widened mask towards its one sidewalk so that the opposite verge stays exposed.
+            xy = np.column_stack(((x - x[0]) / m_lon, (y - y[0]) / m_lat))
+            offset = roadsmod.offset_polyline(xy, sides[0] * apron / 2)
+            c, r = to_px(x[0] + offset[:, 0] * m_lon, y[0] + offset[:, 1] * m_lat)
+        add(segs[kind], c, r, half + len(sides) * apron / 2)
 
     for feats in feats_list:
         if feats is None or len(feats) == 0:
             continue
-        specs = roadsmod.road_specs(feats, urban_fn, widths)
+        specs = roadsmod.road_specs(feats, urban_fn, widths, left_hand)
         box = roadsmod._feature_boxes(feats)                            # (lon0, lat0, lon1, lat1)
         bc, br = to_px(box[:, [0, 2, 0, 2]], box[:, [1, 1, 3, 3]])     # the boxes' corners on the grid
         c_lo, c_hi, r_lo, r_hi = bc.min(1), bc.max(1), br.min(1), br.max(1)
@@ -317,7 +320,7 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
             aisle = specs[i].kind == "paved" and \
                 roadsmod._rule_value(feats.rules.get("subclass"), i) == "parking_aisle"
             mw = roadsmod.median_width(specs[i])
-            ms = roadsmod.median_side(specs[i])
+            ms = roadsmod.median_side(specs[i], left_hand)
             for ring in roadsmod.ground_parts(feats, i, urban_fn, widths):      # not bridges / tunnels
                 line(ring[:, 0], ring[:, 1], specs[i], aisle)
                 if ms is not None and mw > roadsmod.MEDIAN_SLAB_M and len(ring) >= 2:

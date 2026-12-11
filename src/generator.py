@@ -553,6 +553,7 @@ def _build(points, width, name, title, log, clean, area, progress, cache_gb, upt
     options = buildoptions.from_environment()
     log(f"Ground textures: {options['ground_quality'].upper()} ({make_obj.ground.TEX_PX} px terrain tiles)")
     log(f"Terrain grid: {make_obj.CELL:g} m")
+    log(f"Infer missing sidewalks: {'on' if options['infer_sidewalks'] else 'off'}")
     log(f"Parked cars: {'on' if options['parked_cars'] else 'off'}")
     log(f"Tree minimum spacing: {options['tree_spacing_m']:g} m")
     log(f"Auto-Stitch: {'on' if options['auto_stitch'] else 'off'}")

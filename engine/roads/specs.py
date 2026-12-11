@@ -434,16 +434,41 @@ SIDEWALK_TAG = {"both": (1, -1), "left": (1,), "right": (-1,), "no": (), "none":
 
 def _osm_sidewalks(feats, specs):
     """specs with sides set where OpenStreetMap's sidewalk tag says which (SIDEWALK_TAG). Pure."""
-    tags = feats.attrs.get("osm_sidewalk")
-    if tags is None:
+    records = feats.attrs.get("src_record")
+    directions = feats.attrs.get("osm_oneway")
+    columns = [feats.attrs.get("osm_sidewalk" + suffix) for suffix in ("", "_both", "_left", "_right")]
+    if all(c is None for c in columns):
         return specs
     out = list(specs)
     for i, sp in enumerate(out):
         if sp is None or sp.kind not in BUILT:
             continue
-        tag = str(tags[i]).strip().lower()
-        if tag in SIDEWALK_TAG:
-            out[i] = sp._replace(sides=SIDEWALK_TAG[tag])
+        tag, both, left, right = (str(c[i]).strip().lower() if c is not None else "" for c in columns)
+        # A same-name OSM way can supply lane estimates for a relation. It cannot confirm this street's sidewalks.
+        if records is not None and not str(records[i]).startswith("w"):
+            tag = ""
+        base = SIDEWALK_TAG.get(tag)
+        values = [value if value in ("yes", "no", "separate") else both for value in (left, right)]
+        if tag == "yes" and values.count("no") == 1:
+            # At least one sidewalk exists. If one side is ruled out the other side is established.
+            other = 1 - values.index("no")
+            values[other] = values[other] or "yes"
+        if base is None and not any(v in ("yes", "no", "separate") for v in values):
+            continue
+        present, unknown = [], 0
+        for bit, side, value in zip((1, 2), (1, -1), values):
+            if value in ("no", "separate"):
+                continue
+            if value == "yes" or (base is not None and side in base):
+                present.append(side)
+            elif base is None:
+                unknown |= bit
+        # Left/right in OSM use the source way's direction. Opposing mapped one-way directions reveal a reversal.
+        direction = str(directions[i]) if directions is not None else ""
+        if (sp.dir < 0 and direction in ("yes", "1", "true")) or (sp.dir > 0 and direction == "-1"):
+            present = [-side for side in reversed(present)]
+            unknown = (unknown & 1) << 1 | (unknown & 2) >> 1
+        out[i] = sp._replace(sides=tuple(present), sidewalk_unknown=unknown)
     return out
 
 
@@ -679,7 +704,7 @@ def _limited(sp, limit, minimum):
     minimum m of carriageway would be left (a building mapped over the street, a misplaced import). Pure."""
     import roadwidth
     # (walks.has_sidewalks for the measured classes: the map's sidewalk tag, else a town street)
-    walks = bool(sp.sides) if sp.sides is not None else sp.urban
+    walks = (bool(sp.sides) or bool(sp.sidewalk_unknown and sp.urban)) if sp.sides is not None else sp.urban
     if sp.width / 2 + (sp.walk if walks else 0.0) <= limit:
         return sp
     walk = 0.0

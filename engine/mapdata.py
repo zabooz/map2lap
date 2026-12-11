@@ -77,6 +77,7 @@ import plancache
 import rangeread
 import revisit
 import staging
+import sidewalktags
 import xproc
 
 log = logging.getLogger("earthd.mapdata")
@@ -742,6 +743,7 @@ class MapData:
                     if layer == "buildings":    # (a "building" of a whole city's size: left out)
                         cd.layers[layer] = mapgeom.drop_huge(cd.layers[layer], BUILDING_MAX_M2)
                     if layer == "roads":        # (the bridges the map lacks, found when its ranges are first asked)
+                        sidewalktags.join(cd.layers[layer])
                         cd.layers[layer].__dict__["_bnge_gradesep"] = gradesep.hook(self, key)
                     cid = (str(key), layer, json.dumps(self.versions(), sort_keys=True))
                     if fault is not None:       # (its facts are not those of the whole layer's)

@@ -5,7 +5,7 @@ import numpy as np
 
 from .style import (
     BUILT, CENTRE, CENTRE_CLASSES, EDGE_DECAL, EDGE_DECAL_AT, EDGE_LINE, EDGE_LINE_CLASSES, GUTTER, LANE_CLASSES,
-    LANE_M, MAX_SPACING, SIDEWALK, SIDEWALK_CLASSES, SIMPLIFY_M
+    INFER_SIDEWALKS, LANE_M, MAX_SPACING, SIDEWALK, SIDEWALK_CLASSES, SIMPLIFY_M
 )
 from .specs import PARKING_M, edge_margin, motorway_shoulder, parks, rural_motorway
 from .tiles import lane_layout
@@ -169,16 +169,15 @@ ARTERIAL_KMH = 73.0             # a divided urban trunk this slow (45 mph) is a 
 ARTERIAL_GAP_M = 150.0          # ... or, with no limit, one with a junction this often (Coastal Highway ~50 m)
 
 
-def has_sidewalks(spec):
-    # a two-way urban trunk is a town's main street on a state highway (Bishop's US-395, Moab's US-191);
-    # divided trunks are one-way per carriageway: expressways get none, slow ones (Ocean City's Coastal
-    # Highway, 35 mph, street photos) one on their outer side (walk_sides)
-    if getattr(spec, "sides", None) is not None:      # the map says (_osm_sidewalks)
-        return spec.kind in BUILT and bool(spec.sides)
-    # A separately mapped ramp/slip road may lie in a town without carrying pedestrians; its class and land cover
-    # alone do not establish a sidewalk. Explicit OSM sidewalk sides above still apply to that link.
+def _likely_walk(spec):
+    """Whether class, pavement and built-up surroundings support inferring a sidewalk. Pure."""
     return spec.kind in BUILT and spec.urban and not spec.link and (spec.cls in SIDEWALK_CLASSES
-                                                  or (spec.cls == "trunk" and (not spec.oneway or _arterial(spec))))
+            or (spec.cls == "trunk" and (not spec.oneway or _arterial(spec))))
+
+
+def has_sidewalks(spec, left_hand=False):
+    """Whether a mapped or enabled inferred sidewalk runs beside this road. Pure."""
+    return bool(walk_sides(spec, left_hand))
 
 
 def _arterial(spec):
@@ -193,12 +192,22 @@ def walk_sides(spec, left_hand=False):
     """The sides (+1 left of the geometry, -1 right) of a road with sidewalks that get one: both, or a
     divided trunk carriageway's outer side only (the curb on the driver's right, left where they drive on
     the left; the other side is the median). Where OpenStreetMap's sidewalk tag says which: those (_osm_sidewalks)."""
-    if getattr(spec, "sides", None):
-        return tuple(spec.sides)
-    if (spec.cls == "trunk" or has_median(spec)) and spec.oneway:     # (a divided road's median: its curbed band)
-        right = -1 if spec.dir >= 0 else 1
-        return (-right,) if left_hand else (right,)
-    return (1, -1)
+    if spec.kind not in BUILT:
+        return ()
+    mapped = spec.sides or ()
+    if not INFER_SIDEWALKS or not _likely_walk(spec):
+        return tuple(mapped)
+    possible = (_outer_side(spec, left_hand),) if spec.oneway and (spec.cls == "trunk" or has_median(spec)) else (1, -1)
+    if spec.sides is None:
+        return possible
+    return tuple(side for side, bit in ((1, 1), (-1, 2)) if side in mapped or
+                 (spec.sidewalk_unknown & bit and side in possible))
+
+
+def _outer_side(spec, left_hand):
+    """Side of the geometry away from the median, given travel direction and driving side. Pure."""
+    right = -1 if spec.dir >= 0 else 1
+    return -right if left_hand else right
 
 
 MEDIAN_SLAB_M = 6.0     # m: a divided road's median up to this wide is one raised island, curb to curb (each
@@ -218,7 +227,7 @@ def median_side(spec, left_hand=False):
     """The side (+1 left / -1 right of the geometry) of a divided road's carriageway that faces its median, or None."""
     if not has_median(spec):
         return None
-    return -walk_sides(spec, left_hand)[0]
+    return -_outer_side(spec, left_hand)
 
 
 def median_width(spec):
@@ -257,27 +266,26 @@ def extras(spec, pts, lon, left_hand=False, country=None, osm=None):
     w, kind, urban, cls = spec[:4]
     if kind not in BUILT:
         return out
-    if has_sidewalks(spec):
-        for side in walk_sides(spec, left_hand):
-            out.append(({**SIDEWALK, "side": side}, spec.walk,
-                        _walk_offset(pts, side * (w / 2 + spec.walk / 2))))
-            out.append(({**GUTTER, "side": side}, GUTTER["w"], _walk_offset(pts, side * (w / 2 - GUTTER["w"] / 2))))
-        ms = median_side(spec, left_hand)
-        if ms is not None:
-            # the median: a curbed band, lawn beyond it (two sidewalks back to back made a concrete strip, the user's
-            # report #48 on Boston Street: "Improve how medians are made")
-            mw = median_width(spec)
-            # (each carriageway's half, a hair short of the middle: touching the other's carriageway where the gap
-            # narrows, the band was cut away)
-            band = max(0.3, mw / 2 - 0.15) if mw <= MEDIAN_SLAB_M else MEDIAN_CURB_W
-            out.append(({**SIDEWALK, "side": ms, "median": True}, band, _walk_offset(pts, ms * (w / 2 + band / 2))))
-            if kind == "paved":     # a double yellow line along it (Boston Street, Mapillary) ...
-                look = {"m": st.centre, "tl": CENTRE["tl"], "p": CENTRE["p"]}
-                # ... where centre lines are white one solid white edge line along the median's curb
-                for k in ((0,) if st.centre == "line_white" else (0, 1)):
-                    out.append((look, st.w, offset_polyline(
-                        pts, ms * (w / 2 - EDGE_LINE["inset"] - k * (st.w + st.double_gap)))))
-            out.append(({**GUTTER, "side": ms}, GUTTER["w"], _walk_offset(pts, ms * (w / 2 - GUTTER["w"] / 2))))
+    for side in walk_sides(spec, left_hand):
+        out.append(({**SIDEWALK, "side": side}, spec.walk,
+                    _walk_offset(pts, side * (w / 2 + spec.walk / 2))))
+        out.append(({**GUTTER, "side": side}, GUTTER["w"], _walk_offset(pts, side * (w / 2 - GUTTER["w"] / 2))))
+    ms = median_side(spec, left_hand)
+    if ms is not None and (_likely_walk(spec) or spec.sides):
+        # the median: a curbed band, lawn beyond it (two sidewalks back to back made a concrete strip, the user's
+        # report #48 on Boston Street: "Improve how medians are made")
+        mw = median_width(spec)
+        # (each carriageway's half, a hair short of the middle: touching the other's carriageway where the gap
+        # narrows, the band was cut away)
+        band = max(0.3, mw / 2 - 0.15) if mw <= MEDIAN_SLAB_M else MEDIAN_CURB_W
+        out.append(({**SIDEWALK, "side": ms, "median": True}, band, _walk_offset(pts, ms * (w / 2 + band / 2))))
+        if kind == "paved":     # a double yellow line along it (Boston Street, Mapillary) ...
+            look = {"m": st.centre, "tl": CENTRE["tl"], "p": CENTRE["p"]}
+            # ... where centre lines are white one solid white edge line along the median's curb
+            for k in ((0,) if st.centre == "line_white" else (0, 1)):
+                out.append((look, st.w, offset_polyline(
+                    pts, ms * (w / 2 - EDGE_LINE["inset"] - k * (st.w + st.double_gap)))))
+        out.append(({**GUTTER, "side": ms}, GUTTER["w"], _walk_offset(pts, ms * (w / 2 - GUTTER["w"] / 2))))
     motorway = cls == "motorway"
     lw_ = st.w_motorway if motorway else st.w           # a line's width
 
@@ -352,7 +360,7 @@ def extras(spec, pts, lon, left_hand=False, country=None, osm=None):
             for side in (1, -1):
                 for k in range(1, n):
                     mark("lane", "line_white", lw_, offset_polyline(pts, side * k * lw), pat)
-    if kind == "paved" and not has_sidewalks(spec):          # no curb: the asphalt's edge
+    if kind == "paved" and not has_sidewalks(spec, left_hand):          # no curb: the asphalt's edge
         dw = EDGE_DECAL["w"]
         for side in (1, -1):
             line = offset_polyline(pts, side * (w / 2 + (EDGE_DECAL_AT - 0.5) * dw))

@@ -10,6 +10,7 @@ in [CREDITS.md](CREDITS.md), and each track's generated description. Upstream cr
 |---|---|---|
 | Overture Maps | Roads/connectors, buildings, water, land use and infrastructure | `engine/overture.py`, `engine/mapdata.py` |
 | OSM road tags / Layercake | Road attributes beyond the base map | `engine/osmtags.py` |
+| OSM street sidewalk tags and `footway=sidewalk` | Bundled worldwide way-ID snapshot, © OpenStreetMap contributors (ODbL 1.0), via [QLever OSM Planet](https://qlever.dev/osm-planet) | `engine/sidewalktags.py`, `tools/data/build_sidewalk_tags.py` |
 | OSM API extracts | Lane directions and speeds around mapped toll roofs; Overture fallback | `engine/tollsource.py` |
 | Mapterhorn, AWS Terrain Tiles | Terrain heights and fallback | `engine/dem.py` |
 | Copernicus polar DEM, Canadian HRDEM and BC lidar | Region-specific elevation support | `engine/polardem.py`, `engine/hrdem.py`, `engine/lidarbc.py` |

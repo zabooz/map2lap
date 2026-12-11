@@ -1,5 +1,5 @@
 """Track codes: a track's inputs in one line to share (M2L1 defaults, M2L2 scenery/grid options, M2L3 HD ground,
-M2L4 Auto-Stitch, M2L5 deferred AI line).
+M2L4 Auto-Stitch, M2L5 deferred AI line, M2L6 mapped sidewalks only).
 
 A build is a function of its inputs (the pins and corridor width, or the area), the Map2Lap version and the map data
 (nothing in it is random: positions are hashed), so the code holds the inputs and the track version they were built
@@ -21,6 +21,7 @@ GRID_PREFIX = "M2L2-"       # older apps must refuse new build choices rather th
 HD_PREFIX = "M2L3-"          # source ground textures require HD-aware apps
 STITCH_PREFIX = "M2L4-"      # Auto-Stitch requires apps that build it (all of them HD-aware)
 AI_PREFIX = "M2L5-"          # older apps would generate the AI line during the build
+SIDEWALK_PREFIX = "M2L6-"
 DIGITS = 6                  # decimals of a coordinate (11 cm)
 MAX_CHARS = 20000           # a pasted code longer than this is no code
 
@@ -34,6 +35,8 @@ def encode(info):
     d = {"v": info.get("track_version") or info.get("version"), "t": info.get("title") or ""}
     options = buildoptions.checked(info)
     grid = options["terrain_cell_m"]
+    if not options["infer_sidewalks"]:
+        d["f"] = False
     if grid != 2:              # the encoding of ordinary 2 m tracks stays compatible with old codes
         d["g"] = grid
     if not options["parked_cars"]:
@@ -54,7 +57,8 @@ def encode(info):
         if info.get("kind") == "circuit":
             d["k"] = "circuit"
     raw = json.dumps(d, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    prefix = (AI_PREFIX if not options["generate_ai_line"] else STITCH_PREFIX if options["auto_stitch"] else HD_PREFIX if options["ground_quality"] == "hd"
+    prefix = (SIDEWALK_PREFIX if not options["infer_sidewalks"] else
+              AI_PREFIX if not options["generate_ai_line"] else STITCH_PREFIX if options["auto_stitch"] else HD_PREFIX if options["ground_quality"] == "hd"
               else GRID_PREFIX if options != buildoptions.DEFAULTS else PREFIX)
     return prefix + base64.urlsafe_b64encode(zlib.compress(raw, 9)).decode("ascii").rstrip("=")
 
@@ -62,7 +66,7 @@ def encode(info):
 def decode(code):
     """The track version, title and build settings of a code, with kind for points codes. BadCode if invalid. Pure."""
     code = "".join(str(code or "").split())        # (pasted with line breaks or spaces)
-    prefix = next((p for p in (PREFIX, GRID_PREFIX, HD_PREFIX, STITCH_PREFIX, AI_PREFIX) if code.startswith(p)), None)
+    prefix = next((p for p in (PREFIX, GRID_PREFIX, HD_PREFIX, STITCH_PREFIX, AI_PREFIX, SIDEWALK_PREFIX) if code.startswith(p)), None)
     if prefix is None or len(code) > MAX_CHARS:
         raise BadCode("not a Map2Lap track code")
     body = code[len(prefix):]
@@ -71,7 +75,7 @@ def decode(code):
         if "k" in d and (d["k"] != "circuit" or "a" in d):
             raise ValueError("kind")
         out = {"track_version": d.get("v"), "title": str(d.get("t") or ""),
-               **buildoptions.checked({"terrain_cell_m": d.get("g", 2), "parked_cars": d.get("c", True),
+               **buildoptions.checked({"infer_sidewalks": d.get("f", True), "terrain_cell_m": d.get("g", 2), "parked_cars": d.get("c", True),
                                        "tree_spacing_m": d.get("s", 0), "ground_quality": d.get("q", "sd"),
                                        "auto_stitch": d.get("j", False), "generate_ai_line": d.get("i", True),
                                        "area": d.get("a")})}

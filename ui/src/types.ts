@@ -10,7 +10,7 @@ export interface KunosTrack {
 }
 export type TrackGroup = "built" | "official" | "kunos";
 export type TerrainCell = 1 | 2;
-export interface BuildOptions {terrain_cell_m: TerrainCell; parked_cars: boolean; tree_spacing_m: number; ground_quality: "sd" | "hd"; auto_stitch: boolean; generate_ai_line: boolean;}
+export interface BuildOptions {infer_sidewalks: boolean; terrain_cell_m: TerrainCell; parked_cars: boolean; tree_spacing_m: number; ground_quality: "sd" | "hd"; auto_stitch: boolean; generate_ai_line: boolean;}
 export interface BestLap {car: string; time_ms: number;}
 export interface TrackEditorState {draft: number; repair: boolean;}
 /** An official track (My tracks → Map2Lap): the catalog's version, the installed one (null: not installed). */

@@ -203,7 +203,7 @@ def make_track(*args, **kwargs):
         return _make_track(*args, **kwargs)
 
 
-def _make_track(name, title, files=True, built=None, track_version=None, north=42.902, with_trees=True, car=None, house=False, pole=False, hill=False, verge=False, grass=False, ground_material=None, ground_split=False, ground_materials=0, ground_brightness=None, tree_height=30.0, ground_specular=None, walls=False, tree_model='spruce', terrain_cell_m=2, parked_cars=True, tree_spacing_m=0, tree_positions=None, corridor_width=100, structure=None, roof_material=None, ground_quality="sd", circuit=None, ai_moves=False, margin_profile=False, margin_redraw=False, hairpin=False, timing_nodes=(), auto_stitch=False, generate_ai_line=True):
+def _make_track(name, title, files=True, built=None, track_version=None, north=42.902, with_trees=True, car=None, house=False, pole=False, hill=False, verge=False, grass=False, ground_material=None, ground_split=False, ground_materials=0, ground_brightness=None, tree_height=30.0, ground_specular=None, walls=False, tree_model='spruce', terrain_cell_m=2, parked_cars=True, tree_spacing_m=0, tree_positions=None, corridor_width=100, structure=None, roof_material=None, ground_quality="sd", circuit=None, ai_moves=False, margin_profile=False, margin_redraw=False, hairpin=False, timing_nodes=(), auto_stitch=False, generate_ai_line=True, infer_sidewalks=True):
     """A track of two ground tiles, a road along x = 128, trees on it and distant terrain behind, as a build leaves it.
     ground_specular: (ksSpecular, ksSpecularEXP) of its ground tiles, which then shine (else they have none).
     north: where its route ends (two tracks with the same route count as copies of one track: mytracks.listing). car: a parked
@@ -429,7 +429,7 @@ def _make_track(name, title, files=True, built=None, track_version=None, north=4
                          "width": corridor_width, "area": None, "length_m": 250.0, "area_m": None, "tiles": 2,
                          "built": built or time.time(), "line": [[42.9, 9.36], [north, 9.36]], "terrain_cell_m": terrain_cell_m,
                          "parked_cars": parked_cars, "tree_spacing_m": tree_spacing_m, "ground_quality": ground_quality,
-                         "auto_stitch": auto_stitch, "generate_ai_line": generate_ai_line, **(circuit or {})})
+                         "infer_sidewalks": infer_sidewalks, "auto_stitch": auto_stitch, "generate_ai_line": generate_ai_line, **(circuit or {})})
     if margin_redraw:
         def anchor(m):
             return dict(metre=m, level=0, origin=list(ANCHOR), context=[[128, -m-d] for d in (-5, 0, 5)])
@@ -852,7 +852,7 @@ def stand_ins():
 
 
 def start_build(name, title, points, width, area, terrain_cell_m=2, parked_cars=True, tree_spacing_m=0, ground_quality="sd",
-                *, kind="route", circuit_source=None, ai_source=None, auto_stitch=False, generate_ai_line=True):
+                *, kind="route", circuit_source=None, ai_source=None, auto_stitch=False, generate_ai_line=True, infer_sidewalks=True):
     """As server.start_build, but the build is a few steps of waiting: its progress, its log, the track at the end."""
     if not settings.is_ac(settings.ac_path()):
         return 400, {"error": "Assetto Corsa folder not found: set it in Settings"}
@@ -871,17 +871,17 @@ def start_build(name, title, points, width, area, terrain_cell_m=2, parked_cars=
     stopped.clear()
     server.running["proc"] = SimpleNamespace(pid=0)
     server.job.update(server.new_job(title, area, width, dict(terrain_cell_m=terrain_cell_m, parked_cars=parked_cars,
-        tree_spacing_m=tree_spacing_m, ground_quality=ground_quality, auto_stitch=auto_stitch, generate_ai_line=generate_ai_line)))
+        tree_spacing_m=tree_spacing_m, ground_quality=ground_quality, auto_stitch=auto_stitch, infer_sidewalks=infer_sidewalks, generate_ai_line=generate_ai_line)))
     server.job["log"].append(f"Terrain grid: {terrain_cell_m} m")
     global build_thread
     build_thread = threading.Thread(target=_build, args=(name, title, terrain_cell_m, parked_cars, tree_spacing_m, width, ground_quality),
-                     kwargs={"kind": kind, "points": points, "area": bool(area), "auto_stitch": auto_stitch, "generate_ai_line": generate_ai_line}, daemon=True)
+                     kwargs={"kind": kind, "points": points, "area": bool(area), "infer_sidewalks": infer_sidewalks, "auto_stitch": auto_stitch, "generate_ai_line": generate_ai_line}, daemon=True)
     build_thread.start()
     return 200, {"ok": True, "plan": server.job["plan"]}
 
 
 def _build(name, title, terrain_cell_m=2, parked_cars=True, tree_spacing_m=0, width=100, ground_quality="sd", *, kind, points, area,
-           auto_stitch=False, generate_ai_line=True):
+           auto_stitch=False, generate_ai_line=True, infer_sidewalks=True):
     phases = generator.AREA_PHASES if area else generator.PHASES
     for k, phase in enumerate(phases):
         if phase == "ai_line" and not generate_ai_line:
@@ -901,7 +901,7 @@ def _build(name, title, terrain_cell_m=2, parked_cars=True, tree_spacing_m=0, wi
             circuit = {"kind": kind, "points": points, "line": lap.coords, "length_m": lap.length_m}
         make_track(name, title, terrain_cell_m=terrain_cell_m, parked_cars=parked_cars, tree_spacing_m=tree_spacing_m,
                    corridor_width=width, ground_quality=ground_quality, circuit=circuit, auto_stitch=auto_stitch,
-                   generate_ai_line=generate_ai_line, ai_moves=not area and kind == "route")
+                   infer_sidewalks=infer_sidewalks, generate_ai_line=generate_ai_line, ai_moves=not area and kind == "route")
         server.job.update(state="done", ended=time.time(), result={
             "name": name, "kn5_bytes": 1500000, "seconds": 1.2, "tiles": 2, "area_m": None,
             "length_m": circuit.get("length_m", 250.0), "kind": kind})

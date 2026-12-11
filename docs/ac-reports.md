@@ -30,7 +30,7 @@ Marking a spot or recording a drive creates a session folder under `Documents\As
    `route_end`. It also passes saved Circuit timing to the generator. With either route input missing, it routes
    the pins again with OSRM. An Area uses its recorded bounds. The tool reports track-version and map-data
    differences. Use `--upto obj` to stop at the OBJ parts for measurement.
-   For a reproduction, match terrain spacing, parked cars, tree spacing and ground quality from the session's
+   For a reproduction, match terrain spacing, parked cars, tree spacing, ground quality and sidewalk inference from the session's
    `map2lap.json` using the [build environment](architecture.md#terrain-and-scenery-build-options). The tool
    rebuilds the generated geometry. For A–B Routes, `stage_timing` records the incoming road used for the
    start and grid in the same frame as the saved route. Older sessions without this field rebuild from the first pin,
@@ -56,4 +56,4 @@ stretch fast, and `--holes` on `measure.py` sorts the gaps in the ground by whet
 A track code holds the title, track version, pins and corridor width or Area bounds, and terrain and scenery options.
 Circuit codes mark the pins as a closed lap. Importing a code routes the pins on the current map.
 `app/trackcode.py` writes `M2L1-` for default options, `M2L2-` for non-default grid, parked-car or tree-spacing choices,
-`M2L3-` for HD ground, `M2L4-` for Auto-Stitch and `M2L5-` for deferred AI line generation. The installed track also records its map-data versions in `data/map2lap.json`.
+`M2L3-` for HD ground, `M2L4-` for Auto-Stitch, `M2L5-` for deferred AI line generation and `M2L6-` for mapped-only sidewalks. The installed track also records its map-data versions in `data/map2lap.json`.

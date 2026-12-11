@@ -1076,7 +1076,7 @@ def _scenery_tile(tx, ty, part_path):
                                      depth, blockworker._s.md, TEX_SRC, _ctx["tex_dir"],
                                      os.path.join(_ctx["tex_dir"], f"{gmat}.jpg"), log, _ctx["walls"],
                                      paint=obj.editor, dry=_ctx["dry"], volumes=volumes, paint_rows=paint_rows,
-                                     approach_strips=approach_strips, road_footprints=road_footprints,
+                                     approach_strips=approach_strips, road_footprints=road_footprints, left_hand=anc.get("rules", {}).get("left_hand", False),
                                      borders=lambda approaches: _adjacent_ground(tx, ty, _ctx["tiles"], volumes, approaches))
     parking_points = P  # The same finished road surface used for physics and for tyre contact.
     grid = P[:ground.LATTICE ** 2]      # (the terrain's lattice: where the cheap bushes stand, bushes.tile_items)

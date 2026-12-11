@@ -44,6 +44,7 @@ line here (`engine/tests/test_tools.py`).
 | Why is a build slow: which step, what are the workers doing? | `watch_build.py`, then start the build |
 | Why did this build differ from another: which worker built a tile after which, each cell's plan, each fault? | `build_trace.py <track> [--tile x,y]` |
 | Which build switches do the test tracks get, so a build compares with the same code key? | `testbuild.py` (used by `measure.py` and `compare_parts.py`) |
+| Refresh the worldwide OSM sidewalk tags for offline builds | `data/build_sidewalk_tags.py <TSV export folder> <planet date>` (the QLever queries are in the tool) |
 | Refresh the worldwide OpenStreetMap four-seat gondola snapshot for offline builds | `data/build_cableways.py --query`, then `data/build_cableways.py <export.json>` |
 | Refresh the worldwide OpenStreetMap tyre-barrier snapshot that ships with the builder | `data/build_tyre_barriers.py --query`, then `data/build_tyre_barriers.py <export.json>` |
 | Does the same code build the same, round after round (minutes a round: before a merge or a release)? | `stability.py` |
