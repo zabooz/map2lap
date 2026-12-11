@@ -1,6 +1,6 @@
 import {expect, test} from "bun:test";
 import * as THREE from "three";
-import {LiveTrail, type LiveCar, type WorldPosition} from "../../components/liveRace";
+import {GLIDE_DELAY_MS, LiveTrail, type LiveCar, type WorldPosition} from "../../components/liveRace";
 import {speedUpRays} from "./geometry";
 import {Navigation} from "./navigation";
 import {RaceCars} from "./raceCars";
@@ -19,13 +19,13 @@ function road(name: string, y: number, east: number, south: number, cx = 0, cz =
   return mesh;
 }
 
-function spectator() {
+function spectator(trail = new LiveTrail()) {
   const labels = {append() {}, ownerDocument: {createElement: () => ({style: {}, dataset: {}})}} as unknown as HTMLElement;
-  const cars = new RaceCars(labels, new LiveTrail());
+  const cars = new RaceCars(labels, trail);
   const camera = new THREE.PerspectiveCamera();
   const navigation = new Navigation(camera, () => undefined, () => {});
   cars.follow("free");
-  return {cars, frame: () => cars.frame(camera, navigation), place(position: WorldPosition, heading_deg: number | null) {
+  return {cars, camera, frame: (now?: number) => cars.frame(camera, navigation, now), place(position: WorldPosition, heading_deg: number | null) {
     cars.update({cars: [{slot: 0, kind: "player", name: "Driver", place: 1, position, heading_deg} as LiveCar]});
     cars.frame(camera, navigation);
     return cars.group.children[0];
@@ -56,6 +56,47 @@ function expectTyresOnRoad(car: THREE.Object3D, y: number, east: number, south: 
     expect(lowest).toBeCloseTo(0, 5);
   }
 }
+
+test("the ego camera glides through north in step with the buffered car, including a turn in place", () => {
+  const trail = new LiveTrail();
+  const {cars, camera, frame} = spectator(trail);
+  cars.follow("leader", "ego");
+  function report(time: number, heading: number, z: number) {
+    const race = {server_time_ms: time, cars: [{slot: 0, place: 1, position: [0, 0, z], heading_deg: heading} as LiveCar]};
+    trail.push(race, time);
+    cars.update(race);
+  }
+  report(1000, 354, 0);
+  report(1060, 6, -2);
+  report(1120, 354, -2);
+  for (let ms = 0; ms <= 120; ms += 15) {
+    frame(1000 + ms + GLIDE_DELAY_MS);
+    const degrees = 6 - Math.abs(ms - 60) / 5;
+    expectPose(camera, degrees, 0, 0);
+    expect(camera.position.z).toBeCloseTo(-2 * Math.min(ms / 60, 1));
+  }
+});
+
+test("the ego camera rides at eye height and turns and banks with the selected car", () => {
+  const {cars, camera, place, frame} = spectator();
+  cars.road.add(road("1ROAD_ground", 0, .1, -.2));
+  cars.follow("leader", "ego");
+  for (const heading of [0, 90]) {
+    const car = place([1, 0, -2], heading);
+    const eye = car.worldToLocal(camera.position.clone());
+    expect(eye.y).toBeGreaterThan(.8);
+    expect(eye.y).toBeLessThan(1.5);
+    expect(Math.abs(eye.x)).toBeLessThan(1);
+    expect(Math.abs(eye.z)).toBeLessThan(2);
+    expect(camera.quaternion.angleTo(car.quaternion)).toBeLessThan(.00001);
+    expect(car.visible).toBe(false);
+  }
+  cars.follow("leader", "follow");
+  expect(frame()).toBe(true);
+  const car = cars.group.children[0];
+  expect(car.visible).toBe(true);
+  expect(camera.position.distanceTo(car.position)).toBeGreaterThan(10);
+});
 
 test("a stationary car gains pitch and bank when its four wheel contacts load, and its tyres settle onto the road", () => {
   const {cars, frame, place} = spectator();

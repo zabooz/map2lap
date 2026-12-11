@@ -58,8 +58,10 @@ Both views use the same live stream. In 3D the reported AC height selects the ro
 On resurfaced roads the wheel samples include the visible finish and the unpainted remainder of the deck.
 The samples set the displayed height, pitch and bank so the tyres meet the road while retaining the reported
 horizontal position and compass heading. Three wheel contacts suffice at an edge. With fewer contacts the model stays
-level at its reported height. The camera can follow the leader
-or a driver by race slot. Free camera keeps its position as cars pass.
+level at its reported height. The camera can follow the leader or a driver by race slot. Follow keeps an exterior
+view. Each rendered frame interpolates position and compass heading at the same buffered time, taking the shorter
+turn across north. Ego looks forward at seated eye height and follows the car's pitch and bank. The exterior model and label of
+the camera car are hidden in Ego. Free camera keeps its position as cars pass.
 An installed course can open before live positions arrive. After the finish, the 3D view keeps the completed course
 until the upcoming course is installed.
 

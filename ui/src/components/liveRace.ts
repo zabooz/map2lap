@@ -3,8 +3,10 @@ import {fmtLap, fmtTime} from "../format";
 import type {LatLon} from "../types";
 
 export type WorldPosition = [number, number, number];
+interface WorldPose {position: WorldPosition; heading_deg: number | null}
 
 export type FollowTarget = "leader" | "free" | number;  // A number is the driver's slot within this race.
+export type RaceCamera = "follow" | "ego";
 
 export interface LiveCar {
   slot: number; place: number; name: string; kind: "player" | "ai";
@@ -122,11 +124,17 @@ export class LiveTrail {
     while (this.frames.length > 1 && this.frames[1].server_time_ms! <= cutoff) this.frames.shift();
   }
 
-  /** Interpolated AC coordinates at browser time nowMs, including deck and tunnel height. */
-  worldAt(nowMs: number) {
-    return sampleCars(this.frames, nowMs + this.offset - GLIDE_DELAY_MS, car => car.position,
-      (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]),
-      (a, b, k): WorldPosition => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]);
+  /** Position and compass heading at the same buffered instant, including when a car turns through north. */
+  posesAt(nowMs: number) {
+    return sampleCars<WorldPose>(this.frames, nowMs + this.offset - GLIDE_DELAY_MS,
+      car => car.position && {position: car.position, heading_deg: car.heading_deg},
+      ({position: a}, {position: b}) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]),
+      (from, to, k) => {
+        const a = from.position, b = to.position;
+        const start = from.heading_deg, end = to.heading_deg;
+        const heading = start == null || end == null ? start ?? end : start + ((end - start + 540) % 360 - 180) * k;
+        return {position: [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k], heading_deg: heading};
+      });
   }
 
   clear() {

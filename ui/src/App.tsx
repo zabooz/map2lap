@@ -17,7 +17,7 @@ import {useFeedback} from "./hooks/useFeedback";
 import {BugIcon, EditorIcon, GearIcon, MultiplayerIcon, MyTracksIcon, NewTrackIcon} from "./components/icons";
 import {MyTracksPane, trackMode, type TrackFilter} from "./components/MyTracksPane";
 import {MULTIPLAYER_KINDS, Multiplayer, type MultiplayerKind, type MapCourse, type RaceMapCourses} from "./components/Multiplayer";
-import {isOn, type FollowTarget} from "./components/liveRace";
+import {isOn, type FollowTarget, type RaceCamera} from "./components/liveRace";
 import {useLiveRace} from "./hooks/useLiveRace";
 import {fmtBytes} from "./format";
 import {NewTrackPane} from "./components/NewTrackPane";
@@ -99,6 +99,7 @@ export function App() {
   const {tracks, car, reload} = useTracks();
   const [mapRace, setMapRace] = useState<RaceMapCourses>({scheduled: {name: ""}});
   const [raceMode, setRaceMode] = useState<"2d" | "3d">("2d");
+  const [raceCamera, setRaceCamera] = useState<RaceCamera>("follow");
   const [cameraChoice, setCameraChoice] = useState<{target: FollowTarget; raceId?: string | null}>({target: "leader"});
   const [sessionHost, setSessionHost] = useState<HTMLElement | null>(null);
   const [raceDetails, setRaceDetails] = useState<HTMLElement | null>(null);
@@ -388,7 +389,7 @@ export function App() {
           {show3D && <ErrorBoundary key={sceneTrack.name} message="The 3D race view could not start">
             <Suspense fallback={<div className={styles.hint}>Loading 3D view …</div>}>
               <RaceScene key={sceneTrack.official?.version ?? sceneTrack.built} name={sceneTrack.name} live={liveRace} course={sceneCourse}
-                         visible={watchingRace} controls={controls} trail={trail} follow={follow} />
+                         visible={watchingRace} controls={controls} trail={trail} follow={follow} camera={raceCamera} />
             </Suspense>
           </ErrorBoundary>}
           {officialMap && <div role="toolbar" aria-label="Race view" className={styles.raceViewBar}>
@@ -403,6 +404,12 @@ export function App() {
                 <option value="leader">Race leader</option>
                 <option value="free">Free camera</option>
                 {liveRace?.cars.map(car => <option value={car.slot} key={car.slot}>{car.place} · {car.name}</option>)}
+              </select>
+            </label>}
+            {show3D && <label>Camera
+              <select value={raceCamera} disabled={follow === "free"} onChange={event => setRaceCamera(event.target.value as RaceCamera)}>
+                <option value="follow">Follow</option>
+                <option value="ego">Ego</option>
               </select>
             </label>}
           </div>}

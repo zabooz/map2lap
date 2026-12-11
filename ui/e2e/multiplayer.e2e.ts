@@ -79,9 +79,9 @@ test("spectators see the running race live: cars on the map and places with thei
   let state = "waiting", elapsed = -1000;
   await page.route("**/api/multiplayer/live", r => r.fulfill({contentType:"text/event-stream", body:`retry: 1000\n\ndata: ${
     JSON.stringify({...current, state, server_time_ms:current.start_at_ms + elapsed, cars:[
-      {...car, slot:4, place:1, name:"Lea", kind:"player", at:[47.001, 11.001], gap_ahead_ms:null},
-      {...car, slot:0, place:2, name:"AI 0", at:[47.0, 11.0], gap_ahead_ms:1849, gap_leader_ms:1849},
-      {...car, slot:1, place:3, name:"AI 1", at:null, gap_ahead_ms:null, gap_leader_ms:null}]})}\n\n`}));
+      {...car, slot:2, place:1, name:"Lea", kind:"player", at:[47.001, 11.001], gap_ahead_ms:null},
+      {...car, slot:1, place:2, name:"AI 0", at:[47.0, 11.0], gap_ahead_ms:1849, gap_leader_ms:1849},
+      {...car, slot:0, place:3, name:"AI 1", at:null, gap_ahead_ms:null, gap_leader_ms:null}]})}\n\n`}));
   await page.goto("/");
   await page.getByTestId("nav-multiplayer").click();
   await expect(page.getByRole("button", {name: "Refresh", exact: true})).toHaveCount(0);
@@ -90,12 +90,13 @@ test("spectators see the running race live: cars on the map and places with thei
   await expect(page.getByTestId("workspace-panel").getByText("07:30", {exact:true})).toBeVisible();
   const live = right.getByRole("region", {name:"Live race"});
   await expect(live.getByText("On the grid")).toBeVisible();
+  await expect(live.getByText(/[↑↓]/)).toHaveCount(0);
   state = "racing";
   elapsed = 61999;
   await expect(live.getByText("Race time 1:01")).toBeVisible();
   elapsed = 62000;
   await expect(live.getByText("Race time 1:02")).toBeVisible();
-  await expect(live.getByRole("listitem")).toHaveText([/1\s*Lea\s*Leader/, /2\s*AI 0\s*AI\s*\+1\.8 s/, /3\s*AI 1\s*AI\s*—/]);
+  await expect(live.getByRole("listitem")).toHaveText([/1\s*Lea\s*↑\s*2\s*Leader/, /2\s*AI 0\s*AI\s*\+1\.8 s/, /3\s*AI 1\s*AI\s*↓\s*2\s*—/]);
   await expect(page.locator(".leaflet-marker-pane").getByText("1", {exact:true})).toBeVisible();
   await expect(page.locator(".leaflet-marker-pane").getByText("2", {exact:true})).toBeVisible();
   await expect(page.locator(".leaflet-marker-pane").getByText("3", {exact:true})).toHaveCount(0);
@@ -312,6 +313,8 @@ test("race map starts in 2D and switches to the installed track with live cars i
   await page.goto("/");
   await page.getByTestId("nav-multiplayer").click();
   const bar = page.getByRole("toolbar", {name: "Race view"});
+  const camera = bar.getByRole("combobox", {name: "Camera", exact: true});
+  await expect(camera).toHaveCount(0);
   await expect(bar.getByRole("button", {name: "3D view"})).toBeDisabled();
   await card(page).hover();
   await card(page).getByRole("button", {name: "Install race track"}).click();
@@ -346,7 +349,9 @@ test("race map starts in 2D and switches to the installed track with live cars i
   const x = async () => (await ai.boundingBox())!.x;
   const follow = bar.getByRole("combobox", {name: "Follow"});
   await expect(follow).toHaveValue("leader", {timeout: 2000});
+  await expect(camera).toHaveValue("follow");
   await follow.selectOption({label: "Free camera"});
+  await expect(camera).toBeDisabled();
   const aiAtRest = await x(), driverX = async () => (await label.boundingBox())!.x;
   const before = await driverX();
   position = [128, 1, -35];
@@ -359,6 +364,10 @@ test("race map starts in 2D and switches to the installed track with live cars i
   aiZ -= 5;
   await expect.poll(async () => Math.abs(await driverX() - otherX)).toBeGreaterThan(10);
   expect(await x()).toBeCloseTo(followedX, 0);
+  await camera.selectOption({label: "Ego"});
+  await expect(ai).toBeHidden();
+  await camera.selectOption({label: "Follow"});
+  await expect(ai).toBeVisible();
   position = null;
   await expect(label).toHaveCount(0);
   await page.getByRole("button", {name: "2D map", exact: true}).click();

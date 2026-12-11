@@ -1,16 +1,20 @@
 import * as THREE from "three";
-import type {FollowTarget, LiveRace, LiveTrail, WorldPosition} from "../../components/liveRace";
+import type {FollowTarget, LiveRace, LiveTrail, RaceCamera, WorldPosition} from "../../components/liveRace";
 import {HALF_TRACK, HALF_WHEELBASE, RaceRoad} from "./raceRoad";
 import {RaceCarAssets} from "./raceCarAssets";
 import type {Navigation} from "./navigation";
 
 export interface SlotAppearance {slot: number; model: string; skin: string}
 
+// Approximate seated eye height in metres above the tyre plane. Exterior models have no common seat reference.
+const EYE_HEIGHT = 1.15;
+
 interface CarMarker {
   appearance?: Promise<THREE.Group | null>;
   model: THREE.Group;
   label: HTMLSpanElement;
   heading: number;
+  drawnHeading?: number;
   lastPose?: WorldPosition;
   curvature: number;
   wheels: THREE.Object3D[];
@@ -63,6 +67,8 @@ export class RaceCars {
   private template = carModel(this.materials[0], this.materials[2], this.materials[3]);
   private markers = new Map<number, CarMarker>();
   private target: FollowTarget = "leader";
+  private cameraMode: RaceCamera = "follow";
+  private onboard: THREE.Group | null = null;
   private previousPosition: THREE.Vector3 | null = null;
   private projected = new THREE.Vector3();
   private changed = false;
@@ -94,10 +100,12 @@ export class RaceCars {
     this.update(this.race);
   }
 
-  follow(target: FollowTarget) {
-    if (target === this.target) return;
+  follow(target: FollowTarget, mode: RaceCamera = "follow") {
+    if (target === this.target && mode === this.cameraMode) return;
     this.target = target;
+    this.cameraMode = mode;
     this.previousPosition = null;
+    this.changed = true;
   }
 
   update(race: LiveRace | null) {
@@ -105,6 +113,7 @@ export class RaceCars {
       this.previousPosition = null;
       for (const marker of this.markers.values()) {
         marker.lastPose = undefined;
+        marker.reportedY = undefined;
         marker.curvature = 0;
         marker.model.visible = false;
       }
@@ -152,7 +161,6 @@ export class RaceCars {
       if (body instanceof THREE.Mesh) body.material = this.materials[car.kind === "player" ? 0 : 1];
       if (car.heading_deg != null) {
         const heading = THREE.MathUtils.degToRad(car.heading_deg);
-        if (marker.heading !== heading) marker.roadRevision = -1;
         if (marker.lastPose)
           marker.curvature = turnCurvature(marker.lastPose, car.position, marker.heading, heading, marker.curvature);
         marker.lastPose = car.position;
@@ -168,23 +176,26 @@ export class RaceCars {
     this.changed = true;
   }
 
-  frame(camera: THREE.PerspectiveCamera, navigation: Navigation) {
+  frame(camera: THREE.PerspectiveCamera, navigation: Navigation, nowMs = Date.now()) {
     let changed = this.changed;
     this.changed = false;
-    if (!this.markers.size) { this.previousPosition = null; return changed; }
-    const positions = this.trail.worldAt(Date.now());
+    if (!this.markers.size && !this.onboard) { this.previousPosition = null; return changed; }
+    const poses = this.trail.posesAt(nowMs);
     let followed: THREE.Group | undefined, place = Infinity;
     for (const car of this.race?.cars ?? []) {
       const marker = this.markers.get(car.slot);
       if (!marker) continue;
-      const at = positions.get(car.slot) ?? car.position;
+      const pose = poses.get(car.slot);
+      const at = pose?.position ?? car.position;
       if (!at) continue;
+      const heading = pose?.heading_deg != null ? THREE.MathUtils.degToRad(pose.heading_deg) : marker.heading;
       const model = marker.model, p = model.position;
-      if (p.x !== at[0] || marker.reportedY !== at[1] || p.z !== at[2] || marker.roadRevision !== this.road.revision) {
-        const travel = model.visible ? (at[0] - p.x) * Math.sin(marker.heading) - (at[2] - p.z) * Math.cos(marker.heading) : 0;
+      if (p.x !== at[0] || marker.reportedY !== at[1] || p.z !== at[2] || marker.drawnHeading !== heading || marker.roadRevision !== this.road.revision) {
+        const travel = marker.reportedY !== undefined ? (at[0] - p.x) * Math.sin(heading) - (at[2] - p.z) * Math.cos(heading) : 0;
         marker.reportedY = at[1];
+        marker.drawnHeading = heading;
         p.set(...at);
-        this.road.align(p, marker.heading, model.rotation);
+        this.road.align(p, heading, model.rotation);
         const distance = travel / Math.cos(model.rotation.x);
         for (const wheel of marker.wheels)
           wheel.rotation.x = (wheel.rotation.x - distance / wheel.userData.wheelRadius) % (2 * Math.PI);
@@ -200,8 +211,22 @@ export class RaceCars {
         place = car.place;
       }
     }
-    // Keep pan, orbit and zoom relative to the chosen car as it moves.
-    if (followed) {
+    if (followed && this.cameraMode === "ego") {
+      this.onboard = followed;
+      followed.visible = false;
+      this.projected.set(0, EYE_HEIGHT, 0).applyQuaternion(followed.quaternion).add(followed.position);
+      if (!camera.position.equals(this.projected) || !camera.quaternion.equals(followed.quaternion)) {
+        camera.position.copy(this.projected);
+        camera.quaternion.copy(followed.quaternion);
+        camera.updateMatrixWorld();
+        changed = true;
+      }
+      navigation.lastGround = followed.position.y;
+      navigation.height = camera.position.y - navigation.lastGround;
+      navigation.zoomLeft = 0;
+    } else if (followed) {
+      // Keep pan, orbit and zoom relative to the chosen car as it moves.
+      this.onboard = null;
       if (!this.previousPosition) {
         navigation.showStretch(followed.position, new THREE.Vector3(0, 0, -1).applyQuaternion(followed.quaternion));
         this.previousPosition = followed.position.clone();
@@ -213,7 +238,13 @@ export class RaceCars {
         camera.updateMatrixWorld();
         this.previousPosition.copy(followed.position);
       }
-    } else this.previousPosition = null;
+    } else {
+      if (this.onboard) {
+        navigation.showStretch(this.onboard.position, this.projected.set(0, 0, -1).applyQuaternion(this.onboard.quaternion));
+        this.onboard = null;
+      }
+      this.previousPosition = null;
+    }
     for (const {model, label} of this.markers.values()) {
       const point = this.projected.copy(model.position);
       point.y += 1.7;

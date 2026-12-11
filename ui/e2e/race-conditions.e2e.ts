@@ -7,7 +7,8 @@ test("the next grid stands on the left with its rolls, the current race on the r
   const next = {round_id:"next", track:"m2l_future", track_version:1, installed:false, installed_cars:["car_a"],
     track_info:{title:"Next valley",kind:"route",length_m:4600}, conditions,record:null,
     cars:["car_a"],grid_size:12,entries:[],entry:null,launch_pending:false,driver:"Driver",preparing:null,
-    starting_grid:[{position:1,kind:"ai",name:"AI 7",roll:93},{position:2,kind:"ai",name:"AI 2",roll:12}]};
+    starting_grid:[{position:1,kind:"ai",name:"AI 7",roll:93},{position:2,kind:"ai",name:"AI 2",roll:12},
+      {position:3,kind:"player",name:"Sam",roll:8}]};
   await page.route("**/api/multiplayer", r => r.fulfill({json:{...next,server_time_ms:Date.now(),scheduled_ms:Date.now()+600000,
     current:{...hill, race_id:"current", phase:"waiting", start_at_ms:Date.now()+120000},
     join:{...hill,installed:false,car:"car_a",race_id:"current",slot:2,name:"Driver",start_at_ms:Date.now()+120000}}}));
@@ -18,7 +19,16 @@ test("the next grid stands on the left with its rolls, the current race on the r
   await expect(right.getByText("Current race")).toBeVisible();
   const left = page.getByTestId("workspace-panel");
   await expect(left.getByRole("heading",{name:"Next valley"})).toBeVisible();
-  await expect(left.getByRole("region",{name:"Starting grid"}).getByRole("listitem")).toHaveText([/1\s*AI 7\s*AI\s*93/, /2\s*AI 2\s*AI\s*12/]);
+  const grid = left.getByRole("region",{name:"Starting grid"}).getByRole("list");
+  const rows = grid.getByRole("listitem");
+  await expect(rows).toHaveText([/1\s*AI 7\s*AI\s*93/, /2\s*AI 2\s*AI\s*12/, /3\s*Sam\s*8/]);
+  await grid.scrollIntoViewIfNeeded();
+  await expect(rows.nth(1)).toBeInViewport({ratio: 1});
+  await expect(rows.nth(2)).not.toBeInViewport();
+  await grid.hover();
+  await page.mouse.wheel(0, 100);
+  await expect(rows.nth(2)).toBeInViewport({ratio: 1});
+  await expect(rows.first()).not.toBeInViewport();
 });
 
 test("a race that is over stays on the right as the last race until the next one takes its place", async ({page}) => {

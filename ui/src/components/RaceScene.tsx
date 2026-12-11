@@ -5,15 +5,16 @@ import {fetchJson, MeshFetchError} from "../editor/scene/requests";
 import type {Controls} from "../editor/scene/controls";
 import {DEFAULT_WEATHER} from "../editor/scene/weather";
 import type {MapCourse} from "./Multiplayer";
-import type {FollowTarget, LiveRace, LiveTrail} from "./liveRace";
+import type {FollowTarget, LiveRace, LiveTrail, RaceCamera} from "./liveRace";
 import styles from "./RaceScene.module.css";
 
 interface GridAppearance {
   race_id: string; cars: SlotAppearance[]; conditions?: MapCourse["conditions"]; sun_angle?: number;
 }
 
-export default function RaceScene({name, live, course, trail, controls, visible, follow}: {
+export default function RaceScene({name, live, course, trail, controls, visible, follow, camera}: {
   name: string; live: LiveRace | null; course?: MapCourse; trail: LiveTrail; controls: Controls; visible: boolean; follow: FollowTarget;
+  camera: RaceCamera;
 }) {
   const host = useRef<HTMLDivElement>(null), labels = useRef<HTMLDivElement>(null);
   const view = useRef<TrackView | null>(null), cars = useRef<RaceCars | null>(null);
@@ -32,7 +33,7 @@ export default function RaceScene({name, live, course, trail, controls, visible,
   }, [name, trail]);
   useEffect(() => view.current?.setControls(controls), [controls, name, trail]);
   useEffect(() => view.current?.show(visible), [visible, name, trail]);
-  useEffect(() => cars.current?.follow(follow), [follow, name, trail]);
+  useEffect(() => cars.current?.follow(follow, camera), [follow, camera, name, trail]);
   const raceId = live?.race_id;
   const [gridSetup, setGridSetup] = useState<Pick<GridAppearance, "race_id" | "conditions" | "sun_angle"> | null>(null);
   const activeSetup = gridSetup?.race_id === (raceId ?? course?.raceId) ? gridSetup : null;

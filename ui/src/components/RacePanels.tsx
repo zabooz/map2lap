@@ -61,11 +61,21 @@ export function RaceGridPanel({rows}: {rows: GridPlace[]}) {
   return <section className={card.card} aria-label="Starting grid"><div className={card.content}>
     <div className={card.top}><h2 className={card.title}>Starting grid</h2>
       <span className={card.time}>Roll</span></div>
-    {rows.length ? <ol className={styles.list}>{rows.map(row => <li key={row.position} value={row.position}>
-      <span className={styles.place}>{row.position}</span><span>{row.name}{row.kind === "ai" && <small> AI</small>}</span>
+    {rows.length ? <ol className={`${styles.list} ${styles.startingGrid}`}>{rows.map(row => <li key={row.position} value={row.position}>
+      <span className={styles.place}>{row.position}</span><span className={styles.driverName} title={row.name}>{row.name}{row.kind === "ai" && <small> AI</small>}</span>
       <span className={styles.gap} title="Roll">{row.roll}</span>
     </li>)}</ol> : <p className={styles.note}>No players entered yet.</p>}
   </div></section>;
+}
+
+/** Each live slot is the zero-based index of the car in this race's frozen grid. */
+function PlaceChange({slot, place}: {slot: number; place: number}) {
+  const gain = slot + 1 - place;
+  if (!gain) return null;
+  const count = Math.abs(gain);
+  const label = `${count} ${count === 1 ? "place" : "places"} ${gain > 0 ? "gained" : "lost"} since the start`;
+  return <span className={gain > 0 ? styles.gained : styles.lost} role="img" aria-label={label} title={label}>
+    {gain > 0 ? "↑" : "↓"} {count}</span>;
 }
 
 /** The race that runs now: each car's place, name and gap to the car ahead (the leader once finished: its race time;
@@ -75,7 +85,8 @@ export function LiveRacePanel({race}: {race: LiveRace}) {
     <div className={card.top}><h2 className={card.title}>Live</h2>
       <span className={card.time}>{raceTimeLabel(race)}</span></div>
     <ol className={styles.list}>{race.cars.map(car => <li key={car.slot} value={car.place}>
-      <span className={styles.place}>{car.place}</span><span>{car.name}{car.kind === "ai" && <small> AI</small>}</span>
+      <span className={styles.place}>{car.place}</span><span>{car.name}{car.kind === "ai" && <small> AI</small>}
+        {race.state === "racing" && <PlaceChange slot={car.slot} place={car.place} />}</span>
       <span className={styles.gap}>{gapLabel(car)}</span>
     </li>)}</ol>
   </div></section>;

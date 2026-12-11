@@ -65,11 +65,11 @@ test("3D cars glide in track metres including height and do not cross race bound
   const trail = new LiveTrail();
   trail.push({...view(1000, {position: [20, 5, -10]}), race_id: "one"}, 1000);
   trail.push({...view(1250, {position: [30, 7, -16]}), race_id: "one"}, 1250);
-  expect(trail.worldAt(1125 + GLIDE_DELAY_MS).get(0)).toEqual([25, 6, -13]);
+  expect(trail.posesAt(1125 + GLIDE_DELAY_MS).get(0)?.position).toEqual([25, 6, -13]);
   trail.push({...view(1500, {position: [-8, 2, 6]}), race_id: "two"}, 1500);
-  expect(trail.worldAt(1500).get(0)).toEqual([-8, 2, 6]);
+  expect(trail.posesAt(1500).get(0)?.position).toEqual([-8, 2, 6]);
   trail.push({...view(1750, {position: null}), race_id: "two"}, 1750);
-  expect(trail.worldAt(1950).has(0)).toBe(false);
+  expect(trail.posesAt(1950).has(0)).toBe(false);
 });
 
 test("an 18 Hz stream glides between buffered samples on both maps", () => {
@@ -82,6 +82,6 @@ test("an 18 Hz stream glides between buffered samples on both maps", () => {
   for (const now of [1000, 1016, 1032]) {
     const shown = now - Math.round(1000 / 18) - 100;
     expect(trail.at(now).get(0)![0]).toBeCloseTo(47 + shown / 1e7, 9);
-    expect(trail.worldAt(now).get(0)![0]).toBeCloseTo(shown / 100, 5);
+    expect(trail.posesAt(now).get(0)!.position[0]).toBeCloseTo(shown / 100, 5);
   }
 });

@@ -2,7 +2,13 @@
 .list li { display: grid; grid-template-columns: 2ch minmax(0,1fr) auto; align-items: baseline; gap: 10px; padding: 7px 0; }
 .list li + li { border-top: 1px solid var(--line); }
 .list span { overflow-wrap: anywhere; }
+.startingGrid { --row-height: 2rem; max-height: calc(2 * var(--row-height)); overflow-y: auto; }
+.startingGrid li { height: var(--row-height); align-items: center; padding-block: 0; }
+.driverName { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .place { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; }
+.gained, .lost { display: inline-block; margin-inline-start: .5em; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.gained { color: var(--ok); }
+.lost { color: var(--error); }
 .list small, .note { margin: 0; color: var(--muted); font-size: 13px; }
 .gap { font-variant-numeric: tabular-nums; color: var(--muted); }
 /* the track record: its time, the driver who holds it below */
