@@ -21,11 +21,12 @@ class MultiplayerTest(unittest.TestCase):
             info = {"title": "Hill climb", "length_m": 7300, "kind": "route"}
             ticket = dict(race_id="current", track="m2l_hill", track_version=2, car="bmw",
                           name="Driver", password="race-password", host="203.0.113.42", port=9600,
-                          conditions=wet, track_info=info)
+                          conditions=wet, track_info=info, timeMinutes=1350)
             grid = [{"position": 1, "name": "AI 3", "kind": "ai", "roll": 90}]
             draft = dict(track="m2l_other", track_version=1, cars=["bmw"], conditions={"kind": "dry"},
-                         track_info={"title": "Other"}, join=ticket, starting_grid=grid)
+                         track_info={"title": "Other"}, timeMinutes=450, join=ticket, starting_grid=grid)
             view = multiplayer.player_view(draft, Path(root), "Driver")
+            self.assertEqual((view["timeMinutes"], view["join"]["timeMinutes"]), (450, 1350))
             self.assertEqual(view["starting_grid"], grid)
             current = {"race_id": "r0", "phase": "racing", "track": "m2l_hill", "starting_grid": grid}
             self.assertEqual(multiplayer.player_view({**draft, "current": current}, Path(root), "Driver")["current"],

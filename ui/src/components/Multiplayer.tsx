@@ -98,10 +98,10 @@ function registrationClock(grid: Grid, now: number): {label: string; value: stri
 /** Whether a race is still to come or on the road (its track is the one on the map). Pure. */
 const running = (race: Current | null | undefined) => !!race && race.phase !== "finished" && race.phase !== "failed";
 
-export interface MapCourse {name: string; version?: number | null; raceId?: string; conditions?: RaceFacts["conditions"]}
+export interface MapCourse {name: string; timeMinutes?: number | null; version?: number | null; raceId?: string; conditions?: RaceFacts["conditions"]}
 
 function course(race: RaceFacts & {race_id?: string; round_id?: string}): MapCourse {
-  return {name: race.track, version: race.track_version, raceId: race.race_id ?? race.round_id, conditions: race.conditions};
+  return {name: race.track, version: race.track_version, raceId: race.race_id ?? race.round_id, conditions: race.conditions, timeMinutes: race.timeMinutes};
 }
 export interface RaceMapCourses {scheduled: MapCourse; finished?: MapCourse}
 

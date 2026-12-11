@@ -37,11 +37,10 @@ export default function RaceScene({name, live, course, trail, controls, visible,
   const [gridSetup, setGridSetup] = useState<Pick<GridAppearance, "race_id" | "conditions" | "sun_angle"> | null>(null);
   const activeSetup = gridSetup?.race_id === (raceId ?? course?.raceId) ? gridSetup : null;
   const conditions = activeSetup?.conditions ?? course?.conditions;
-  // Older official servers use the fixed AC join angle of 48 degrees, also before the grid freezes.
-  const sunAngle = activeSetup?.sun_angle ?? 48;
+  // The actual AC join angle takes over from the scheduled track-local clock once the grid exists.
+  const hour = activeSetup?.sun_angle != null ? 13 + activeSetup.sun_angle / 16 : (course?.timeMinutes ?? 16 * 60) / 60;
   useEffect(() => view.current?.setWeather({...DEFAULT_WEATHER, ...conditions}), [conditions, name, trail]);
-  // AC's SUN_ANGLE advances 16 degrees per local hour from 13:00, as in server.sun_angle.
-  useEffect(() => view.current?.setClock(13 + sunAngle / 16), [sunAngle, name, trail]);
+  useEffect(() => view.current?.setClock(hour), [hour, name, trail]);
   useEffect(() => {
     const markers = cars.current;
     if (!markers || !raceId) return;

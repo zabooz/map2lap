@@ -45,3 +45,9 @@ export function buildOptionRows(options: Partial<BuildOptions>, area = false) {
 
 export const fmtLatLon = (lat: number, lon: number) => `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
 export const shortName = (name: string) => name.split(", ").slice(0, 3).join(", ");
+
+/** A clock's minutes after midnight as "hh:mm". Pure. */
+export function clockText(minutes: number) {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+}

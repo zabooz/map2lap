@@ -160,13 +160,13 @@ def player_view(value, ac, name):
     """Enrich public grid data with local content availability. Never expose a join secret."""
     result = {k: value.get(k) for k in ("round_id", "track", "track_version", "cars", "grid_size",
                                          "registration", "registration_ms", "scheduled_ms", "server_time_ms", "entries", "entry", "preparing", "removed",
-                                         "track_info", "record", "conditions", "car_names",
+                                         "track_info", "record", "conditions", "timeMinutes", "car_names",
                                          "starting_grid", "current")}
     result.update(driver=name, installed=installed(ac, value["track"], value["track_version"]),
                   installed_cars=[c for c in value["cars"] if has_car(ac, c)], join=None)
     if ticket := value.get("join"):
         result["join"] = {k: ticket.get(k) for k in ("race_id", "slot", "track", "track_version", "car", "name", "start_at_ms",
-                                                      "track_info", "record", "conditions", "starting_grid")}
+                                                      "track_info", "record", "conditions", "timeMinutes", "starting_grid")}
         result["join"].update(installed=installed(ac, ticket["track"], ticket.get("track_version")),
                               car_installed=has_car(ac, ticket["car"]))
     return result

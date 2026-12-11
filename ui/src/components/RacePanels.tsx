@@ -1,4 +1,4 @@
-import {fmtBytes, fmtLap, fmtSize} from "../format";
+import {clockText, fmtBytes, fmtLap, fmtSize} from "../format";
 import {gapLabel, raceTimeLabel, resultLabel, type LiveRace, type RaceResult} from "./liveRace";
 import type {Mode, Track} from "../types";
 import {DEFAULT_WEATHER, type WeatherOptions} from "../editor/scene/weather";
@@ -8,6 +8,7 @@ import styles from "./RacePanels.module.css";
 export interface GridPlace {position: number; name: string; kind: "player" | "ai"; roll: number}
 export interface RaceFacts {
   track: string;
+  timeMinutes?: number | null;
   track_version?: number | null;
   track_info?: {title: string; kind: Mode; length_m: number | null} | null;
   conditions?: Omit<WeatherOptions, "windscreenSnow">;
@@ -44,6 +45,7 @@ export function RaceTrackPanel({race, local, stage, clockLabel, clock, clockColo
           <small>by {race.record.name}</small></> : "No time yet"}</dd></div>
       </dl>
       <dl className={card.stats} aria-label="Race conditions">
+        <div><dt>Time of day</dt><dd>{clockText(race.timeMinutes ?? 16 * 60)}</dd></div>
         <div><dt>Weather</dt><dd>{weather}{c.fog ? " · fog" : ""}</dd></div>
         <div><dt>Season</dt><dd>{cap(c.kind === "snow" ? "winter" : c.season)}</dd></div>
         <div><dt>Air</dt><dd>{c.airTemperature} °C</dd></div>

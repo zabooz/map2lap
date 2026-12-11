@@ -50,12 +50,6 @@ const SKY: (Light & {height: number})[] = [
 
 export const MOON_COLOUR = "#aebfe6";           // cold: moonlight is the sun's, but the eye sees it blue in the dark
 
-/** A clock's minutes after midnight as "hh:mm". Pure. */
-export function clockText(minutes: number) {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
-}
-
 /** A hex colour between two others. Pure. */
 function blendColour(a: string, b: string, k: number) {
   const channel = (from: number) => {

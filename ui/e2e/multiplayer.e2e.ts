@@ -70,10 +70,10 @@ test("install, roll once, then launch the assigned AC session without an admin o
 
 test("spectators see the running race live: cars on the map and places with their gaps", async ({page}) => {
   const car = {kind:"ai", heading_deg:90, progress_m:300, gap_leader_ms:null, total_ms:null};
-  const current = {race_id:"r1", track:"m2l_delta", track_version:1, phase:"racing", start_at_ms:Date.now()-60000};
+  const current = {race_id:"r1", track:"m2l_delta", track_version:1, timeMinutes:1350, phase:"racing", start_at_ms:Date.now()-60000};
   await page.route("**/api/multiplayer", async route => {
     const response = await route.fetch();
-    await route.fulfill({response, json:{...await response.json(), current}});
+    await route.fulfill({response, json:{...await response.json(), timeMinutes:450, current}});
   });
   // the stream as the local server sends it: one view, then the stream ends and the page's EventSource asks again
   let state = "waiting", elapsed = -1000;
@@ -86,6 +86,8 @@ test("spectators see the running race live: cars on the map and places with thei
   await page.getByTestId("nav-multiplayer").click();
   await expect(page.getByRole("button", {name: "Refresh", exact: true})).toHaveCount(0);
   const right = page.getByRole("complementary", {name:"Race details"});
+  await expect(right.getByText("22:30", {exact:true})).toBeVisible({timeout:3000});
+  await expect(page.getByTestId("workspace-panel").getByText("07:30", {exact:true})).toBeVisible();
   const live = right.getByRole("region", {name:"Live race"});
   await expect(live.getByText("On the grid")).toBeVisible();
   state = "racing";
@@ -425,11 +427,11 @@ test("the 3D sky follows the active grid's weather and AC sun angle", async ({pa
 });
 
 test("the scheduled course previews its weather before a grid exists", async ({page}) => {
-  let raining = false, appearanceReads = 0;
+  let raining = false, timeMinutes = 960, appearanceReads = 0;
   await page.route("**/api/multiplayer", async route => {
     const response = await route.fetch();
     const grid = await response.json();
-    await route.fulfill({response, json: {...grid, conditions: {kind: raining ? "rain" : "dry",
+    await route.fulfill({response, json: {...grid, timeMinutes, conditions: {kind: raining ? "rain" : "dry",
       intensity: raining ? "heavy" : "light", season: "summer", fog: false, airTemperature: 20,
       roadTemperature: 26, windSpeed: 0, windDirection: 0}}});
   });
@@ -446,5 +448,7 @@ test("the scheduled course previews its weather before a grid exists", async ({p
   const clear = await raceSky(page);
   raining = true;
   await expect.poll(() => raceSky(page)).not.toEqual(clear);
+  timeMinutes = 0;
+  await expect.poll(async () => Math.max(...await raceSky(page))).toBeLessThan(.25);
   expect(appearanceReads).toBe(0);
 });

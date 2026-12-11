@@ -1,5 +1,6 @@
 import {expect, test} from "bun:test";
-import {clockText, lightAt, moonDirection, offsetHours, sunDirection, sunHeight, trackPlace, type Place} from "./sun";
+import {clockText} from "../../format";
+import {lightAt, moonDirection, offsetHours, sunDirection, sunHeight, trackPlace, type Place} from "./sun";
 
 const RECHBERG: Place = {lat: 46.518829, lon: 14.57707, utcOffset: 1};
 

@@ -1,6 +1,6 @@
 import {useEffect, useState} from "react";
 import styles from "./SunClock.module.css";
-import {clockText} from "./sun";
+import {clockText} from "../../format";
 import type {TrackView} from "./view";
 
 const START = 10 * 60;          // minutes after midnight a track opens at
