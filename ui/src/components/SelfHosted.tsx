@@ -12,7 +12,7 @@ import styles from "./SelfHosted.module.css";
 export type LobbyKind = "route" | "circuit" | "area";
 /** One lobby in the site's list (no address, password or code: those stay with the local server). */
 export interface LobbyItem {
-  id: string; source?: "kunos"; layout?: string; track: string; title: string; kind: LobbyKind; length_m: number | null; region: string; car: string;
+  id: string; source?: "official" | "kunos"; track_version?: number; layout?: string; track: string; title: string; kind: LobbyKind; length_m: number | null; region: string; car: string;
   session?: LobbySession; laps: number | null; host: string; members: number; slots: number; password: boolean; started: boolean;
   conditions: Omit<WeatherOptions, "windscreenSnow">;
 }
@@ -31,7 +31,7 @@ export interface Hosting {
   members: Member[]; starts: number; kind: LobbyKind | null; error: string | null; track: string | null; layout?: string | null;
 }
 /** One of the user's tracks: reason says why it cannot host a lobby (null: it can). */
-export interface HostTrack {source?: "kunos"; layout?: string; name: string; title: string | null; kind: LobbyKind; sessions: LobbySession[]; built?: number | null; places: number; reason: string | null}
+export interface HostTrack {source: "m2l" | "official" | "kunos"; layout?: string; name: string; title: string | null; kind: LobbyKind; sessions: LobbySession[]; built?: number | null; places: number; reason: string | null}
 interface Overview {tracks: HostTrack[]; lobbies: LobbyItem[]; error: string | null; hosting: Hosting}
 
 /** Multiplayer → Lobbies: host a lobby (left), the open lobbies (middle), the picked lobby (right). */
@@ -99,7 +99,8 @@ export function SelfHosted({acOk, settings, details, middle}: {
   useMultiplayerNotice("lobby-offline", "Lobby service", offline ? "Map2Lap's server does not answer. Reconnecting…" : overview?.error);
   useMultiplayerNotice("lobby-view", "Could not read the lobby", shown ? viewError : "");
   return <div className={styles.panel}>
-    {overview && <HostPanel tracks={overview.tracks} hosting={overview.hosting} acOk={acOk} settings={settings} act={act} />}
+    {overview && <HostPanel tracks={overview.tracks} hosting={overview.hosting} acOk={acOk} settings={settings} act={act}
+      onInstalled={() => setListRefresh(v => v + 1)} />}
     {middle && createPortal(<LobbyList lobbies={overview?.lobbies ?? null} picked={shown}
       onPick={id => { setPicked(id); setViewError(""); }} />, middle)}
     {details && view && view.id === shown && createPortal(<LobbyDetails view={view} act={act}

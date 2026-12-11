@@ -79,6 +79,15 @@ class LobbyRoutes(unittest.TestCase):
         getattr(handler, "do_" + handler.command)()
         return handler.send_response.call_args.args[0], json.loads(handler.wfile.getvalue())
 
+    def test_lobby_picker_omits_editor_saves_and_keeps_unedited_builds(self):
+        for name, recipe in (("original", {}), ("overwritten", {"source": "base"}),
+                             ("saved_copy", {"source": "base"})):
+            folder = self.ac / "content/tracks" / name
+            (folder / "data").mkdir(parents=True)
+            server.mytracks.save(folder, {"title": name, "edits": recipe, "points": [], "built": 0})
+        tracks = self.request("/api/lobby")[1]["tracks"]
+        self.assertEqual([track["name"] for track in tracks], ["original"])
+
     def test_a_lobby_offers_at_most_eight_places(self):
         folder = self.ac / "content" / "tracks" / "m2l_pass"
         (folder / "ui").mkdir(parents=True)
@@ -87,6 +96,18 @@ class LobbyRoutes(unittest.TestCase):
         self.answers[""] = []
         with mock.patch.object(server.mytracks, "listing", return_value=[entry]):
             self.assertEqual(self.request("/api/lobby")[1]["tracks"][0]["places"], 8)
+
+    def test_official_lobby_requires_the_published_version_without_a_build(self):
+        self.answers[ID] = view(source="official", track_version=2, info=None)
+        with self.track("a" * 64), mock.patch.object(lobby, "request", return_value=self.answers[ID]), \
+                mock.patch.object(lobbyfresh, "current_data", side_effect=AssertionError):
+            mark = self.ac / "content/tracks/m2l_pass" / server.mytracks.FILE
+            mark.write_text(json.dumps({"official": {"id": "pass", "version": 1}}))
+            self.request(f"/api/lobby/{ID}/join", {})
+            self.assertEqual(self.posted[-1][1], {"state": "failed", "reason": "content"})
+            mark.write_text(json.dumps({"official": {"id": "pass", "version": 2}}))
+            self.assertEqual(self.request(f"/api/lobby/{ID}/build", {})[1]["state"], "ready")
+        self.build.assert_not_called()
 
     def test_kunos_layout_lists_and_becomes_ready_only_when_installed(self):
         track, layout = "ks_brands_hatch", "indy"

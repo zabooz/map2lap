@@ -27,10 +27,15 @@ class Hostable(unittest.TestCase):
     def test_a_fresh_track_is_hostable(self):
         self.assertIsNone(lobbyfresh.hostable(fresh(), self.UI, NOW, CURRENT))
 
+    def test_published_tracks_use_installed_content_and_places_without_build_freshness(self):
+        track = fresh(official={"id": "route", "version": 1}, version="old", data={}, built=None)
+        self.assertIsNone(lobbyfresh.hostable(track, self.UI, NOW, {}))
+        self.assertEqual(lobbyfresh.hostable(track, {"pitboxes": 1}, NOW, {}), "Too few start places")
+        self.assertIsNotNone(lobbyfresh.hostable({**track, "kn5_bytes": None}, self.UI, NOW, {}))
+
     def test_refusals(self):
         cases = {
             "Saved in the Editor: only fresh builds can be hosted": fresh(edited=True),
-            "Choose Multiplayer → Map2Lap to race this track": fresh(official={"id": "x", "version": 1}),
             "Not built": fresh(kn5_bytes=None),
             "Built with another Map2Lap version": fresh(version="0.8.9"),
             "Map data changed since this build": fresh(data={"overture": "2026-10-01.0", "osm": "etag-2"}),

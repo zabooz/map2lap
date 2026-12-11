@@ -15,3 +15,4 @@
 
 .trackHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--sidebar-label); }
 .trackSelect { width: 100%; min-width: 0; height: 38px; }
+.trackSelect, .openActions { margin-block-start: 6px; }

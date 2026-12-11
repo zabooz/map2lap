@@ -70,7 +70,8 @@ def build_choice(folder, entry, now, current):
         ui = json.loads((Path(folder) / "ui/ui_track.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         ui = {}
-    return {"name": entry["name"], "title": entry.get("title"), "kind": entry["kind"], "built": entry.get("built"),
+    return {"source": "official" if entry.get("official") else "m2l",
+            "name": entry["name"], "title": entry.get("title"), "kind": entry["kind"], "built": entry.get("built"),
             "length_m": entry.get("length_m"), "region": _region(ui), "sessions": sessions(entry["kind"], ui),
             "places": lobbyfresh.lobby_places(ui), "reason": lobbyfresh.hostable(entry, ui, now, current)}
 
@@ -137,6 +138,13 @@ class Hosting:
         entry = next((t for t in self.listing(ac) if t["name"] == track_dir.name), None)
         if not entry:
             raise Refused("Not built", 409)
+        if entry.get("official") or source == "official":
+            mark = entry.get("official")
+            release = mark.get("version") if isinstance(mark, dict) else None
+            if (source != "official" or type(release) is not int or release < 1
+                    or not multiplayer.installed(Path(ac), track_dir.name, release)):
+                raise Refused("Choose an installed Map2Lap release.", 409)
+            return build_choice(track_dir, entry, self.now(), {}), {"source": "official", "track_version": release}
         current = self.current_data(True)
         return build_choice(track_dir, entry, self.now(), current), {**current, "code": entry.get("code")}
 
@@ -162,7 +170,7 @@ class Hosting:
             self.close()
             slots = min(int(options["slots"]), entry["places"])
             setup = {"track": track_dir.name, "layout": layout, "source": source,
-                     "car": options["car"], "slots": slots,
+                     "track_version": identity.get("track_version"), "car": options["car"], "slots": slots,
                      "session": session, "laps": options.get("laps") if kind == "circuit" and session == "race" else None,
                      "sun_angle": options["sun_angle"],
                      "ambient": conditions["airTemperature"], "road": conditions["roadTemperature"],
@@ -176,8 +184,9 @@ class Hosting:
             if stock:
                 kunostracks.install_server_data(ac, track_dir, layout)
             else:
-                body["checksum"] = self.sum = self.checksum(track_dir)
-                self.stamp = _stamp(track_dir)
+                if source != "official":
+                    body["checksum"] = self.sum = self.checksum(track_dir)
+                    self.stamp = _stamp(track_dir)
                 acserver.install_track_data(ac, track_dir)
             self.server = self.server_class(ac, self.work)
             self.track_dir, self.setup, self.kind = track_dir, setup, kind
@@ -232,7 +241,7 @@ class Hosting:
             if self.phase == "closed":
                 return None
             return {"host": "127.0.0.1", "port": self.ports["tcp"], "password": self.password,
-                    "source": self.setup["source"], "layout": self.setup["layout"],
+                    "source": self.setup["source"], "layout": self.setup["layout"], "track_version": self.setup["track_version"],
                     "car": self.setup["car"], "track": self.setup["track"], "laps": self.setup["laps"],
                     "kind": self.kind, "session": self.setup["session"]}
 
@@ -250,6 +259,9 @@ class Hosting:
             if self.setup["source"] == "kunos":
                 if not kunostracks.entry(self.track_dir.parents[2], self.track_dir.name, self.setup["layout"]):
                     return self.close("The hosted Kunos layout is no longer installed")
+            if self.setup["source"] == "official" and not multiplayer.installed(
+                    self.track_dir.parents[2], self.track_dir.name, self.setup["track_version"]):
+                return self.close("The hosted Map2Lap release changed")
             stamp = _stamp(self.track_dir) if self.stamp is not None else None
             if stamp != self.stamp:
                 if self.checksum(self.track_dir) != self.sum:

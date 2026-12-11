@@ -463,7 +463,7 @@ def official_track(version=1):
     if root.exists():                   # (the version installed stays as it is)
         root.rename(installed)
     # More than six visible meshes leave parts to batch after the first parallel requests.
-    make_track(name, "Delta Official", built=time.time() - 30, north=42.93, with_trees=False,
+    make_track(name, "Delta Official", built=time.time() - 3 * 86400, north=42.93, with_trees=False,
                car="generated", house=True, pole=True, verge=True, structure="bridge")
     info = json.loads((root / mytracks.FILE).read_text(encoding="utf-8"))
     info["official"] = {"id": "delta", "version": version}
@@ -675,7 +675,7 @@ def stand_ins():
                 id="0" * 8 + "-0000-4000-8000-" + "0" * 12, track=fields["track"], title=fields["title"],
                 kind=fields["kind"], session=fields["session"], length_m=fields["length_m"], region=fields["region"], car=fields["car"],
                 laps=fields["laps"], host=fields["name"], slots=fields["slots"], password=False,
-                source=fields.get("source"), layout=fields.get("layout"),
+                source=fields.get("source"), layout=fields.get("layout"), track_version=fields.get("track_version"),
                 version=fields.get("version"), overture=fields.get("overture"), osm=fields.get("osm"),
                 conditions=fields["conditions"])}
             lobby_site["starts"] = 0
@@ -695,10 +695,10 @@ def stand_ins():
                 mine.pop("password")
             view = {**mine["item"], "started": bool(mine.get("password")), "members": [dict(name=mine["body"]["name"], state="ready", progress=1, reason=None,
                                                     host=True), *mine.get("guests", {}).values()], "starts": lobby_site["starts"], "you": "host",
-                    "info": None if mine["body"].get("source") == "kunos" else {"code": mine["body"]["code"], "checksum": mine["body"]["checksum"]}, "ticket": None}
+                    "info": None if mine["body"].get("source") in ("kunos", "official") else {"code": mine["body"]["code"], "checksum": mine["body"]["checksum"]}, "ticket": None}
             if mine.get("password"):
                 view["ticket"] = dict(host="198.51.100.1", port=9600, password=mine["password"], car=mine["item"]["car"],
-                                      track=mine["item"]["track"], source=mine["item"].get("source"), layout=mine["item"].get("layout") or "", conditions=mine["item"]["conditions"],
+                                      track=mine["item"]["track"], track_version=mine["item"]["track_version"], source=mine["item"].get("source"), layout=mine["item"].get("layout") or "", conditions=mine["item"]["conditions"],
                                       laps=mine["item"]["laps"], session=mine["item"]["session"], kind=mine["item"]["kind"], name=mine["body"]["name"])
             return view
         if lobby_id != REMOTE:

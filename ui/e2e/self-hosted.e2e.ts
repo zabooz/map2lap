@@ -45,7 +45,7 @@ test("hosting a fresh track opens the lobby, and Start drives the host on its ow
   await expect(host.getByRole("button", {name: "Open lobby"})).toBeVisible();
 });
 
-test("switch between M2L and Kunos and drive the selected Kunos layout", async ({page, backend}) => {
+test("switch between Own tracks and Kunos and drive the selected Kunos layout", async ({page, backend}) => {
   await openSelfHosted(page);
   const host = page.getByRole("region", {name: "Host a lobby"});
   await host.getByRole("button", {name: "Kunos", exact: true}).click({timeout: 3000});
@@ -61,7 +61,7 @@ test("switch between M2L and Kunos and drive the selected Kunos layout", async (
   await expect(host.getByLabel("Fog", {exact: true})).toBeVisible();
   const track = host.getByRole("combobox", {name: "Track", exact: true});
   await track.selectOption({label: "Brands Hatch - Indy"});
-  await host.getByRole("button", {name: "M2L", exact: true}).click();
+  await host.getByRole("button", {name: "Own tracks", exact: true}).click();
   await expect(host.getByLabel("Season")).toBeVisible();
   await expect(track.getByRole("option", {name: "Beta Test"})).toHaveCount(1);
   await host.getByRole("button", {name: "Kunos", exact: true}).click();
@@ -73,6 +73,43 @@ test("switch between M2L and Kunos and drive the selected Kunos layout", async (
   await expect(page.getByRole("region", {name: "Lobby", exact: true}).getByText("Autumn", {exact: true})).toBeVisible({timeout: 3000});
   await expect.poll(backend.calls).toContainEqual(["online layout", "ks_brands_hatch", "indy"]);
   await expect.poll(backend.calls).toContainEqual(["race weather", "15", "autumn", true]);
+});
+
+test("the M2L tab installs and hosts an older published track without a rebuild warning", async ({page, backend}) => {
+  await openSelfHosted(page);
+  const host = page.getByRole("region", {name: "Host a lobby"});
+  await expect(host.getByRole("group", {name: "Course source"}).getByRole("button"))
+    .toHaveText(["Own tracks", "M2L", "Kunos"]);
+  const track = host.getByLabel("Track", {exact: true});
+  await track.selectOption("gamma");
+  await host.getByRole("button", {name: "M2L", exact: true}).click();
+  await track.selectOption({label: "Delta Official"});
+  await expect(track.getByRole("option", {name: "Gamma Old"})).toHaveCount(0);
+  await host.getByRole("button", {name: "Install track"}).click();
+  await expect(host.getByRole("button", {name: "Open lobby"})).toBeEnabled();
+  await host.getByRole("button", {name: "Own tracks"}).click();
+  await expect(track).toHaveValue("gamma");
+  await expect(track.getByRole("option", {name: "Delta Official"})).toHaveCount(0);
+  await host.getByRole("button", {name: "M2L", exact: true}).click();
+  await expect(host.getByRole("button", {name: "Rebuild"})).toHaveCount(0);
+  await host.getByRole("button", {name: "Open lobby"}).click();
+  await expect(host.getByText("Lobby open")).toBeVisible();
+  await backend.post("/__test/lobby-tick", {});
+  await host.getByRole("button", {name: "Start"}).click();
+  await expect.poll(backend.calls).toContainEqual(["online", "127.0.0.1", "m2l_delta", "car_a"]);
+});
+
+test("the lobby picker excludes Editor saves returned with the Map2Lap catalog", async ({page}) => {
+  await page.route("**/api/official", async route => {
+    const response = await route.fetch();
+    const catalog = await response.json();
+    const saved = {...catalog.tracks[0], name: "saved_copy", title: "Editor copy", edited: true};
+    await route.fulfill({response, json: {...catalog, tracks: [...catalog.tracks, saved]}});
+  });
+  await openSelfHosted(page);
+  const host = page.getByRole("region", {name: "Host a lobby"});
+  await host.getByRole("button", {name: "M2L", exact: true}).click();
+  await expect(host.getByLabel("Track", {exact: true}).getByRole("option")).toHaveText(["Delta Official"]);
 });
 
 test("an old track shows its reason and Rebuild", async ({page, backend}) => {
@@ -177,6 +214,19 @@ test("the session card follows a host into Official and back to a joined lobby",
   await expect(session).toContainText("In lobby · Remote Ring");
   await page.reload();
   await expect(session).toContainText("In lobby · Remote Ring");
+});
+
+test("the track picker and Open lobby have extra space above them", async ({page}) => {
+  await openSelfHosted(page);
+  const host = page.getByRole("region", {name: "Host a lobby"});
+  const bounds = (element: typeof host) => element.evaluate(el => el.getBoundingClientRect().toJSON());
+  const tabs = await bounds(host.getByRole("group", {name: "Course source"}));
+  const track = await bounds(host.getByLabel("Track", {exact: true}));
+  const password = await bounds(host.getByLabel("Lobby password"));
+  const open = await bounds(host.getByRole("button", {name: "Open lobby"}));
+  const formGap = await host.evaluate(el => parseFloat(getComputedStyle(el).rowGap));
+  expect(track.top - tabs.bottom).toBeGreaterThan(formGap);
+  expect(open.top - password.bottom).toBeCloseTo(track.top - tabs.bottom);
 });
 
 test("host and guest lobby passwords use the standard field and focus styles", async ({page}) => {

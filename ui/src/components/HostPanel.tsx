@@ -2,6 +2,8 @@ import {useEffect, useRef, useState} from "react";
 import {get} from "../api";
 import shell from "../App.module.css";
 import {DEFAULT_WEATHER, type WeatherOptions} from "../editor/scene/weather";
+import type {Track} from "../types";
+import {useOfficial} from "../hooks/useOfficial";
 import {Seg} from "./Seg";
 import type {Hosting, HostTrack} from "./SelfHosted";
 import {SESSION_NAMES, type LobbySession} from "./lobbySession";
@@ -14,17 +16,18 @@ const LAPS = [1, 2, 3, 5, 10, 15, 20, 30];
 // a reason a rebuild cures (an edited track would lose its Editor changes: that rebuild stays in My tracks)
 const REBUILDABLE = new Set(["Not built", "Built with another Map2Lap version", "Map data changed since this build", "Built over a day ago"]);
 
-function trackKey(track: HostTrack) {
+function trackKey(track: Pick<HostTrack, "name" | "layout">) {
   return track.layout ? `${track.name}/${track.layout}` : track.name;
 }
 
-/** Host a lobby on a fresh build or an installed Kunos layout. */
-export function HostPanel({tracks, hosting, acOk, settings, act}: {
+/** Host a lobby on a personal build, published Map2Lap track or Kunos layout. */
+export function HostPanel({tracks, hosting, acOk, settings, act, onInstalled}: {
   tracks: HostTrack[]; hosting: Hosting; acOk: boolean; settings: () => void;
+  onInstalled: () => void;
   act: (path: string, body?: object) => Promise<{error?: string}>;
 }) {
-  const [source, setSource] = useState<"m2l" | "kunos">("m2l");
-  const [selected, setSelected] = useState({m2l: "", kunos: ""});
+  const [source, setSource] = useState<HostTrack["source"]>("m2l");
+  const [selected, setSelected] = useState({m2l: "", official: "", kunos: ""});
   const [cars, setCars] = useState<Cars | null>(null);
   const [car, setCar] = useState("");
   const [minutes, setMinutes] = useState(13 * 60);
@@ -57,8 +60,19 @@ export function HostPanel({tracks, hosting, acOk, settings, act}: {
   }, [hosting, starting]);
   useEffect(() => () => toasts.remove(LOBBY_TOAST), []);
 
-  const choices = tracks.filter(t => (t.source ?? "m2l") === source);
-  const track = choices.find(t => trackKey(t) === selected[source]) ?? choices.find(t => !t.reason) ?? choices[0];
+  const catalog = useOfficial(acOk && source === "official" && hosting.phase === "closed", onInstalled);
+  const installed = tracks.filter(t => t.source === source);
+  const choices = new Map<string, HostTrack | Track>(installed.map(t => [trackKey(t), t]));
+  if (source === "official") {
+    for (const published of catalog.tracks) {
+      if (published.edited) continue;
+      const local = choices.get(published.name);
+      if (!local || ("reason" in local && local.reason === "Not built")) choices.set(published.name, published);
+    }
+  }
+  const choice = choices.get(selected[source]) ?? installed.find(t => !t.reason) ?? choices.values().next().value;
+  const track = choice && "sessions" in choice ? choice : undefined;
+  const download = choice && "official" in choice ? choice.official : undefined;
   const stock = source === "kunos";
   const stockFog = stock && weather.kind === "dry" && weather.fog;
   const session = track?.sessions.includes(preferredSession) ? preferredSession : track?.sessions[0];
@@ -93,19 +107,26 @@ export function HostPanel({tracks, hosting, acOk, settings, act}: {
     <div className={styles.trackHeader}>
       <label htmlFor="lobby-track">Track</label>
       <div role="group" aria-label="Course source">
-        <Seg choices={[["m2l", "M2L"], ["kunos", "Kunos"]] as const} value={source} onChoose={setSource} />
+        <Seg choices={[["m2l", "Own tracks"], ["official", "M2L"], ["kunos", "Kunos"]] as const} value={source} onChoose={setSource} />
       </div>
     </div>
-    {!track ? <p className={styles.muted}>{source === "kunos" ? "No Kunos tracks found in this AC installation."
-      : "Build a Map2Lap track to host it here."}</p> : <>
-      <select className={styles.trackSelect} id="lobby-track" value={trackKey(track)}
+    {!choice ? <p className={styles.muted}>{source === "kunos" ? "No Kunos tracks found in this AC installation."
+      : source === "official" ? catalog.note || "No Map2Lap tracks available." : "Build a Map2Lap track to host it here."}</p> : <>
+      <select className={styles.trackSelect} id="lobby-track" value={trackKey(choice)}
         onChange={e => setSelected({...selected, [source]: e.target.value})}>
-        {choices.map(t => <option key={trackKey(t)} value={trackKey(t)} className={t.reason ? styles.unfit : undefined}
-          title={t.reason ?? undefined}>{t.title || t.name}</option>)}
+        {Array.from(choices.values(), t => <option key={trackKey(t)} value={trackKey(t)} className={"reason" in t && t.reason ? styles.unfit : undefined}
+          title={"reason" in t ? t.reason ?? undefined : undefined}>{t.title || t.name}</option>)}
       </select>
-      {track?.reason && <div className={styles.reason}>
+      {download && <>
+        <button disabled={!!catalog.installing} onClick={() => void catalog.install(download.id)}>
+          {catalog.installing?.id === download.id ? "Installing…" : "Install track"}</button>
+        {catalog.failed?.id === download.id && <p className={styles.notice}>{catalog.failed.error}</p>}
+      </>}
+    </>}
+    {track && <>
+      {track.reason && <div className={styles.reason}>
         <p className={styles.notice}>{track.reason}</p>
-        {REBUILDABLE.has(track.reason) && (rebuilding === track.name
+        {source === "m2l" && REBUILDABLE.has(track.reason) && (rebuilding === track.name
           ? <p className={styles.muted}>Rebuilding. It can host once the build is done.</p>
           : <button type="button" disabled={working} onClick={async () => {
               const answer = await run("/api/rebuild", {name: track.name});
@@ -113,9 +134,9 @@ export function HostPanel({tracks, hosting, acOk, settings, act}: {
             }}>Rebuild</button>)}
       </div>}
       <label className={styles.label}>Session
-        <select value={session} disabled={track?.sessions.length === 1}
+        <select value={session} disabled={track.sessions.length === 1}
           onChange={e => setSession(e.target.value as LobbySession)}>
-          {track?.sessions.map(value => <option key={value} value={value}>{SESSION_NAMES[value]}</option>)}
+          {track.sessions.map(value => <option key={value} value={value}>{SESSION_NAMES[value]}</option>)}
         </select></label>
       <label className={styles.label}>Car
         <select value={car} disabled={!cars} onChange={e => setCar(e.target.value)}>
@@ -143,7 +164,7 @@ export function HostPanel({tracks, hosting, acOk, settings, act}: {
             <option value="spring">Spring</option><option value="summer">Summer</option>
             <option value="autumn">Autumn</option><option value="winter">Winter</option>
           </select></label>
-        {session === "race" && track?.kind === "circuit" && <label className={styles.label}>Laps
+        {session === "race" && track.kind === "circuit" && <label className={styles.label}>Laps
           <select value={laps} onChange={e => setLaps(Number(e.target.value))}>
             {LAPS.map(n => <option key={n} value={n}>{n}</option>)}
           </select></label>}
@@ -159,10 +180,10 @@ export function HostPanel({tracks, hosting, acOk, settings, act}: {
           <input type="password" maxLength={64} value={password} placeholder="Optional"
             onChange={e => setPassword(e.target.value)} /></label>
       </div>
-      <div className={shell.actions}>
-        <button className={shell.primary} disabled={working || !track || !!track.reason || !car}
+      <div className={`${shell.actions} ${styles.openActions}`}>
+        <button className={shell.primary} disabled={working || !!track.reason || !car}
           onClick={() => void run("/api/lobby/host", {track: track.name, source, layout: track.layout, car, session, clock: minutes / 60, weather,
-            laps: session === "race" && track!.kind === "circuit" ? laps : undefined, slots: Math.min(slots, places),
+            laps: session === "race" && track.kind === "circuit" ? laps : undefined, slots: Math.min(slots, places),
             lobby_password: password || undefined})}>{working ? "Opening …" : "Open lobby"}</button>
       </div>
     </>}

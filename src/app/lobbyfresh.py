@@ -1,8 +1,8 @@
 """Which of the player's tracks can host a lobby, and whether a lobby can be joined from this installation.
 
-Joiners build the host's track from its code. A build reads the code, this Map2Lap version and the map data of the
+Joiners build the host's own track from its code. A build reads the code, this Map2Lap version and the map data of the
 day (the Overture release, the OpenStreetMap tags file's version), so two builds drive the same only when all of
-them agree. A track can therefore be hosted only fresh from a build: a day old at most, built by this version on
+them agree. A personal build can therefore be hosted only fresh from a build: a day old at most, built by this version on
 today's map data, and never one saved in the Editor (its own work no code rebuilds).
 """
 import os
@@ -41,16 +41,16 @@ def hostable(info, ui, now, current):
     data = info.get("data") or {}
     if info.get("edited"):
         return "Saved in the Editor: only fresh builds can be hosted"
-    if info.get("official"):
-        return "Choose Multiplayer → Map2Lap to race this track"
     if not info.get("kn5_bytes"):
         return "Not built"
-    if info.get("version") != current["version"]:
-        return "Built with another Map2Lap version"
-    if data.get("overture") != current["overture"] or data.get("osm") != current["osm"]:
-        return "Map data changed since this build"
-    if now - (info.get("built") or 0) > FRESH_S:
-        return "Built over a day ago"
+    # Guests install published releases byte-for-byte, independent of today's build inputs.
+    if not info.get("official"):
+        if info.get("version") != current["version"]:
+            return "Built with another Map2Lap version"
+        if data.get("overture") != current["overture"] or data.get("osm") != current["osm"]:
+            return "Map data changed since this build"
+        if now - (info.get("built") or 0) > FRESH_S:
+            return "Built over a day ago"
     if start_places(ui) < 2:
         return "Too few start places"
     return None

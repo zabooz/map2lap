@@ -755,11 +755,9 @@ def lobby_overview():
     ac = settings.ac_path()
     tracks = []
     if ac:
-        built = mytracks.listing(ac)
-        current = lobbyfresh.current_data(False) if built else {}
+        built = [track for track in mytracks.listing(ac) if not track.get("edited")]
+        current = lobbyfresh.current_data(False) if any(not t.get("official") for t in built) else {}
         for t in built:
-            if t.get("official"):
-                continue
             tracks.append(lobby.build_choice(Path(ac, "content/tracks", t["name"]), t, time.time(), current))
         tracks.extend(kunostracks.listing(ac))
     snapshot = feed.snapshot()
@@ -871,10 +869,18 @@ def _matching_lobby_track(folder, expected):
         return False
 
 
-def _check_kunos(lobby_id, view):
-    """Report whether this AC installation contains the lobby's stock track and layout."""
-    track, layout = view["track"], view.get("layout", "")
-    installed = kunostracks.entry(settings.ac_path(), track, layout)
+def _lobby_content_installed(ac, view):
+    """Check the Kunos layout or numbered Map2Lap release selected by the host."""
+    if view["source"] == "kunos":
+        return kunostracks.entry(ac, view["track"], view.get("layout", ""))
+    release = view.get("track_version")
+    return ac and type(release) is int and release > 0 and multiplayer.installed(Path(ac), view["track"], release)
+
+
+def _check_lobby_content(lobby_id, view):
+    """Report readiness for a lobby whose guests install the selected course."""
+    track = view["track"]
+    installed = _lobby_content_installed(settings.ac_path(), view)
     lobby_member.update(id=lobby_id, track=track, checksum=None)
     if installed:
         _member_state(lobby_id, "ready")
@@ -887,8 +893,8 @@ def _check_joined_track(lobby_id, view):
     """Adopt the joined membership. Verify an existing track once and report readiness without starting a build."""
     if lobby_member["id"] == lobby_id and lobby_member["state"] in ("building", "ready"):
         return
-    if view.get("source") == "kunos":
-        return _check_kunos(lobby_id, view)
+    if view.get("source") in ("kunos", "official"):
+        return _check_lobby_content(lobby_id, view)
     track = view.get("track")
     ac = settings.ac_path()
     folder = Path(ac, "content", "tracks", track) if ac and multiplayer._FOLDER.fullmatch(track or "") else None
@@ -929,8 +935,8 @@ def lobby_build(lobby_id):
     view = multiplayer.site_get(f"lobbies/{lobby_id}")
     if view.get("you") is None:
         raise multiplayer.Refused("Join the lobby first.")
-    if view.get("source") == "kunos":
-        return _check_kunos(lobby_id, view)
+    if view.get("source") in ("kunos", "official"):
+        return _check_lobby_content(lobby_id, view)
     if reason := lobbyfresh.join_check(view, lobbyfresh.current_data(True)):
         _member_state(lobby_id, "failed", reason=reason)
         raise multiplayer.Refused(JOIN_REASONS[reason])
@@ -995,9 +1001,11 @@ def lobby_drive(lobby_id):
             raise multiplayer.Refused("The host has not started yet, or your track is not ready.")
         if hosting.state()["lobby"] == lobby_id:
             ticket = {**ticket, "host": "127.0.0.1"}
-        if ticket.get("source") == "kunos":
-            if not kunostracks.entry(ac, ticket["track"], ticket.get("layout", "")):
-                raise multiplayer.Refused("Install the lobby’s Kunos track and layout in Steam.")
+        if ticket.get("source") in ("kunos", "official"):
+            if not _lobby_content_installed(ac, ticket):
+                message = ("Install the lobby’s Kunos track and layout in Steam." if ticket["source"] == "kunos"
+                           else "Install the lobby’s Map2Lap track version in My tracks.")
+                raise multiplayer.Refused(message)
         elif not multiplayer.installed(ac, ticket["track"], None):
             raise multiplayer.Refused("Build the lobby's track first.")
         if not multiplayer.has_car(ac, ticket["car"]):
@@ -1011,7 +1019,7 @@ def lobby_drive(lobby_id):
 
 
 def lobby_host(body):
-    """Open a lobby on a fresh build or an installed Kunos layout with the options in body."""
+    """Open a lobby on an own build, published track or Kunos layout with the options in body."""
     ac = settings.ac_path()
     if not ac:
         raise multiplayer.Refused("Choose your Assetto Corsa installation in Settings.")
@@ -1019,7 +1027,7 @@ def lobby_host(body):
     if not isinstance(name, str) or not multiplayer._FOLDER.fullmatch(name):
         raise multiplayer.Refused("Choose an installed track.", 400)
     source, layout = body.get("source", "m2l"), body.get("layout", "")
-    if source not in ("m2l", "kunos") or not isinstance(layout, str) or (layout and source != "kunos"):
+    if source not in ("m2l", "official", "kunos") or not isinstance(layout, str) or (layout and source != "kunos"):
         raise multiplayer.Refused("Choose a valid track source and layout.", 400)
     clock = body.get("clock", 13)
     if not valid_clock(clock):

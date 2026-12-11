@@ -1,7 +1,7 @@
 import type {Member} from "./SelfHosted";
 import styles from "./LobbyMembers.module.css";
 
-const FAILED = {version: "Other Map2Lap version", data: "Other map data", build: "Build differs", content: "Kunos layout missing"};
+const FAILED = {version: "Other Map2Lap version", data: "Other map data", build: "Build differs", content: "Track or layout missing"};
 
 /** A member's state as the list shows it. Pure. */
 function memberState(m: Member) {
