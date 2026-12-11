@@ -33,7 +33,7 @@ import medians              # noqa: E402
 import parking              # noqa: E402
 import roads as roadsmod    # noqa: E402
 import vegetation           # noqa: E402
-from scenery import bushes, dryness, facades, fences, ground, groundcover, informationsigns, leisure, propsmesh, roadtex, rocks, seating, townsignasset, trees, water  # noqa: E402
+from scenery import bushes, cableways, dryness, facades, fences, ground, groundcover, informationsigns, leisure, propsmesh, roadtex, rocks, seating, townsignasset, trees, water  # noqa: E402
 from track import buildscenery, editorinfo, objectlist, parallel  # noqa: E402
 
 TILES = os.path.join(ROOT, "out", "tiles")
@@ -306,7 +306,10 @@ class Obj:
         self.listed.save(self.path)
 
 
-def _buildings_listed(objects, data, shapes, tiles_dir):
+REPLACED_BUILDING = -2  # visual, collision and door geometry supplied by the mapped station model
+
+
+def _buildings_listed(objects, data, shapes, tiles_dir, station_rings=()):
     """The tile's buildings and their signs as new objects: ({what: the owner of each vertex of that shape}, {building's number: object}).
     shapes: [(what, its parts)], data: the tile's road data. A shape without its file beside it (buildings.write_objects): as a
     track built before them."""
@@ -320,6 +323,9 @@ def _buildings_listed(objects, data, shapes, tiles_dir):
                 details = dict(b.get("details", {}))
                 if "footprint" in details:
                     ring = np.asarray(details["footprint"])
+                    if station_rings and cableways.replaces_building(ring + [x0, y0], station_rings):
+                        numbers[b["item"]] = REPLACED_BUILDING
+                        continue
                     details["footprint"] = np.c_[ring[:, 0] + x0, -(ring[:, 1] + y0)].round(3).tolist()
                 numbers[b["item"]] = objects.new("house", b["at"][0] + x0, b["at"][1] + y0, b["at"][2], details=details)
     owners = {}
@@ -1090,7 +1096,10 @@ def _scenery_tile(tx, ty, part_path):
             i = min(depth.shape[1] - 1, max(0, int(round((x - x0) / CELL))))
             j = min(depth.shape[0] - 1, max(0, int(round((y - y0) / CELL))))
             return d[j, i] > 0
-    vertex_owners, houses = _buildings_listed(obj.listed, data, shapes, tiles_dir)
+    box = roadsmod.tile_bbox(tx, ty)
+    lifts = list(cableways.near(frame, box))
+    station_rings = cableways.terminal_rings(frame, lifts, _ctx["tiles"])
+    vertex_owners, houses = _buildings_listed(obj.listed, data, shapes, tiles_dir, station_rings)
     vertex_owners.update(_wires_listed(obj.listed, data, shapes, tiles_dir))
     vertex_owners.update(_walls_listed(obj.listed, data, shapes))
     deck_runs = data.get("deck", {}).get("ownership")
@@ -1111,6 +1120,10 @@ def _scenery_tile(tx, ty, part_path):
         vertex = vertex_owners.get(what)
         for bname, P, UV, T, C in parts_:
             source_ids = None
+            if station_rings and what.startswith("bld") and vertex is not None:
+                T = T[vertex[T[:, 0]] != REPLACED_BUILDING]
+                if not len(T):
+                    continue
             if what == "road" and road_faces is not None:
                 source_ids = road_faces[road_face_cursor:road_face_cursor + len(T)]
                 road_face_cursor += len(T)
@@ -1162,6 +1175,11 @@ def _scenery_tile(tx, ty, part_path):
         try:
             marks = []
             rules = anc.get("rules", {})
+            if REPLACED_BUILDING in houses.values():
+                props = data["props"]
+                props["items"] = [row for row in props["items"] if not (
+                    len(row) > 8 and houses.get(row[8]) == REPLACED_BUILDING
+                    and propsmesh.kind_of(props["groups"][row[0]]) == "door")]
             solid, deco, glass, street_trees = propsmesh.build(
                 data["props"]["groups"], data["props"]["items"], marks,
                 country=rules.get("country"), left_hand=rules.get("left_hand", False))
@@ -1270,6 +1288,10 @@ def _scenery_tile(tx, ty, part_path):
     def terrain_faces():
         return parking_points[np.concatenate(list(ggroups.values()))] if ggroups else np.empty((0, 3, 3))
 
+    if lifts:
+        groups, textures = cableways.tile(lifts, box, on_ground, anc.get("rules", {}).get("country"), obj.listed)
+        tris.update(_write_owned_props(obj, f"{tx}_{ty}", groups))
+        printed.update(textures)
     if roadside:
         surface = buildscenery.parking_ground(parking_points, ggroups, on_ground)
         paved = parking_points[ggroups.get("1ROAD", np.empty((0, 3), np.int64))][:, :, :2]

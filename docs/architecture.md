@@ -34,6 +34,19 @@ them on the same raceway ways the builder draws. It follows mapped vertices, lev
 Both routers supply directed edges to `app/circuitlap.py`, which checks the return to the start, identifies
 U-turns and marks twice-driven stretches so the converter can place timing on an unambiguous crossing.
 
+## Gondolas
+
+The scenery pass builds operating, above-ground four-seat gondolas from the shipped OpenStreetMap snapshot
+under `assets/cableways`. The ways supply alignment, name and support positions. Only nodes tagged as pylons
+receive a tower. A mapped mast height scales the model. Heights without that tag, rope sag and the static cabin
+spacing are estimates. Cable profiles and cabin spacing follow the whole line across tile boundaries.
+
+`scenery/cableways.py` selects a matched cabin, tower and roller geometry by the build country. The Austrian
+pair is the default for this lift type. An ordinary terminal uses a return wheel and the existing station
+building where mapped. The site-specific Rossbach upper terminal replaces its matching building, collision
+and doors. Each support has a simple collision column.
+The snapshot refresh command is in [the tool catalogue](../tools/README.md).
+
 ## Generator page and Editor
 
 Explicitly mapped toll roofs crossing ground roads are built as open toll stations (`buildings/toll.py`), with closed
