@@ -86,6 +86,15 @@ test("a crossing gives each car its own grade and crossfall even after changing 
   expect(airborne.position.y).toBe(15);
 });
 
+test("a saved road finish and its unpainted remainder support tyres above the lower road", () => {
+  for (const suffix of ["finish_" + "a".repeat(64), "unpainted"]) {
+    const {cars, place} = spectator();
+    cars.road.add(road("1ROAD_ground_0_0", 0, 0, 0));
+    cars.road.add(road("nocol_1ROAD_deck_asphalt_0_0_" + suffix, 2, 0.1, 0));
+    expectTyresOnRoad(place([0, 2.4, 0], 0), 2, 0.1, 0);
+  }
+});
+
 test("three tyre contacts still define the plane at a kerb, and unloading the course clears those contacts", () => {
   const {cars, frame, place} = spectator();
   for (const [x, z] of [[-0.86, 1.34], [0.86, 1.34], [-0.86, -1.34]])

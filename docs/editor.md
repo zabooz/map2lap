@@ -39,7 +39,10 @@ My tracks lists the installed builds and their versions before checking Editor r
 background check for the repair notice. Rebuild checks that track's current draft before asking whether to discard edits.
 
 The official Multiplayer map opens in 2D. Its 3D view reuses the Editor renderer and camera controls.
-The read-only track endpoint (`app/raceview.py`) reads the installed KN5 and TreeFX placements used by AC.
+The read-only track endpoint (`app/raceview.py`) reads the installed KN5, TreeFX placements and CSP parking bank used by AC.
+Cars sharing a parked variant use one model with the placement matrices from the track's Lua data block.
+Saved ground regions use their embedded RGBA mask and each colour slot's own texture scale.
+The preview reads every supplied mip level, including the half-float weights used where a region needs extra precision.
 During grid countdown or a late join, the 3D view fetches the race's slot/model/skin list once from the race server via
 the site. The same response supplies the loaded race weather and the AC join packet's sun angle.
 The spectator uses the Editor's weather and daylight rendering. Before the grid freezes it uses the scheduled conditions;
@@ -51,7 +54,8 @@ The preview uses each wheel's sharp rim, hub and tyre radius from the model. The
 travelled. The front wheels and their brake uprights steer from the change in heading over that distance and the
 model's wheelbase. Steering holds at rest. Both animations use the existing position stream.
 Both views use the same live stream. In 3D the reported AC height selects the road level at a bridge or tunnel.
-The wheel samples set the displayed height, pitch and bank so the tyres meet the road while retaining the reported
+On resurfaced roads the wheel samples include the visible finish and the unpainted remainder of the deck.
+The samples set the displayed height, pitch and bank so the tyres meet the road while retaining the reported
 horizontal position and compass heading. Three wheel contacts suffice at an edge. With fewer contacts the model stays
 level at its reported height. The camera can follow the leader
 or a driver by race slot. Free camera keeps its position as cars pass.
@@ -78,7 +82,8 @@ Track changes cancel queues, terminate old workers and release resources. Meshes
 camera movement does not evict distant geometry or resume loading around the new position. The configured memory limit
 estimates RAM/GPU use, excluding some browser overhead, and prevents additional meshes/textures from loading.
 `tools/editor_memory.py` explains track costs. Loaded ground, decks and water remain visible beyond their KN5 draw
-distance to avoid overview holes; other objects keep their distances. This changes no exported draw distances.
+distance to avoid overview holes. In Multiplayer this includes the painted ground regions and finished decks of an
+installed KN5. They also supply the surface under the camera and the pivot when orbiting. Other objects keep their distances.
 
 Loading progress counts completed mesh/texture/selection-preparation tasks, not remaining time. The Inspector reuses its tree and parked-car counts across progress updates. Changes to the object index, TreeFX stock or visibility edits refresh the counts. The initial scan and Save
 use indeterminate bars. A first opening prepares reusable ground-selection data. Toasts report loading, failures and

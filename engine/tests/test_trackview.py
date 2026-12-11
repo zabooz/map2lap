@@ -335,6 +335,55 @@ class EditorRequestsTest(TrackViewTest):
         self.assertEqual(200, self.get(f"/mesh/0?r={revision}")[0])
         self.assertEqual(409, self.get("/mesh/0?r=old")[0])
 
+    def test_published_parking_uses_the_installed_bank_and_both_placement_formats(self):
+        from app import modeldata
+        from track import groundmaterial
+        folder = Path(self.path).parent / "extension"
+        bank = folder / "map2lap_cars/models.kn5"
+        bank.parent.mkdir(parents=True)
+        image = groundmaterial.WHITE
+        material = kn5.Material("paint", "ksPerPixel", 0, 0, 0, [], [("txDiffuse", 0, image)])
+        root = kn5.Node(1, "parked_models", 1, matrix=IDENTITY, children=[mesh("nocol_m2lcar_2_0", 3)])
+        kn5.write(bank, groundmaterial.textures(), [material], root)
+        (folder / "map2lap_parked_cars.lua").write_text(
+            "local placements = [[\n2 0 0 -1 0 1 0 1 0 0 10 20 30\n2 1 0 0 0 1 0 0 0 1 5 6 7 1\n]]\n")
+        self.url = self.url.replace("/api/editor/", "/api/multiplayer/track/")
+        data = json.loads(self.get("/index")[1])
+        a, b = data["models"]
+        self.assertEqual(a["asset"], b["asset"])
+        self.assertEqual([0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 10, 20, 30, 1], data["model_matrices"][a["id"]])
+        self.assertEqual([5, 6, 7, 1], data["model_matrices"][b["id"]][-4:])
+        url = data["model_assets"][a["asset"]]["url"].removeprefix(f"/api/multiplayer/track/{self.name}")
+        with mock.patch.object(kn5, "scan", wraps=kn5.scan) as scans:
+            status, raw = self.get(url)
+            self.assertEqual(200, status)
+            self.assertEqual(1, len(modeldata.load(raw).primitives))
+            self.assertEqual(200, self.get(f"/mesh/0?r={data['revision']}")[0])
+            self.assertEqual(200, self.get(url)[0])
+            self.assertEqual(1, scans.call_count, "parking requests evicted the scanned track or bank")
+        self.assertEqual(409, self.get(url.split("?")[0] + "?r=old")[0])
+
+    def test_published_ground_region_reads_its_colour_channels_even_with_unused_alpha(self):
+        from track import groundmaterial
+        source = kn5.Material("m2l_ground_region_3_0", "", 0, 0, 0,
+                              [("m2lGroundPass", 3., (0, 0), (0, 0, 0), (0, 0, 0, 0))], [])
+        def index(layers):
+            material = groundmaterial.classic(source, "white.png", "mask.dds", layers)
+            root = kn5.Node(1, "map2lap", 1, matrix=IDENTITY, children=[mesh("nocol_ground_m2l_region_3_0", 3)])
+            kn5.write(self.path, [], [material], root)
+            return json.loads(self.get("/index")[1])["materials"][0]["splat"]
+        self.url = self.url.replace("/api/editor/", "/api/multiplayer/track/")
+        layers = {"R": ("road.dds", None, (8., 4.), False)}
+        splat = index(layers)
+        self.assertEqual("road.dds", splat["images"][0]["name"])
+        self.assertEqual([8., 4.], splat["images"][0]["scale"])
+        self.assertEqual("mask.dds", splat["mask"]["name"])
+        layers["A"] = ("gravel.dds", None, (5., 7.), True)
+        splat = index(layers)
+        self.assertEqual("gravel.dds", splat["base"]["name"])
+        self.assertEqual([5., 7.], splat["base_scale"])
+        self.assertTrue(splat["base_variation"])
+
     def test_race_mesh_batch_uses_installed_parts_in_order(self):
         (Path(self.path).parent / mytracks.FILE).write_text('{"official":{"id":"test","version":1}}')
         self.url = self.url.replace("/api/editor/", "/api/multiplayer/track/")

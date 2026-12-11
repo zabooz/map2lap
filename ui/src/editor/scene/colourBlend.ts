@@ -21,7 +21,7 @@ export interface ColourSplat {base: ColourImage; mask: ColourImage; images: Colo
   uv_scale?: number;
   /** Set when the mesh UVs no longer reach the tile image (a saved tile's lie on its mask's canvas): the image, at the
    * world's phase, is sampled at the world position in tiles times its scale (trackview.base_scale). */
-  base_scale?: [number, number]}
+  base_scale?: [number, number]; base_variation?: boolean}
 export interface GroundTextureUpdate {i: number; size: number; version: string; layers?: ColourSplat; materials?: number[]}
 interface MaterialImages {texture: string | null; dual_layer?: ColourLayers; splat?: ColourSplat}
 
@@ -42,9 +42,10 @@ export function materialImages(material?: MaterialImages): string[] {
 export function bindSplat(material: GroundMaterial, keep: THREE.Texture, images: THREE.Texture[], layers: ColourSplat,
   details: (THREE.Texture | null)[] = []) {
   const channels = layers.images.map((p, i) => "rgb"[p.channel ?? i]);
-  const varied = layers.images.some(p => p.variation);
+  const varied = layers.base_variation || layers.images.some(p => p.variation);
   const lit = material instanceof THREE.MeshPhongMaterial;
-  const original = layers.base_scale ? "texture2D(map, (m2lTile + m2lMaskOrigin) * m2lBaseScale)" : "texture2D(map, vMapUv)";
+  const sampleBase = layers.base_variation ? "m2lVary" : "texture2D";
+  const original = layers.base_scale ? `${sampleBase}(map, (m2lTile + m2lMaskOrigin) * m2lBaseScale)` : "texture2D(map, vMapUv)";
   material.onBeforeCompile = shader => {
     if (varied) {
       // CSP's nm4 procedural reference converts its noise multiplier to cells using a factor of 32.
@@ -107,7 +108,7 @@ export function bindSplat(material: GroundMaterial, keep: THREE.Texture, images:
     }
   };
   // (a flat layer's gloss is written into the shader, so it is part of the program)
-  material.customProgramCacheKey = () => "map2lap-splat-8-" + Number(lit) + Number(!!layers.base_scale) + channels.map((c, i) => c + Number(!!layers.images[i].variation) + Number(!!details[i])
+  material.customProgramCacheKey = () => "map2lap-splat-8-" + Number(lit) + Number(!!layers.base_scale) + Number(!!layers.base_variation) + channels.map((c, i) => c + Number(!!layers.images[i].variation) + Number(!!details[i])
     + (lit && !details[i] ? layerGloss(layers.images[i].properties).toFixed(8) : "")).join("");
   material.needsUpdate = true;
 }

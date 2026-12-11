@@ -464,7 +464,7 @@ def official_track(version=1):
         root.rename(installed)
     # More than six visible meshes leave parts to batch after the first parallel requests.
     make_track(name, "Delta Official", built=time.time() - 30, north=42.93, with_trees=False,
-               car="older", house=True, pole=True, verge=True)
+               car="generated", house=True, pole=True, verge=True, structure="bridge")
     info = json.loads((root / mytracks.FILE).read_text(encoding="utf-8"))
     info["official"] = {"id": "delta", "version": version}
     (root / mytracks.FILE).write_text(json.dumps(info), encoding="utf-8")

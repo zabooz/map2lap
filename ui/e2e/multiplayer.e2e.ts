@@ -328,6 +328,8 @@ test("race map starts in 2D and switches to the installed track with live cars i
   expect(await scene.locator("canvas").evaluate(canvas =>
     canvas.dispatchEvent(new MouseEvent("contextmenu", {bubbles: true, cancelable: true})))).toBe(false);
   await expect(scene.getByRole("status")).toHaveCount(0);
+  // The installed CSP bank supplies the scenery before the race sends any live positions.
+  await expect.poll(() => assets.some(url => url.includes("/parked/"))).toBe(true);
   const label = scene.getByText("1 · Lea");
   await expect(label).toHaveCount(0);
   started = true;

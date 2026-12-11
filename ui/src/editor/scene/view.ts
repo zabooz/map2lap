@@ -61,7 +61,9 @@ const PARALLEL = 6;                 // meshes asked for at a time
 const REFERENCE_AMBIENT = 2;        // ambient intensity at which cloud colours and reflection maps render at their authored strength
 const PREPARE_BATCH = 32;           // ground tiles whose selection one request prepares at most (a pool of the cores, surfaceindex.prepare)
 const RESORT_M = 100, RESORT_EVERY_MS = 500;    // the queue of meshes sorted again when the view moved this far, at most this often: 66,000 take a while
-const GROUND = /^(1ROAD|1GRASS|1GRAVEL)_ground|^1ROAD_deck|^nocol_water|^nocol_far/;   // the meshes the view stays above: over a river's surface, not its bed
+// The camera follows the visible surface. A saved KN5 can split terrain into painted regions
+// and give finished decks and ground a visible nocol_ copy over their collision mesh.
+const GROUND = /^(?:(?:nocol_)?(?:1(?:ROAD|GRASS|GRAVEL)_ground|1ROAD_deck)|nocol_(?:ground_m2l_region_|water|far))/;
 const HOVER_EVERY_MS = 60;          // how often the mouse's target is looked up: the box follows, the view stays smooth
 const BRUSHED = /^(1ROAD|1GRASS|1GRAVEL)_ground/;   // what a stroke goes on: the ground itself, no bridge or water, whatever else the camera keeps above
 const FOOT_RING = 8;                // points round a plant's foot: the lowest side of a slope lies within 22.5° of one, so at most 8 % of its drop is missed
@@ -345,7 +347,7 @@ export class TrackView {
     const mood = weatherAppearance(this.weatherState ?? DEFAULT_WEATHER);
     const sky = new THREE.Color(light.sky).lerp(new THREE.Color(mood.sky).multiplyScalar(Math.max(.02, light.ambient / REFERENCE_AMBIENT)), mood.clouds * .85);
     this.scene.background = sky;
-    this.scene.fog = mood.fog > 0 ? new THREE.FogExp2(sky, mood.fog * .0025) : null;
+    this.scene.fog = mood.fog > 0 ? new THREE.FogExp2(sky, mood.fog * .00175) : null;
     this.ambient.color.set(light.ambientColour); this.ambient.intensity = light.ambient * mood.ambient;
     this.sun.color.set(light.sunColour); this.sun.intensity = light.sun * mood.sun;
     this.sun.position.fromArray(sunDirection(this.place, this.clock));

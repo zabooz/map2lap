@@ -48,7 +48,10 @@ test("weather changes the sky, light and visibility together and restores clear 
   view.setWeather({...DEFAULT_WEATHER, kind: "snow", intensity: "heavy", windDirection: 90, windSpeed: 20});
   expect(state.sun.intensity).toBeLessThan(sunny);
   expect(state.scene.fog).toBeInstanceOf(THREE.FogExp2);
+  expect((state.scene.fog as THREE.FogExp2).density).toBeCloseTo(.00175, 7);
   expect(view.weatherOptions().kind).toBe("snow");
+  view.setWeather({...DEFAULT_WEATHER, fog: true});
+  expect((state.scene.fog as THREE.FogExp2).density).toBeCloseTo(.65 * .00175, 7);
   view.setWeather({...DEFAULT_WEATHER, windSpeed: 0});
   expect(state.sun.intensity).toBe(sunny);
   expect(state.scene.fog).toBeNull();

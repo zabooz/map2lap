@@ -65,3 +65,23 @@ test("an uncompressed weight mask is filtered when the view comes close, as AC f
   expect(texture.minFilter).toBe(THREE.LinearFilter);
   texture.dispose();
 });
+
+test("a saved RGBA16F terrain mask retains its half-float weights at every viewing distance", async () => {
+  const bytes = new ArrayBuffer(128 + (4 * 2 + 2 + 1) * 8);
+  const header = new Uint32Array(bytes, 0, 32);
+  header.set([0x20534444, 124, 0x2100f, 2, 4, 32, 0, 3]);
+  header.set([32, 4, 113], 19);
+  const texels = new Uint16Array(bytes, 128);
+  texels.set([0, 0x3400, 0x3a00, 0], 32);
+  texels.set([0x3800, 0, 0, 0x3800], 40);
+  const texture = await makeTexture(bytes, "map2lap_native_mask.dds", 8, true);
+  expect(texture).toBeInstanceOf(THREE.DataTexture);
+  expect(texture.type).toBe(THREE.HalfFloatType);
+  expect(texture.colorSpace).toBe(THREE.NoColorSpace);
+  const levels = texture.mipmaps as THREE.CompressedTextureMipmap[];
+  expect(levels.map(m => [m.width, m.height])).toEqual([[4, 2], [2, 1], [1, 1]]);
+  expect(Array.from(levels[1].data.slice(0, 4))).toEqual([0, 0x3400, 0x3a00, 0]);
+  expect(texture.minFilter).toBe(THREE.LinearMipmapLinearFilter);
+  await expect(makeTexture(bytes.slice(0, -2), "mask.dds", 1, true)).rejects.toThrow("length");
+  texture.dispose();
+});

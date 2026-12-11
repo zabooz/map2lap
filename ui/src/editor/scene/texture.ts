@@ -12,14 +12,17 @@ export async function makeTexture(buf: ArrayBuffer, file: string, anisotropy: nu
     t = new THREE.DataTexture(new Uint16Array(buf, 12), width, height, THREE.RedFormat, THREE.HalfFloatType);
     t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false;
   } else if (/\.dds$/i.test(file)) {
-    const d = bc7(buf) ?? new DDSLoader().parse(buf, true);
+    const d = trackDds(buf) ?? new DDSLoader().parse(buf, true);
+    if (!d.mipmaps.length) throw new Error(`Unsupported DDS texture: ${file}`);
     if (d.format === THREE.RGBAFormat) {
-      t = new THREE.DataTexture(d.mipmaps[0].data, d.width, d.height, THREE.RGBAFormat);
-      t.mipmaps = d.mipmaps as ImageData[];
+      const pixels = d.mipmaps[0].data;
+      t = new THREE.DataTexture(pixels, d.width, d.height, THREE.RGBAFormat,
+        pixels instanceof Uint16Array ? THREE.HalfFloatType : THREE.UnsignedByteType);
+      t.mipmaps = d.mipmaps;
       t.generateMipmaps = false;
       t.magFilter = THREE.LinearFilter;     // (a DataTexture's is nearest: a 1 m mask texel would show as a square close by)
     } else {
-      t = new THREE.CompressedTexture(d.mipmaps as ImageData[], d.width, d.height, d.format as THREE.CompressedPixelFormat);
+      t = new THREE.CompressedTexture(d.mipmaps, d.width, d.height, d.format as THREE.CompressedPixelFormat);
     }
     t.minFilter = d.mipmapCount > 1 ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
   } else {
@@ -36,18 +39,23 @@ export async function makeTexture(buf: ArrayBuffer, file: string, anisotropy: nu
   return t;
 }
 
-/** A DX10 DDS of BC7 blocks (a tile image with roads: textures.dds_mipmaps) as DDSLoader parses others; null for another DDS.
- *  DDSLoader knows no BC7; WebGL draws it as BPTC (EXT_texture_compression_bptc). */
-function bc7(buf: ArrayBuffer) {
+/** Read the DDS formats produced by the track writer that DDSLoader skips. Pure. */
+function trackDds(buf: ArrayBuffer) {
   const header = new DataView(buf);
-  if (buf.byteLength < 148 || header.getUint32(84, true) !== 0x30315844 || header.getUint32(128, true) !== 98) return null;
+  if (buf.byteLength < 128 || header.getUint32(0, true) !== 0x20534444) return null;
+  const fourCC = header.getUint32(84, true);
+  const half = fourCC === 113;  // D3DFMT_A16B16G16R16F, used for high-precision ground weights.
+  const bc7 = fourCC === 0x30315844 && buf.byteLength >= 148 && header.getUint32(128, true) === 98;
+  if (!half && !bc7) return null;
   const height = header.getUint32(12, true), width = header.getUint32(16, true);
-  const count = Math.max(1, header.getUint32(28, true)), mipmaps = [];
-  for (let k = 0, at = 148, w = width, h = height; k < count; k++, w = Math.max(1, w >> 1), h = Math.max(1, h >> 1)) {
-    const size = Math.ceil(w / 4) * Math.ceil(h / 4) * 16;
-    if (at + size > buf.byteLength) throw new Error("Invalid BC7 texture length");
-    mipmaps.push({data: new Uint8Array(buf, at, size), width: w, height: h});
+  const count = Math.max(1, header.getUint32(28, true)), mipmaps: THREE.CompressedTextureMipmap[] = [];
+  if (!width || !height || count > 1 + Math.floor(Math.log2(Math.max(width, height)))) throw new Error("Invalid DDS dimensions");
+  for (let k = 0, at = half ? 128 : 148, w = width, h = height; k < count; k++, w = Math.max(1, w >> 1), h = Math.max(1, h >> 1)) {
+    const size = half ? w * h * 8 : Math.ceil(w / 4) * Math.ceil(h / 4) * 16;
+    if (at + size > buf.byteLength) throw new Error("Invalid DDS texture length");
+    const data = half ? new Uint16Array(buf, at, size / 2) : new Uint8Array(buf, at, size);
+    mipmaps.push({data, width: w, height: h});
     at += size;
   }
-  return {mipmaps, width, height, format: THREE.RGBA_BPTC_Format, mipmapCount: count};
+  return {mipmaps, width, height, format: half ? THREE.RGBAFormat : THREE.RGBA_BPTC_Format, mipmapCount: count};
 }

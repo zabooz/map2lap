@@ -3,8 +3,8 @@ import {tileOf} from "./inspect";
 
 // Distances from the centre to the tyre contact patches of the spectator car, in AC metres.
 export const HALF_TRACK = 0.86, HALF_WHEELBASE = 1.34;
-// A painted ground's visible regional mesh duplicates its hidden collision triangles (tracknative.py).
-export const TYRE_SURFACE = /^(?:1(?:ROAD|GRAVEL|GRASS|KERB)_|nocol_ground_m2l_region_)/;
+// Regional ground and saved road finishes carry the visible faces of a hidden driving surface.
+export const TYRE_SURFACE = /^(?:1(?:ROAD|GRAVEL|GRASS|KERB)_|nocol_ground_m2l_region_|nocol_1(?:ROAD|GRAVEL|GRASS|KERB)_.*_(?:finish_[a-f0-9]{64}|unpainted)$)/;
 
 // A tyre one half-wheelbase away can rise that far on a 1:1 grade. Below the car, also allow for
 // a telemetry origin inside the body. An airborne car outside this band has no local road attitude.

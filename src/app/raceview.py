@@ -1,7 +1,7 @@
 """Read the installed racing surface and scenery for spectators, directly from the files AC drives."""
 from pathlib import Path
 
-from app import mytracks, trackview
+from app import mytracks, raceparking, trackview
 
 
 def installed_path(ac, name):
@@ -18,7 +18,7 @@ def index(path, scan, revision):
     anchor, route = trackview._route(path.parent)
     masks = trackview._masks(scan["materials"])
     fields = ("name", "material", "vertices", "indices", "lod_in", "lod_out", "center", "radius")
-    return {"revision": revision, "mesh_batch": trackview.BATCH_PARTS, "start": trackview._start(scan["points"].get(trackview.START)),
+    return {**raceparking.index(path.parent), "revision": revision, "mesh_batch": trackview.BATCH_PARTS, "start": trackview._start(scan["points"].get(trackview.START)),
             "anchor": anchor, "route": route, "objects": {},
             "treefx": (path.parent / "extension/trees/trees.txt").is_file(),
             "meshes": [{"i": i, **{k: m[k] for k in fields}} for i, m in enumerate(scan["meshes"])
@@ -29,7 +29,10 @@ def index(path, scan, revision):
 
 def asset(ac, name, kind, number, revision):
     """Index or numbered mesh/image at the requested revision of the installed racing track."""
-    path, scan, current = trackview.scan_file(installed_path(ac, name))
+    path = installed_path(ac, name)
+    if kind == "parked":
+        return raceparking.model(path.parent, int(number), revision), "model/gltf-binary"
+    path, scan, current = trackview.scan_file(path)
     if kind is None:
         return index(path, scan, current), "application/json"
     if current != revision:

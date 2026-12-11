@@ -108,7 +108,8 @@ def served(ac, name):
     return (tracksource.kn5_of(saved["source"]), saved["source"]) if saved and saved.get("source") else (own, None)
 
 
-@functools.lru_cache(maxsize=1)
+# The spectator streams the track and its shared CSP parking bank concurrently.
+@functools.lru_cache(maxsize=2)
 def _scan(path, _revision_of_file):
     return kn5.scan(path)
 
@@ -192,7 +193,9 @@ def _material(material):
         maps = {slot: tex for slot, _n, tex in material.maps}
         extent = _mask_extent(material)
         # (painted: its tile image in A at the mask canvas's UVs; generated classic ground has a white A, drawn as its image)
-        if maps.get("txDetailA") and maps["txDetailA"] != groundmaterial.WHITE and maps.get("txMask"):
+        # Saved regional copies store their own RGBA palette. A three-colour region leaves A white.
+        region = _prop(material, "m2lGroundPass", 0) == 3
+        if maps.get("txMask") and maps.get("txDetailA") and (region or maps["txDetailA"] != groundmaterial.WHITE):
             images = []
             for channel in "RGB":
                 filename = maps.get("txDetail" + channel)
@@ -203,6 +206,11 @@ def _material(material):
             result.update(texture=maps["txDetailA"], splat={"base": {"name": maps["txDetailA"]},
                           "mask": {"name": maps["txMask"], "linear": True}, "images": images, "origin": [0, 0],
                           "mask_extent": extent, "mask_origin": [0,0], "base_scale": [base_scale(material)] * 2})
+            if region:
+                # The mesh carries the mask UV. Each photo, including A, repeats at its own float2 multiplier.
+                mult_a = next((p[2] for p in material.props if p[0] == "multA"), (1., 1.))
+                result["splat"].update(base_scale=[v / e for v, e in zip(mult_a, extent)],
+                                       base_variation=_prop(material, "m2lVariationA", 0) == 1)
     return result
 
 

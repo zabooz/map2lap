@@ -94,6 +94,16 @@ def _winter_bank(bank, target):
         temporary.unlink(missing_ok=True)
 
 
+def placement_rows(script):
+    """The numeric fields in a generated CSP placement block, or None for an unknown format. Pure."""
+    prefix = "local placements = [[\n"
+    body, separator, _loader = script.removeprefix(prefix).partition("\n]]\n")
+    if not script.startswith(prefix) or not separator:
+        return None
+    rows = [line.split() for line in body.splitlines()]
+    return rows if all(len(row) in (13, 14) for row in rows) else None
+
+
 def seasonal_script(track, winter):
     """Resolve the generated parking list for this session, including previously saved 13-column lists."""
     folder = Path(track) / FOLDER
@@ -104,15 +114,11 @@ def seasonal_script(track, winter):
     original = script.read_text(encoding="utf-8")
     if not winter and "v[14]" not in original:
         return None
-    prefix = "local placements = [[\n"
-    body, separator, previous = original.removeprefix(prefix).partition("\n]]\n")
-    if not original.startswith(prefix) or not separator or "nocol_m2lcar_" not in previous:
+    fields_by_car = placement_rows(original)
+    if fields_by_car is None or "nocol_m2lcar_" not in original:
         return None
     rows, flags = [], []
-    for line in body.splitlines():
-        fields = line.split()
-        if len(fields) not in (13, 14):
-            return None
+    for fields in fields_by_car:
         rows.append(" ".join(fields[:13]))
         if winter:
             flags.append(snowy_spot(float(fields[10]), float(fields[12])))
@@ -125,7 +131,7 @@ def seasonal_script(track, winter):
         rows = [f"{row} {int(flag)}" for row, flag in zip(rows, flags)]
         loader = LOADER.replace("'map2lap_cars/models.kn5'",
                                 f"(v[14] == 1 and 'map2lap_cars/{target.name}' or 'map2lap_cars/models.kn5')")
-    return (prefix + "\n".join(rows) + separator + loader).encode()
+    return ("local placements = [[\n" + "\n".join(rows) + "\n]]\n" + loader).encode()
 
 
 def write_bank(folder, assets):

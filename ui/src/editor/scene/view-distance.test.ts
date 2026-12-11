@@ -4,7 +4,8 @@ import {TrackView} from "./view";
 
 test("the overview keeps terrain, bridges and water beyond AC's draw distance, while props still fade out", () => {
   const names = ["1ROAD_ground_0_0", "1GRASS_ground_0_0", "1GRAVEL_ground_0_0", "nocol_far_0_0",
-    "1ROAD_deck_0", "nocol_water_0", "nocol_props_0"];
+    "1ROAD_deck_0", "nocol_water_0", "nocol_ground_m2l_region_1068_0_0",
+    "nocol_1ROAD_deck_asphalt_0_finish_" + "a".repeat(64), "nocol_1GRASS_ground_0_unpainted", "nocol_props_0"];
   const meshes = names.map(name => {
     const geometry = new THREE.BufferGeometry();
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(9000, 0, 0), 100);
@@ -22,6 +23,6 @@ test("the overview keeps terrain, bridges and water beyond AC's draw distance, w
     sunShadows: {draw: nothing}, textures: {render: nothing}, renderer: {render: nothing}, selection: {follow: nothing},
     kerbHighlight: {follow: nothing}});
   view.frame();
-  expect(meshes.map(mesh => mesh.visible)).toEqual([true, true, true, true, true, true, false]);
+  expect(meshes.filter(mesh => !mesh.visible).map(mesh => mesh.name)).toEqual(["nocol_props_0"]);
   for (const mesh of meshes) { mesh.geometry.dispose(); (mesh.material as THREE.Material).dispose(); }
 });

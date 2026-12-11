@@ -84,6 +84,16 @@ test("a saved tile, its mesh UVs on its mask's canvas, samples its build's image
   expect(shader.uniforms.m2lBaseScale.value.toArray()).toEqual([31 / 32, 31 / 32]);
   expect(shader.fragmentShader).toContain("texture2D(map, (m2lTile + m2lMaskOrigin) * m2lBaseScale).rgb * m2lWeights.a");
 });
+test("a published region can vary the photo in its alpha slot independently of RGB", () => {
+  const material = new THREE.MeshPhongMaterial({map: new THREE.Texture()});
+  bindSplat(material, new THREE.Texture(), [], {base: {name: "gravel"}, mask: {name: "mask"}, origin: [0, 0],
+    base_scale: [5, 7], base_variation: true, images: []});
+  const shader = phong();
+  material.onBeforeCompile(shader, {} as THREE.WebGLRenderer);
+  expect(shader.fragmentShader).toContain("m2lVary(map, (m2lTile + m2lMaskOrigin) * m2lBaseScale)");
+  expect(shader.vertexShader).toContain("m2lWorldXZ");
+});
+
 test("a colour-only photo shines by its flat roughness, a layer made matte by the same rule as a mapped one", () => {
   const material = new THREE.MeshPhongMaterial({map: new THREE.Texture()});
   bindSplat(material, new THREE.Texture(), [new THREE.Texture(), new THREE.Texture()], {
