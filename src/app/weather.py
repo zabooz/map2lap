@@ -80,11 +80,11 @@ def apply_grip(ini, choice):
             ini.set("DYNAMIC_TRACK", key, str(edits[field]))
 
 
-def parse(value):
+def parse(value, *, windscreen_snow=DEFAULT["windscreenSnow"]):
     """Validate a weather object, filling defaults and normalising north's 360 degrees to zero. Pure."""
     if not isinstance(value, dict) or set(value) - set(DEFAULT):
         raise ValueError('Invalid weather settings')
-    out = {**DEFAULT, **value}
+    out = {**DEFAULT, 'windscreenSnow': windscreen_snow, **value}
     if not isinstance(out['season'], str) or out['season'] not in seasons.SEASONS:
         raise ValueError('Invalid season setting')
     if (not isinstance(out['kind'], str) or out['kind'] not in TYPES or out['intensity'] not in LEVELS

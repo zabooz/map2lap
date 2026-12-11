@@ -267,7 +267,7 @@ def prepare(path, ticket, skin, *, effects=True, ac=None):
             ini["SESSION_0"] = dict(NAME="Practice", TYPE="1", SPAWN_SET="PIT")
         else:
             raise Refused("The lobby returned an unknown session.")
-        conditions = weather.parse(ticket.get("conditions") or {})
+        conditions = weather.parse(ticket.get("conditions") or {}, windscreen_snow=False)
         weather.apply_session(ini, conditions)
         if ticket.get("source") == "kunos":
             # Online CSP uses the local session date even when acServer includes the date in its weather name.

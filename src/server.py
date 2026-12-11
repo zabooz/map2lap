@@ -691,7 +691,7 @@ def _launch_remote(ac, ticket, still_open=lambda: None):
     skins = _car_skins(str(ac), ticket["car"])
     path = Path(race_ini())
     effects = settings.load()["weather_effects"]
-    conditions = weather.parse(ticket.get("conditions") or {})
+    conditions = weather.parse(ticket.get("conditions") or {}, windscreen_snow=False)
     with lock:
         if error := _play_blocker():
             raise multiplayer.Refused(error)

@@ -51,7 +51,7 @@ The effect changes shading only, without extra roof meshes or collision changes.
 Dry offers Clear, Partly cloudy and Overcast; Rain and Snow offer Light,
 Moderate and Heavy. Heavy Rain uses CSP's Heavy Thunderstorm preset, including its native lightning. Heavy Snow already
 has the base weather's strongest fog. Additional fog blends toward CSP Fog while retaining the selected precipitation type.
-Snow also offers Snow on windscreen, enabled by default. Turning it off prevents snow deposits on the front windscreen
+Snow on windscreen defaults to on for offline Play and off for online sessions. Turning it off prevents snow deposits on the front windscreen
 in the next AC session; outdoor snowfall and side-window snow retain the selected intensity.
 Front-glass snow combines direct impact with a small simulated flake flutter, so rear winds still leave some
 deposits. Accumulation increases smoothly with relative headwind towards a bounded maximum; this is a visual

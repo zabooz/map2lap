@@ -47,6 +47,19 @@ class MultiplayerTest(unittest.TestCase):
             self.assertFalse(multiplayer.pending(path, password=ticket["password"]))
             self.assertEqual(path.read_bytes(), b"[TEMPERATURE]\nAMBIENT=40\n")
 
+    def test_online_snow_defaults_to_clear_windscreen_and_restores_offline_choice(self):
+        ticket = dict(track="track", car="car", name="Driver", host="localhost", port=9701, password="pw")
+        original = b"[LIGHTING]\n__MAP2LAP_WINDSCREEN_SNOW=1\n"
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "race.ini"
+            path.write_bytes(original)
+            for options, enabled in (({}, False), ({"windscreenSnow": True}, True)):
+                multiplayer.prepare(path, {**ticket, "conditions": {"kind": "snow", **options}}, "")
+                ini = multiplayer._ini(path.read_bytes())
+                self.assertEqual(ini.getboolean("LIGHTING", "__MAP2LAP_WINDSCREEN_SNOW"), enabled)
+                multiplayer.restore(path)
+                self.assertEqual(path.read_bytes(), original)
+
     def test_stock_precipitation_is_scoped_to_the_session_and_restores_concurrent_edits(self):
         with tempfile.TemporaryDirectory() as tmp:
             ac = Path(tmp)

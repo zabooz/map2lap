@@ -35,6 +35,21 @@ def archive(zip_format, own_library):
 
 
 class MaterialUpdatesTest(unittest.TestCase):
+    def test_embedded_python_omits_host_bytecode_and_console_launchers(self):
+        def install(target, *options):
+            self.assertIn("--no-compile", options)
+            scripts = Path(target, "bin")
+            scripts.mkdir(parents=True)
+            (scripts / "f2py.exe").write_bytes(b"launcher with developer interpreter path")
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp, "embedded.zip")
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr("python314._pth", ".")
+                z.writestr("python314.zip", b"")
+            with mock.patch.object(make_release, "fetch", return_value=archive), mock.patch.object(make_release, "pip_install", install):
+                make_release.embedded_python(tmp)
+            self.assertFalse(Path(tmp, "python/Lib/site-packages/bin").exists())
+
     def test_neither_system_packages_user_assets_even_if_accidentally_tracked(self):
         with tempfile.TemporaryDirectory() as temporary:
             for name in ("src/server.py", "library/materials/own/asset.json"):

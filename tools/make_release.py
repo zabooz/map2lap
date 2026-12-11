@@ -142,7 +142,11 @@ def embedded_python(dst):
     stdlib = os.path.basename(glob.glob(os.path.join(py, "python*.zip"))[0])
     with open(pth, "w", encoding="utf-8") as f:     # (..\src: Map2Lap's code; a ._pth adds no script folder)
         f.write(f"{stdlib}\n.\nLib\\site-packages\n..\\src\nimport site\n")
-    pip_install(os.path.join(py, "Lib", "site-packages"))
+    site = Path(py, "Lib", "site-packages")
+    # pip bytecode embeds the build path and console launchers point at the developer's interpreter.
+    pip_install(str(site), "--no-compile")
+    if (site / "bin").is_dir():
+        shutil.rmtree(site / "bin")
 
 
 def build_win():

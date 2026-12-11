@@ -4,12 +4,12 @@
 -- Experimental windscreen overlay enabled for this development preview.
 local WINDSCREEN_ENABLED = true
 local DEBUG = ac.INIConfig.trackConfig():get('MAP2LAP_WEATHER', 'DEBUG', false)
-local WINDSCREEN_SNOW = ac.INIConfig.raceConfig():get('LIGHTING', '__MAP2LAP_WINDSCREEN_SNOW', true)
 local glass, veil, mirrorWeather, rustSnow, rustRain
 local glassMs, glassOff, glassRaw, glassRed = 0, false, false, false
 local sqrt, min, max, floor, sin, cos = math.sqrt, math.min, math.max, math.floor, math.sin, math.cos
 local folder = ac.getFolder(ac.FolderID.CurrentTrack) .. '/extension/'
 local sim = ac.getSim()
+local WINDSCREEN_SNOW = ac.INIConfig.raceConfig():get('LIGHTING', '__MAP2LAP_WINDSCREEN_SNOW', not sim.isOnlineRace)
 local elapsed, polling, heartbeat = 0, 0, 0
 local mode = 'off'
 local needsReset = true

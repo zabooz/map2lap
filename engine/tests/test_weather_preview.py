@@ -129,6 +129,12 @@ class WeatherLuaTest(unittest.TestCase):
         source = source.replace('local WINDSCREEN_ENABLED = true', 'local WINDSCREEN_ENABLED = false', 1)
         self.api = self.lua.execute(source + EXPORT)
 
+    def test_online_session_without_map2lap_ini_defaults_to_clear_windscreen(self):
+        self.lua.execute("ac.getSim().isOnlineRace = true")
+        source = weather.SCRIPT.read_text(encoding="utf-8")
+        source = source.replace("local WINDSCREEN_ENABLED = true", "local WINDSCREEN_ENABLED = false", 1)
+        self.assertFalse(self.lua.execute(source + "\nreturn WINDSCREEN_SNOW"))
+
     def test_shelter_finds_roof_and_leaves_open_sky_clear(self):
         self.lua.execute('testHost.physicsRoofs={10}')
         self.api.refresh(0, 5, 0, 250)
