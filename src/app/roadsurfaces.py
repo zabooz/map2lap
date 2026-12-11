@@ -87,6 +87,10 @@ def _plane(triangle, x, z):
     """Barycentric inclusion and height of triangle at x/z. Pure."""
     a, b, c = triangle
     det = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2])
+    if det == 0:
+        # A vertical or collapsed face covers no ground and cannot supply a surface height.
+        shape = np.broadcast_shapes(np.shape(x), np.shape(z))
+        return np.zeros(shape, bool), np.full(shape, np.nan)
     u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / det
     v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / det
     return (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6), u * a[1] + v * b[1] + (1 - u - v) * c[1]

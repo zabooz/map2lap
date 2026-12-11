@@ -63,6 +63,20 @@ def structured_track(test, kind):
     return path, kn5.scan(path), len(data['root'].children) - (2 if kind == 'tunnel' else 1)
 
 
+class SurfaceHeightTest(unittest.TestCase):
+    def test_vertical_face_supplies_no_height_alongside_valid_ground(self):
+        from app import roadsurfaces
+        vertical = [[0, 0, 0], [2, 0, 0], [2, 5, 0]]
+        ground = [[0, 1, 0], [1, 3, 0], [0, 1, 1]]
+        triangles = np.array([ground, vertical], dtype=float)
+        with np.errstate(divide='raise', invalid='raise'):
+            heights = roadsurfaces.heights_on(triangles, [[.5, 0], [1.5, 0]])
+            inside, grid = roadsurfaces._plane(triangles[1], np.zeros((2, 1)), np.zeros((1, 3)))
+        np.testing.assert_allclose(heights, [2, np.nan])
+        np.testing.assert_array_equal(inside, np.zeros((2, 3), bool))
+        np.testing.assert_array_equal(grid, np.full((2, 3), np.nan))
+
+
 class StructureSmoothingTest(unittest.TestCase):
     def test_short_bridge_and_tunnel_smooth_across_the_whole_span(self):
         for kind in ('bridge', 'tunnel'):
