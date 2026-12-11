@@ -162,7 +162,10 @@ def track_json(staged, track_id, version, description=""):
     """The release's track.json for the staged folder (the site's tracks.ts checks it). Pure but for reading the folder."""
     staged = Path(staged)
     info = mytracks.load(str(staged))
-    return {"schema": official.SCHEMA, "id": track_id, "folder": staged.name, "version": version, "title": info["title"],
+    ui = staged / "ui" / "ui_track.json"
+    boxes = str(json.loads(ui.read_text(encoding="utf-8")).get("pitboxes", "")).strip() if ui.is_file() else ""
+    capacity = {"pitboxes": int(boxes)} if boxes.isdecimal() and int(boxes) > 0 else {}
+    return {**capacity, "schema": official.SCHEMA, "id": track_id, "folder": staged.name, "version": version, "title": info["title"],
             "kind": mytracks._kind(info), "length_m": info.get("length_m") or None, "tiles": info["tiles"],
             "kn5_bytes": (staged / f"{staged.name}.kn5").stat().st_size, "description": description}
 

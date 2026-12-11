@@ -130,10 +130,11 @@ class PackTest(unittest.TestCase):
     def test_track_json_says_what_the_site_lists(self):
         with tempfile.TemporaryDirectory() as tmp:
             staged = pt.stage(_track(tmp), Path(tmp, "stage"), "schulterndorf", 2, "Schulterndorf")
+            (staged / "ui/ui_track.json").write_text('{"pitboxes":"7"}')
             info = pt.track_json(staged, "schulterndorf", 2, "Short and narrow")
             self.assertEqual(info, {"schema": 1, "id": "schulterndorf", "folder": "m2l_schulterndorf", "version": 2,
                                     "title": "Schulterndorf", "kind": "route", "length_m": 2639.0, "tiles": 24,
-                                    "kn5_bytes": 3000, "description": "Short and narrow"})
+                                    "pitboxes": 7, "kn5_bytes": 3000, "description": "Short and narrow"})
 
     def test_ids_follow_the_catalogs_alphabet(self):
         self.assertEqual(pt.check_id("schulterndorf_grafenstein"), "schulterndorf_grafenstein")
