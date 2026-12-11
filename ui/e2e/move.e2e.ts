@@ -117,6 +117,40 @@ test("a house picked is turned, raised and sized by the wheel with Shift, Ctrl a
   await expect.poll(async () => (await picture(page)).equals(before)).toBe(true);
 });
 
+test("transforming a loaded house autosaves its pose without requesting geometry again", async ({page, backend}) => {
+  await backend.post("/__test/rebuild", {name: "alpha", title: "Alpha Test", house: true});
+  await openEditor(page);
+  await page.locator("#edit-move").click();
+  const house = await findTitled(page, "Building");
+  await page.mouse.click(house.x, house.y);
+  const meshes: string[] = [];
+  page.on("request", r => { if (/\/api\/editor\/alpha\/mesh\//.test(r.url())) meshes.push(r.url()); });
+  const bar = page.locator("#edit-move-set");
+  await bar.getByLabel("Raise").fill("200");
+  await saved(page);
+  const raised = await picture(page);
+  expect((await placed(page))[0].y).toBe(2);
+  expect(meshes).toEqual([]);
+  await openEditor(page);
+  await page.locator("#edit-move").click();
+  const moved = await findTitled(page, "Building");
+  await page.mouse.click(moved.x, moved.y);
+  expect((await picture(page)).equals(raised)).toBe(true);
+});
+
+test("small touchpad deltas give proportional house transforms, including horizontal Shift scrolling", async ({page, backend}) => {
+  await backend.post("/__test/rebuild", {name: "alpha", title: "Alpha Test", house: true});
+  await openEditor(page);
+  await page.locator("#edit-move").click();
+  const house = await findTitled(page, "Building");
+  await page.mouse.click(house.x, house.y);
+  const canvas = scene(page);
+  for (const options of [{ctrlKey: true, deltaY: -10}, {shiftKey: true, deltaX: -10}, {altKey: true, deltaY: -10}])
+    await canvas.dispatchEvent("wheel", options);
+  await saved(page);
+  expect((await placed(page))[0]).toMatchObject({y: 0.01, turn: 0.5, scale: 1.0049});
+});
+
 test("the wheel while the mouse is held: raised where it is dragged to, no jump back; let go, the draft holds both", async ({page, backend}) => {
   await backend.post("/__test/rebuild", {name: "alpha", title: "Alpha Test", house: true});
   await openEditor(page);

@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useEffectEvent, useState, type ReactNode} from "react";
+import {useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode} from "react";
 import {post} from "../../api";
 import type {ModelInstance, TrackEdits} from "../state/edits";
 import {ModelLibrary, type LibraryModel} from "../library/ModelLibrary";
@@ -6,6 +6,12 @@ import {isUnplaced, nudged, unplaced, type Placement} from "./placing";
 import type {WheelKeys} from "../types";
 import type {TrackView} from "../scene/view";
 import {ToolNumber, ToolOptions} from "./ToolOptions";
+
+interface InsertClick {
+  at: [number, number, number];
+  pose: Placement;
+  pending: number | null;
+}
 
 /** Place a selected model repeatedly or exchange the selected tree's binding through the same draft queue as Move and Undo. */
 export function Models({name, view, edits, replace: replaceTargets, enabled, choosing, onClose, onPlace, renderLibrary, onWheel}: {
@@ -22,27 +28,58 @@ export function Models({name, view, edits, replace: replaceTargets, enabled, cho
       : keys === "ctrl" ? {y: by * .1} : keys === "alt" ? {scale: 1.05 ** by} : {})));
     return () => onWheel(() => {});
   }, [enabled, onWheel]);
-  /** pending: the key of the model the view shows already for this click; it goes unless the edit is made. */
+  const waiting = useRef<{turn: Promise<unknown>; model: string; clicks: InsertClick[]} | null>(null);
+  /** Only contiguous clicks waiting for the same draft share a preparation. Other tools and Undo retain their queue position. */
   const apply = useCallback((model: LibraryModel, at?: [number, number, number], replace?: string[], pending: number | null = null) => {
-    const options = {...pose};
-    let shown = pending;
-    void edits.inTurn(async () => {
+    const click = at ? {at, pose, pending} : null;
+    const tail = waiting.current;
+    if (click && tail?.turn === edits.settled() && tail.model === model.id && tail.clicks.length < 2000) {
+      tail.clicks.push(click);
+      return;
+    }
+    const clicks = click ? [click] : [];
+    const turn = edits.inTurn(async () => {
+      let kept = false;
       try {
         edits.saveNow();
         const revision = await edits.saved();
         if (revision === null || !edits.canEdit()) return;
+        if (waiting.current?.clicks === clicks) waiting.current = null;
+        const request = clicks.length > 1
+          ? {instances: clicks.map(c => ({model: model.id, at: c.at, turn: c.pose.turn, scale: c.pose.scale}))}
+          : {model: model.id, at, replace, keep_height: !!replace};
         const answer = await post<{model?: ModelInstance; models?: ModelInstance[]; placed: Placement[]}>(`/api/editor/${encodeURIComponent(name)}/model`,
-          {base: edits.boundRevision(), revision, model: model.id, at, replace, keep_height: !!replace});
+          {base: edits.boundRevision(), revision, ...request});
         const models = answer.models ?? (answer.model ? [answer.model] : []);
-        if (answer.error || !models.length) setFault(answer.error ?? "Could not place the model");
-        else {
-          const placed = !replace && !isUnplaced(options) ? [...answer.placed ?? [], {...options, id: `${models[0].id}#0`}] : answer.placed;
-          if (shown !== null) { view.ghost.confirmPending(shown, models[0].id, revision); shown = null; }
-          edits.addModels(models, placed); setFault(null);
-          if (replace) view.selection.unpick();
+        if (answer.error || !models.length || (clicks.length && clicks.length !== models.length)) {
+          setFault(answer.error ?? "Could not place the model");
+          return;
         }
-      } finally { if (shown !== null) view.ghost.dropPending(shown); }
+        if (replace) {
+          edits.addModels(models, answer.placed);
+          view.selection.unpick();
+        } else {
+          for (const [k, placed] of models.entries()) {
+            const c = clicks[k];
+            edits.addModels([placed], isUnplaced(c.pose) ? [] : [{...c.pose, id: placed.id + "#0"}]);
+            if (c.pending !== null) view.ghost.confirmPending(c.pending, placed.id, revision);
+          }
+          edits.saveNow();
+          if (await edits.saved() === null) {
+            const state = edits.state();
+            if (state.save === "failed" || state.save === "stuck") edits.rejectModels(models.map(m => m.id));
+            else if (models.every(m => state.models.some(current => current.id === m.id))) kept = true;
+            return;
+          }
+        }
+        kept = true;
+        setFault(null);
+      } finally {
+        if (waiting.current?.clicks === clicks) waiting.current = null;
+        if (!kept) for (const c of clicks) if (c.pending !== null) view.ghost.dropPending(c.pending);
+      }
     });
+    if (click) waiting.current = {turn, model: model.id, clicks};
   }, [pose, name, edits, view]);
   const place = useEffectEvent((at: [number, number, number], pending: number | null) => {
     if (selected) apply(selected, at, undefined, pending);

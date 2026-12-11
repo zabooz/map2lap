@@ -103,6 +103,10 @@ blended parts stay separate for sorting. Moves within a cell update slots; cross
 Instance capacity counts against memory. Models have no per-instance mesh downloads or persistent world-space vertex
 arrays. The compatibility mesh endpoint can synthesize a part, but production drawing does not request it.
 
+Successive Insert clicks waiting on the same asset and draft share one placement request. Each click keeps its own
+ID, pose and Undo step. Once that asset is present, a pure append to the current layout returns only the new model
+bindings, matrices and picking ranges. A new asset or a different layout uses the full index.
+
 Server asset geometry/material recipes/piece topology cache separately from binding metadata. Unchanged bindings reuse
 exact bounds and face ranges; snapshot revisions/hashes are verified. Active assets remain prepared beyond the recent-asset
 LRU's capacity. Save materializes vertices and bundles opaque parts by final tile/prefix/flags; blends stay separate.

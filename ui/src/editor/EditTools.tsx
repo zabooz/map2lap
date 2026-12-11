@@ -193,7 +193,7 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
   useEffect(() => { view.objects.setRemovedSurfaces(state.surfaces); }, [view, state.surfaces]);
 
   useEffect(() => {
-    edits.setOnMeshes((meshes, _revision, more, trees) => view.refreshMeshes(meshes, more, trees));
+    edits.setOnMeshes((meshes, _revision, more, trees, previewed, appended) => view.refreshMeshes(meshes, more, trees, previewed, appended));
     edits.setOnTextures((textures, paints) => view.textures.refreshPaints(textures, paints));
     view.setViewFailed(setViewFailed);
     view.textures.setChanged(() => setTextureRevision(value => value + 1));

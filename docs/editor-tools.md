@@ -233,7 +233,10 @@ Transform (T) moves, turns, raises and scales selected objects. A selected group
 one Undo step. `app/placement.py` stores one pose per object and `app/trackplace.py` applies it before height changes.
 Dragging samples terrain at each pivot and preserves its clearance, without tilting to the slope. `/move` compensates for
 the old-to-new terrain deformation because Save applies height edits afterwards. Outside loaded terrain the height stays.
-Pending drags keep their preview until canonical data arrives; failure restores the retained meshes.
+Wheel travel is proportional for Raise, Turn and Size. A normal notch corresponds to 10 cm, 5° or a size factor of 1.05.
+The browser places loaded rigid objects and their children immediately. After a wheel pause the draft records the pose.
+Its acknowledgement keeps the displayed geometry. Placements involving terrain edits, linked wires or incomplete geometry
+reconcile with the server. Pending drags keep their preview until canonical data arrives; failure restores the retained meshes.
 
 Copy (C) freezes a template; each click places another instance until Esc. Once ready, the original is deselected, so X
 switches to Delete without deleting it. Right-clicking elsewhere does not replace the template; Choose another does.

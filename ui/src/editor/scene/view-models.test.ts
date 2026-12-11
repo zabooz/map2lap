@@ -231,7 +231,7 @@ function ghostAt(view: View, instances: Set<string>) {
   const ghost = new THREE.Group(); ghost.matrix.makeTranslation(4, 5, 6);
   Object.assign(pending, {ghost, solid, hold: () => { held.count++; let done = false; return () => { if (!done) { done = true; held.count--; } }; }});
   (view as unknown as {modelDraw: object}).modelDraw = {sync: async () => {},
-    instance: (id: string) => instances.has(id) ? new THREE.Group() : undefined};
+    matrix: (id: string) => instances.has(id) ? new THREE.Matrix4() : undefined, isNative: () => false};
   return {pending, held, solid, scene};
 }
 
@@ -325,4 +325,32 @@ test("Delete's brush frames an imported model under its ring and hides it during
     cull.cullModels();
     expect(draw.instance("a")!.visible).toBe(true);
   } finally { done(); }
+});
+
+test("rapid inserts await an in-flight initial layout and apply their picking ranges in order", async () => {
+  const view = Object.create(TrackView.prototype);
+  const loaded = Promise.withResolvers<void>();
+  const updates: number[] = [];
+  let full = 0;
+  Object.assign(view, {token: 1, modelLayoutEpoch: 0, data: {revision: "s", draft: 1, meshes: []},
+    geometryPreview: {active: false, changedMeshes: new Set()},
+    reloadModels: async () => { full++; await loaded.promise; view.data.draft = 2; },
+    appendModels: async (_current: unknown, added: {draft: number}) => { updates.push(added.draft); view.data.draft = added.draft; }});
+  view.refreshMeshes([-2]);
+  for (const draft of [3, 4]) view.refreshMeshes([-2], false, null, null, {revision: "s", from_draft: draft - 1, draft});
+  loaded.resolve();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(full).toBe(1);
+  expect(updates).toEqual([3, 4]);
+});
+
+test("the first insert at a custom pose reads its model matrices once", async () => {
+  const view = Object.create(TrackView.prototype);
+  let rereads = 0;
+  Object.assign(view, {token: 1, modelLayoutEpoch: 0, data: {meshes: [part(3, "new")]},
+    geometryPreview: {active: false, changedMeshes: new Set()}, reloadModels: async () => 1,
+    refresh: () => {}, refreshModelTransforms: () => { rereads++; }});
+  view.refreshMeshes([-2, 3]);
+  await view.modelLayout;
+  expect(rereads).toBe(0);
 });

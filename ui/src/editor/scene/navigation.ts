@@ -41,6 +41,12 @@ const RIDE_SETTLED = 1e-6, RIDE_SETTLED_M = 0.01;         // (its look, in the s
 const RIDE_TELL_EVERY_MS = 100;     // how often the page hears how far it is: a number to read, not to re-render with each frame
 const FOLLOW_GROUND_S = 0.3;        // moving, the camera's height follows the ground this slowly: hills pass under it, no bumps
 
+/** Wheel travel in notches, including fractions from touchpads. Page-mode devices scroll a page per notch. Pure. */
+export function wheelNotches(delta: number, mode: number) {
+  const unit = mode === 1 ? NOTCH_LINES : mode === 2 ? 1 : NOTCH_PX;
+  return THREE.MathUtils.clamp(delta / unit, -MOST_NOTCHES, MOST_NOTCHES);
+}
+
 /** Owns camera movement and route riding; ground queries and redraw notifications belong to the scene. */
 export class Navigation {
   private picker = new THREE.Raycaster();
@@ -406,7 +412,6 @@ export class Navigation {
     const toward = hit || direction.y < 0 ? direction : this.camera.getWorldDirection(new THREE.Vector3());
     const way = Math.min(hit?.distance ?? this.wayDown(toward), Math.max(this.height, NEAREST_M) * ZOOM_REACH);
     this.zoomAim.copy(c).addScaledVector(toward, Math.max(way, NEAREST_M));
-    const px = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY / NOTCH_LINES * NOTCH_PX : e.deltaY;
-    this.zoomLeft += THREE.MathUtils.clamp(px / NOTCH_PX, -MOST_NOTCHES, MOST_NOTCHES) * this.settings.zoom / NORMAL_SPEED;
+    this.zoomLeft += wheelNotches(e.deltaY, e.deltaMode) * this.settings.zoom / NORMAL_SPEED;
   }
 }

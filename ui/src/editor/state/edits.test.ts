@@ -727,3 +727,22 @@ test("fitting a railing and hiding the old concrete are one undoable edit", asyn
   expect(edits.state().surfaces).toEqual([cut]);
   edits.stop();
 });
+
+test("wheel placements update immediately and share a draft write after scrolling pauses", async () => {
+  const {edits, s} = await started();
+  const house = {id: "tile#0", x: 0, y: 0.01, z: 0, turn: 0, scale: 1};
+  try {
+    edits.place([house], "height tile#0");
+    await settle();
+    expect(s.asked).toHaveLength(0);
+    edits.place([{...house, y: 0.02}], "height tile#0");
+    expect(edits.placementOf(house.id)?.y).toBe(0.02);
+    await new Promise(ok => setTimeout(ok, 450));
+    expect(s.asked).toHaveLength(1);
+    expect(s.asked[0].body).toMatchObject({placed: [{...house, y: 0.02}]});
+    s.asked[0].answer(json({revision: 4, meshes: []}));
+    await settle();
+    edits.undo();
+    expect(edits.placementOf(house.id)).toBeUndefined();
+  } finally { edits.stop(); }
+});

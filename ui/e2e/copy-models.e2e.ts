@@ -27,9 +27,9 @@ async function withModel(page: Page, backend: Backend, house = false) {
 
 const draft = async (page: Page) => (await page.request.get("/api/editor/alpha/edits")).json();
 
-async function pickModel(page: Page) {
+async function pickModel(page: Page, number = 0) {
   const data = await (await page.request.get("/api/editor/alpha/index")).json();
-  const bounds = (await scene(page).boundingBox())!, m = data.models[0];
+  const bounds = (await scene(page).boundingBox())!, m = data.models[number];
   const camera = new THREE.PerspectiveCamera(55, bounds.width / bounds.height, .5, 10000), start = new THREE.Vector3(...data.start.pos);
   camera.position.copy(start).addScaledVector(new THREE.Vector3(...data.start.forward).normalize(), -45).add(new THREE.Vector3(0, 22, 0));
   camera.lookAt(start); camera.updateMatrixWorld();
@@ -67,6 +67,64 @@ test("model Insert, Move, Undo and Redo do not download unchanged copy meshes", 
   const after = await (await page.request.get("/api/editor/alpha/index")).json();
   expect(after.copy_revision).toBe(before.copy_revision);
   expect(after.meshes.filter((m: {copy?: boolean}) => m.copy)).toEqual(before.meshes.filter((m: {copy?: boolean}) => m.copy));
+});
+
+test("rapid inserts reuse the loaded index, retain click order and undo individually", async ({page, backend}) => {
+  await withModel(page, backend);
+  const sceneIndex: string[] = [], preparations: number[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>(ok => { release = ok; });
+  await page.route("**/api/editor/alpha/model", async route => {
+    preparations.push(route.request().postDataJSON().instances?.length ?? 1);
+    if (preparations.length === 1) await gate;
+    await route.continue();
+  });
+  page.on("request", r => { if (new URL(r.url()).pathname === "/api/editor/alpha/index") sceneIndex.push(r.url()); });
+  await page.getByRole("button", {name: "Insert", exact: true}).click();
+  await page.getByRole("button", {name: "Place on ground", exact: true}).click();
+  try {
+    for (const x of [400, 450, 500, 550]) await scene(page).click({position: {x, y: 450}});
+    await page.keyboard.press("Escape");
+  } finally { release(); }
+  const instances = () => page.evaluate(() => (performance.getEntriesByName("map2lap.models.resources").at(-1) as PerformanceMark)?.detail.instances);
+  await expect.poll(instances).toBe(5);
+  const models = (await draft(page)).models;
+  expect(new Set(models.map((m: {id: string}) => m.id)).size).toBe(5);
+  expect(preparations).toEqual([1, 3]);
+  expect(sceneIndex).toEqual([]);
+  await page.getByRole("button", {name: /Undo/}).click();
+  await expect.poll(instances).toBe(4);
+  expect((await draft(page)).models).toEqual(models.slice(0, -1));
+  await pickModel(page, 2);
+  await page.locator("#edit-move").click();
+  await page.locator("#edit-move-set").getByLabel("Raise").fill("125");
+  await saved(page);
+  expect((await draft(page)).placed).toEqual([expect.objectContaining({id: models[2].id + "#0", y: 1.25})]);
+});
+
+test("a refused Insert draft removes its solid previews after Escape", async ({page, backend}) => {
+  await withModel(page, backend);
+  const before = await picture(page);
+  await page.getByRole("button", {name: "Insert", exact: true}).click();
+  await page.getByRole("button", {name: "Place on ground", exact: true}).click();
+  await scene(page).hover({position: {x: 400, y: 450}});
+  await expect.poll(() => page.evaluate(() => (performance.getEntriesByName("map2lap.models.ghost").at(-1) as PerformanceMark)?.detail.visible)).toBe(true);
+  let release!: () => void;
+  const gate = new Promise<void>(ok => { release = ok; });
+  await page.route("**/api/editor/alpha/edits", async route => {
+    if (route.request().method() !== "PUT") return route.continue();
+    await gate;
+    return route.fulfill({status: 400, json: {error: "Placement refused"}});
+  });
+  try {
+    await scene(page).click({position: {x: 400, y: 450}});
+    await page.keyboard.press("Escape");
+    await expect.poll(async () => (await picture(page)).equals(before)).toBe(false);
+    release();
+    await expect(page.getByRole("alert").filter({hasText: "Placement refused"})).toBeVisible();
+    await expect.poll(async () => (await picture(page)).equals(before), {timeout: 3000}).toBe(true);
+    expect((await draft(page)).models).toHaveLength(1);
+  } finally { release(); }
 });
 
 test("a late copied house cannot flash into view after Undo alongside imported models", async ({page, backend}) => {

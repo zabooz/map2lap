@@ -2,14 +2,14 @@
 // over the ground, the wheel zooms towards the mouse, held it turns and tilts around the view's middle, as in a building game. Meshes
 // load nearest first, so the spot in view comes first on a long track. A click picks what is under the mouse; with Move on, a press picks
 // it and a drag takes it along over the ground.
-import type {Hovered, Picked, MenuAt, Place, Brush, WheelKeys, MeshInfo, TrackIndex} from "../types";
+import type {Hovered, Picked, MenuAt, Place, Brush, WheelKeys, MeshInfo, ModelAppend, TrackIndex} from "../types";
 import {TYRE_SURFACE} from "./raceRoad";
 import type {RaceCars} from "./raceCars";
 import type {LoadAbout} from "../../types";
 
 /** What loading says: its text, how far (undefined: done, null: not known), and any failure or memory limit. */
 export type Say = (text: string, progress?: number | null, about?: LoadAbout) => void;
-import {Navigation, VIEW_M, FLY_MAX_STEP_S} from "./navigation";
+import {Navigation, wheelNotches, VIEW_M, FLY_MAX_STEP_S} from "./navigation";
 import {FLOATS_PER_VERTEX, speedUpRays, meshBytes, meshUrl, fitSphere, makeGeometry} from "./geometry";
 import {screenPoint, LEFT_BUTTON, CLICK_PX} from "./pointer";
 import {Marquee, selectionVolume, type SelectionRectangle} from "./marquee";
@@ -102,6 +102,8 @@ export class TrackView {
     if (bytes > 0 && !fits(this.usedBytes, bytes, this.settings.memoryGb)) return false;
     this.usedBytes += bytes; return true;
   }, true, (id, matrix) => this.treeFx.transform(id, matrix));
+  private modelLayout?: Promise<void>;
+  private modelLayoutEpoch = 0;
   private modelTransformVersion = 0;
   private treeFx = new TreeFxDraw(this.scene, {
     trees: () => fetchJson<TreeFxTrees>(this.treeUrl(""), this.loading.signal),
@@ -240,7 +242,11 @@ export class TrackView {
       mesh: i => this.byNumber.get(i), pick: (e, el, point) => this.pick(e, el, point), groundAt: (x, z) => this.groundAt(x, z),
       groundAlong: (origin, direction) => this.groundAlong(origin, direction)?.point ?? null,
       farthest: () => 2 * this.navigation.highest, busy: () => !!this.brush.current,
-      meshChanged: i => { this.geometryPreview.changedMeshes.add(i); },
+      meshChanged: i => {
+        this.geometryPreview.changedMeshes.add(i);
+        const mesh = this.byNumber.get(i);
+        if (mesh?.userData.behind) mesh.userData.asked++;  // an earlier fetch must not overwrite this pose
+      },
       reloadKept: ids => {
         if (ids.some(id => id.startsWith("instance_"))) void this.refreshModelTransforms();
         this.treeFx.forget(ids); this.selection.reframe(); this.dirty = true;
@@ -681,7 +687,7 @@ export class TrackView {
       const keys: WheelKeys | null = e.ctrlKey && e.altKey ? "ctrlAlt" : e.altKey ? "alt" : e.ctrlKey ? "ctrl" : e.shiftKey && this.wheelTaken ? "shift" : null;
       if ((this.brush.current || this.wheelTaken) && keys) {
         const notch = e.deltaY || e.deltaX;
-        if (notch) this.onToolWheel(keys, notch < 0 ? 1 : -1);
+        if (notch) this.onToolWheel(keys, this.cursorTool === "move" ? wheelNotches(-notch, e.deltaMode) : -Math.sign(notch));
         return;
       }
       this.navigation.stopRide();
@@ -830,26 +836,71 @@ export class TrackView {
 
   /** The meshes by number the server now hands out otherwise (it says which: only it knows what moves with a change), its list in that
       revision: those loaded are fetched anew. The changes aren't reckoned here: there is one reckoning, the server's, which Save uses too. */
-  refreshMeshes(meshes: number[], more = false, trees: TreeFxChange | null = null) {
+  refreshMeshes(meshes: number[], more = false, trees: TreeFxChange | null = null, previewed?: ReadonlySet<number> | null, appended?: ModelAppend) {
     // (the TreeFX trees an answer changed, taken only once no other change is on its way: an older answer would set back what Move
     // shows of a later notch of the wheel)
     if (trees) this.treeChanges = mergeChanges(this.treeChanges, trees);
     if (this.treeChanges && !more) { const change = this.treeChanges; this.treeChanges = null; void this.applyTrees(change, !meshes.includes(-2)); }
     if (meshes.includes(-2)) {
-      void (async () => {
+      const pending = appended ? this.modelLayout : undefined;
+      const epoch = appended ? this.modelLayoutEpoch : ++this.modelLayoutEpoch;
+      const mine = this.token;
+      const update = (async () => {
+        if (pending) await pending;
+        if (mine !== this.token || epoch !== this.modelLayoutEpoch) return;
+        const current = this.data;
+        if (appended && current?.revision === appended.revision) {
+          if ((current.draft ?? 0) >= appended.draft) return;  // already included in a newer full index
+          if ((current.draft ?? 0) === appended.from_draft) {
+            await this.appendModels(current, appended);
+            if (mine === this.token && epoch === this.modelLayoutEpoch) this.refreshParts([], more, previewed);
+            return;
+          }
+        }
         await this.reloadModels();
-        this.refreshMeshes(meshes.filter(i => i >= 0));
+        if (mine === this.token && epoch === this.modelLayoutEpoch) this.refreshParts(meshes.filter(i => i >= 0), more, previewed);
       })();
+      this.modelLayout = update;
+      void update.finally(() => { if (this.modelLayout === update) this.modelLayout = undefined; });
       return;
     }
     if (meshes.some(i => this.data?.meshes.find(m => m.i === i)?.model)) void this.refreshModelTransforms();
     if (meshes.includes(-1)) void this.syncCopies();
+    this.refreshParts(meshes, more, previewed);
+  }
+
+  private refreshParts(meshes: number[], more: boolean, previewed?: ReadonlySet<number> | null) {
     // (a preview taken over: what showed it, whether or not the server names it. One still in place goes on again over what comes: takeVertices)
-    const all = new Set(this.geometryPreview.active ? meshes : [...meshes, ...this.geometryPreview.changedMeshes]);
-    if (!this.geometryPreview.active) this.geometryPreview.changedMeshes.clear();
+    const changed = this.geometryPreview.changedMeshes;
+    const all = new Set(this.geometryPreview.active ? meshes : [...meshes, ...changed]);
+    for (const i of previewed ?? []) all.delete(i);
+    if (more) {
+      // The next draft answer settles these locally changed parts, including an Undo back to the last saved pose.
+      for (const i of changed) all.delete(i);
+    } else if (!this.geometryPreview.active) changed.clear();
     if (!all.size) return;
     this.heightsVersion++;
     for (const i of all) if (i >= 0) void this.refresh(i);
+  }
+
+  /** Install new picking ranges together with their drawable instances. A later model sync or track change supersedes this one. */
+  private async appendModels(current: TrackIndex, added: ModelAppend) {
+    const mine = this.token, asked = ++this.modelTransformVersion;
+    const models = [...current.models ?? [], ...added.models];
+    const matrices = {...current.model_matrices, ...added.model_matrices};
+    try {
+      await this.modelDraw.sync(models, current.model_assets ?? {}, matrices);
+      if (mine !== this.token || asked !== this.modelTransformVersion) return;
+      this.data = {...current, draft: added.draft, models, model_matrices: matrices,
+        meshes: [...current.meshes, ...added.meshes], objects: {...current.objects, ...added.objects},
+        treefx: (current.treefx ?? 0) + added.models.filter(m => current.model_assets?.[m.asset].native_tree).length};
+      this.objects.indexAdded(added.objects);
+      this.objects.rewant(true);
+      this.settlePending(this.data);
+      this.onViewFailed(null); this.dirty = true; this.hoverDue = true;
+    } catch (error) {
+      if (mine === this.token && asked === this.modelTransformVersion) this.onViewFailed((error as Error).message);
+    }
   }
 
   /** Commit model bindings/matrices and the preceding copy layout together; models need no per-instance buffers. */
@@ -1436,6 +1487,7 @@ export class TrackView {
     this.nightGlow.clear();
     this.lampGlass = [];
     this.modelTransformVersion++;
+    this.modelLayout = undefined;
     this.modelDraw.dispose();
     this.treeFx.dispose(); this.treeChanges = null;
     this.groupDraw?.dispose(); this.groupDraw = null;

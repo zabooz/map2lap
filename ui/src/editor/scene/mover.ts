@@ -210,7 +210,21 @@ export class ObjectMover {
       }
       return this.dragOn(d.grabbed);
     }
-    this.nudgeGrabbed(this.grab(ids), new Map(ids.map(id => [id, this.pivotOf(id)])), () => nudge);
+    const grabbed = this.grab(ids);
+    this.nudgeGrabbed(grabbed, new Map(ids.map(id => [id, this.pivotOf(id)])), () => nudge);
+    // A loaded, rigid top-level object's vertices already have their final pose. Wires interpolate between two
+    // supports on the server, and a child's own pose composes with its parent's. Those still need reconciliation.
+    const meshes = new Set<number>();
+    for (const id of ids) {
+      const split = id.lastIndexOf("#"), k = Number(id.slice(split + 1)), list = this.host.data()?.objects?.[id.slice(0, split)];
+      if (list?.parents[k] !== -1 || list.with?.[k]?.length) return;
+      for (const {mesh} of this.host.objects.piecesOf(id)) {
+        const part = this.host.mesh(mesh);
+        if (!part || part.userData.behind) return;
+        meshes.add(mesh);
+      }
+    }
+    if (meshes.size && grabbed.every(g => "mesh" in g)) return meshes;
   }
 
   /** Mesh number i came anew from the server: what is being dragged of it stays where the mouse has it. */

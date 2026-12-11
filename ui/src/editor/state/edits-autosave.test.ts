@@ -199,3 +199,23 @@ test("a change undone before it went out sends only its Redo step: the draft is 
   s.asked[0].answer(json({revision: 4, meshes: []})); await settle();
   expect(edits.state().save).toBe("saved");
 });
+
+test("a local transform during Undo still reconciles the mesh that Undo changed", async () => {
+  const {s, edits} = await started();
+  const house = {id: "tile#0", x: 0, y: 1, z: 0, turn: 0, scale: 1};
+  const answers: (ReadonlySet<number> | null | undefined)[] = [];
+  edits.setOnMeshes((_meshes, _revision, _more, _trees, previewed) => answers.push(previewed));
+  edits.place([house], undefined, new Set([3]));
+  edits.saveNow();
+  s.asked[0].answer(json({revision: 4, meshes: [3]}));
+  await settle();
+  edits.undo();
+  edits.saveNow();
+  edits.place([{...house, y: 2}], undefined, new Set([3]));
+  s.asked[1].answer(json({revision: 5, meshes: [3]}));
+  await settle();
+  s.asked[2].answer(json({revision: 6, meshes: [3]}));
+  await settle();
+  expect(answers).toEqual([new Set([3]), null, null]);
+  edits.stop();
+});

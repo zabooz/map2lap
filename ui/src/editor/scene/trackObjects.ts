@@ -73,9 +73,14 @@ export class TrackObjects {
   /** The copies' objects anew, copyObjects: only copied lists changed, the source's indexes (millions of entries) stay. */
   indexCopies(copyObjects: TrackIndex["objects"]) {
     for (const [key, pieces] of this.objectPieces) if (pieces[0]?.id.startsWith("copy_")) this.objectPieces.delete(key);
-    for (const [key, value] of objectIndex(copyObjects)) this.objectPieces.set(key, value);
     for (const key of this.belonging.keys()) if (key.startsWith("copy_")) this.belonging.delete(key);
-    for (const [key, value] of childrenOf(copyObjects)) this.belonging.set(key, value);
+    this.indexAdded(copyObjects);
+  }
+
+  /** Add disjoint object and mesh numbers to the existing picking index. */
+  indexAdded(objects: TrackIndex["objects"]) {
+    for (const [key, value] of objectIndex(objects)) this.objectPieces.set(key, value);
+    for (const [key, value] of childrenOf(objects)) this.belonging.set(key, value);
     this.countsChanged();
   }
 

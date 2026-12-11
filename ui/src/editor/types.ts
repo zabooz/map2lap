@@ -139,6 +139,17 @@ export interface TrackIndex {
   objects: Record<string, ObjectList>;
 }
 
+/** Appended instances of assets already present at from_draft; earlier face and material numbers still hold. */
+export interface ModelAppend {
+  revision: string;
+  from_draft: number;
+  draft: number;
+  models: ModelInstance[];
+  model_matrices: Record<string, number[]>;
+  objects: TrackIndex["objects"];
+  meshes: MeshInfo[];
+}
+
 /** A TreeFX tree as drawn (scene/treeFx.ts): its model, where the draft puts it and where it stands without the draft, its turn and size. */
 export interface TreeFxTree {
   model: string;

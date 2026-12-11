@@ -3,7 +3,7 @@
 import {isUnplaced, type Placement} from "../tools/placing";
 import {copyKeys, type ObjectCopy} from "../tools/copying";
 import {joinedCuts, type SurfaceCut} from "../scene/surfaceCuts";
-import type {AddedTree, TreeFxChange} from "../types";
+import type {AddedTree, ModelAppend, TreeFxChange} from "../types";
 import {HistoryKeys, type HistoryChange, type Sent} from "./history";
 
 export interface ModelInstance {
@@ -239,7 +239,7 @@ const sameEdits = (a: Edits, b: Edits) =>
     be changed while the two differ. */
 export class TrackEdits {
   private now: EditState = {...NONE, keptRevision: 0, recipe: null, canUndo: false, canRedo: false, save: "loading", error: null, inTurn: 0};
-  private onMeshes: (meshes: number[], revision: number, more: boolean, trees: TreeFxChange | null) => void = () => {};
+  private onMeshes: (meshes: number[], revision: number, more: boolean, trees: TreeFxChange | null, previewed?: ReadonlySet<number> | null, appended?: ModelAppend) => void = () => {};
   private onTextures: (textures: {i: number; version: string; size: number}[], paints: string[]) => void = () => {};
   private turns: Promise<unknown> = Promise.resolve();
   private past: Edits[] = [];
@@ -259,6 +259,8 @@ export class TrackEdits {
   private sent = 0;             // the saves sent so far, and of them the last one answered
   private answered = 0;
   private unanswered: {id: string; number: number}[] = [];      // saves without an answer: one may have reached the file
+  // Loaded meshes already placed by the browser since the last write. Any other edit needs the server geometry.
+  private previewedMeshes: Set<number> | null = new Set();
   private joining: {key: string; at: number} | null = null;     // the last change, if one the next of its key joins (place)
   private listeners = new Set<() => void>();
   private url: string;
@@ -301,7 +303,7 @@ export class TrackEdits {
 
   /** onMeshes gets each answer's meshes the server now hands out otherwise, the revision of its list, whether more changes are on
       their way after it, and the TreeFX trees it changed. Not state: two answers in a row must both arrive. */
-  setOnMeshes(onMeshes: (meshes: number[], revision: number, more: boolean, trees: TreeFxChange | null) => void) {
+  setOnMeshes(onMeshes: typeof this.onMeshes) {
     this.onMeshes = onMeshes;
   }
 
@@ -410,6 +412,7 @@ export class TrackEdits {
       this.past = taken?.past ?? kept?.past ?? [];
       this.future = taken?.future ?? kept?.future ?? [];
       this.onServer = edits;
+      this.previewedMeshes = new Set();
       this.unanswered = [];
       this.set({...edits, keptRevision: d.revision, recipe, canUndo: this.past.length > 0, canRedo: this.future.length > 0, save: "saved"});
       this.savedEdits = recipe && !hasUnsavedChanges(this.now) ? edits : null;
@@ -617,10 +620,10 @@ export class TrackEdits {
 
   /** Objects placed anew, each instead of how it was placed before; one placed as built is left out. join: a key, the change goes with the
       last one into one step to undo if that had the same key and came a moment ago (the notches of a wheel). */
-  place(items: Placement[], join?: string) {
+  place(items: Placement[], join?: string, previewed?: Set<number>) {
     const ids = new Set(items.map(p => p.id));
     const placed = [...this.now.placed.filter(p => !ids.has(p.id)), ...items.filter(p => !isUnplaced(p))];
-    this.change({...this.edits(), placed}, join);
+    this.change({...this.edits(), placed}, join, previewed);
   }
 
   /** How the object id is placed now, undefined: as built. */
@@ -714,7 +717,7 @@ export class TrackEdits {
     this.apply(next);
   }
 
-  private change(edits: Edits, join?: string) {
+  private change(edits: Edits, join?: string, previewed?: Set<number>) {
     if (!this.canEdit()) return;
     const now = performance.now();
     // A wheel burst keeps the snapshot from before its first notch.
@@ -723,16 +726,19 @@ export class TrackEdits {
     this.joining = join ? {key:join, at:now} : null;
     if (this.past.length > HISTORY) this.past.shift();
     this.future = [];
-    this.apply(edits);
+    this.apply(edits, previewed, !!join && edits.placed !== this.now.placed);
   }
 
-  private apply(edits: Edits) {
+  private apply(edits: Edits, previewed?: Set<number>, wheelPlacement = false) {
+    if (previewed) {
+      for (const mesh of previewed) this.previewedMeshes?.add(mesh);
+    } else this.previewedMeshes = null;
     // (a height change or a placement at once: the view shows it by what the server hands out, deleting is shown here and can wait for more)
     const after = edits.heights === this.now.heights && edits.placed === this.now.placed && edits.copies === this.now.copies && edits.paints === this.now.paints && edits.models === this.now.models
-      && edits.trees === this.now.trees && edits.walls === this.now.walls && edits.kerbs === this.now.kerbs && edits.aiCorrections === this.now.aiCorrections && edits.aiMargins === this.now.aiMargins && edits.stitches === this.now.stitches && edits.treeSpacing === this.now.treeSpacing && edits.carDensity === this.now.carDensity ? SAVE_AFTER_MS : 0;
+      && edits.trees === this.now.trees && edits.houses === this.now.houses && edits.walls === this.now.walls && edits.kerbs === this.now.kerbs && edits.aiCorrections === this.now.aiCorrections && edits.aiMargins === this.now.aiMargins && edits.stitches === this.now.stitches && edits.treeSpacing === this.now.treeSpacing && edits.carDensity === this.now.carDensity ? SAVE_AFTER_MS : 0;
     this.set({...edits, canUndo: this.past.length > 0, canRedo: this.future.length > 0, save: "waiting", error: null});
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => void this.flush(), after);
+    this.timer = setTimeout(() => void this.flush(), wheelPlacement ? SAVE_AFTER_MS : after);
   }
 
   private isSaved() {
@@ -760,6 +766,8 @@ export class TrackEdits {
   /** The changes after the last one the server kept are taken back, as by Undo, with the reason as `refused`. */
   private refuse(message: string) {
     const back = this.onServer!;
+    this.previewedMeshes = new Set();
+    if (back.placed !== this.now.placed) this.onMeshes([], this.revision, false, null);
     let k = this.past.length - 1;
     while (k >= 0 && !sameEdits(this.past[k], back)) k--;
     if (k >= 0) this.past = this.past.slice(0, k);
@@ -776,11 +784,13 @@ export class TrackEdits {
     if (this.isSaved() && !this.sending && ["waiting", "failed"].includes(this.now.save)) {
       return this.set({save: "saved", error: null});    // (undone before it went out: what the server holds already)
     }
-    if ((this.sending && !leaving) || this.now.save === "stuck" || this.isSaved() || this.bound === null) return;
+    if ((this.sending && !leaving) || this.now.save === "loading" || this.now.save === "stuck" || this.isSaved() || this.bound === null) return;
+    const previewed = this.previewedMeshes;
+    this.previewedMeshes = new Set();
     const edits = this.edits(), number = ++this.sent, id = `${Date.now()}-${number}-${Math.random().toString(36).slice(2, 10)}`;
     const steps = this.history.change(this.past, this.future), past = [...this.past], future = [...this.future];
     const body = JSON.stringify({base: this.bound, revision: this.revision, deleted: edits.removed,
-                                 object_sorts: edits.objectSorts, heights: edits.heights, placed: edits.placed, copies: edits.copies, paints: edits.paints, models: edits.models, surfaces: edits.surfaces, trees: edits.trees, walls: edits.walls, kerbs: edits.kerbs, stitches: edits.stitches, aiCorrections: edits.aiCorrections, aiLine: edits.aiLine ?? null, aiMargins: edits.aiMargins, tree_spacing: edits.treeSpacing ?? null, car_density: edits.carDensity ?? null, id, unanswered: this.unanswered.map(u => u.id), history: steps.change});
+                                 object_sorts: edits.objectSorts, heights: edits.heights, placed: edits.placed, copies: edits.copies, paints: edits.paints, models: edits.models, surfaces: edits.surfaces, trees: edits.trees, houses: edits.houses, walls: edits.walls, kerbs: edits.kerbs, stitches: edits.stitches, aiCorrections: edits.aiCorrections, aiLine: edits.aiLine ?? null, aiMargins: edits.aiMargins, tree_spacing: edits.treeSpacing ?? null, car_density: edits.carDensity ?? null, id, unanswered: this.unanswered.map(u => u.id), history: steps.change});
     this.unanswered = [...this.unanswered, {id, number}].slice(-MAX_UNANSWERED);
     this.sending = true;
     this.set({save: "saving"});
@@ -807,12 +817,15 @@ export class TrackEdits {
       this.onServer = edits;
       this.kept(steps, past, future, d.history);
       this.unanswered = this.unanswered.filter(u => u.number > number);
-      this.onMeshes(d.meshes ?? [], d.revision, !this.isSaved(), d.treefx ?? null);
+      const more = !this.isSaved();
+      if (more && !previewed) this.previewedMeshes = null;  // the next pose was previewed before this correction arrived
+      this.onMeshes(d.meshes ?? [], d.revision, more, d.treefx ?? null, previewed, d.model_append);
       this.onTextures(d.textures ?? [], edits.paints);
       this.set({keptRevision: d.revision});
       if (!this.isSaved()) return void this.flush(leaving);
       if (!this.sending) this.set({save: "saved", error: null});
     } catch (e) {
+      this.previewedMeshes = null;
       if (number >= this.sent) this.sending = false;
       this.set({save: "failed", error: (e as Error).message});
       if (!this.stopped) this.timer = setTimeout(() => void this.flush(), RETRY_MS);

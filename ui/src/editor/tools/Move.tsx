@@ -28,8 +28,10 @@ function useMoveTool({name, view, edits, state, enabled, picked, onNote}: MoveAr
     void edits.inTurn(() => {
       if (!edits.canEdit()) return;
       const placed = targets.map(id => to(now(id)));
-      placed.forEach((p, k) => view.mover.nudge([targets[k]], between(now(targets[k]), p)));
-      edits.place(placed, join && `${join} ${targets.join()}`);
+      view.mover.setPlaced(edits.state().placed);
+      const previewed = placed.map(p => view.mover.nudge([p.id], between(now(p.id), p)));
+      const rigid = !edits.state().heights.length && previewed.every(meshes => meshes != null);
+      edits.place(placed, join && `${join} ${targets.join()}`, rigid ? new Set(previewed.flatMap(meshes => [...meshes!])) : undefined);
     });
   };
 
