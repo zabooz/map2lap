@@ -5,6 +5,7 @@
   "native/acplugin/rollover.h": "5c125fb4483a5e4bd5c61de63f555d07c99afb5dff45bf8267a44a124fbcddf9",
   "native/acplugin/spacing.h": "323e88f7be6991ba06139e0929870daf28b07cff5f9c4eb0303b5e6675adb8e1",
   "native/acplugin/probe.h": "e24baccdf4e936caaa7fba215edca96e6a537c114e3368588281d25db1a51be9",
-  "tools/build_acplugin.py": "2472c99ea0c71805e7556f6614bca9a93d7f5d20bc40ecc3d16edf23b22851d5",
+  "native/acplugin/open_finish.h": "7b77620223d30f7c870b501e6966f9446bb7edd604a6e8da65bc488306b61a25",
+  "tools/build_acplugin.py": "df4262709e27feb29447194bef2ed250c80fd1aa17c5cbeef8d1e8a58b8c69ab",
   "src/bin/map2lap.dll": "b2cb07ee632da4817ac5b14041b0a58ee8345b461b3e4416ea3d190dddd7bbe2"
 }

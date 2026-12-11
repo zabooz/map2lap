@@ -42,15 +42,18 @@ These features describe the current source tree. For a downloaded build, see its
 - **Driving sessions.** Play offers Practice on all tracks. On a Route with start and finish gates, Hotlap times a flying
   start and Race runs once from A to B. On a Circuit, Race lets you choose the lap count. Track details show your best
   stage time or lap. Race offers AI opponents up to the available grid capacity.
-- **Multiplayer.** Open the Multiplayer workspace to see the next scheduled grid. Install the track if needed,
-  choose an installed car and roll once. When the grid is ready, **Join in Assetto Corsa** launches AC on the
-  public race server with your assigned car and slot. No admin login, VPN or manual password is needed.
-- **Lobbies.** The host chooses Practice or Race before opening a lobby. Areas and free-roam routes offer Practice.
-  In Race, the server gives everyone 45 seconds from the session start until green. When the host exits AC,
-  everyone returns to the same lobby for the next start. **Close lobby** removes it from the list.
-- **Editor.** Search installed Built and Edited tracks by title, then inspect them in 3D. Move, copy and delete objects,
+- **Mapped raceways.** Place Route or Circuit pins on a mapped racing circuit to follow its course. Track widths,
+  pit buildings, stepped grandstands, tyre stacks and catch fencing use the available map data.
+- **Multiplayer (beta).** Enter a scheduled public race, install the course, choose an installed car and roll for a grid
+  position. **Join in Assetto Corsa** launches the race with your assigned slot. Spectate the current official race on
+  the live map or follow a car with an onboard camera in the installed track’s 3D view.
+- **Lobbies.** Host Practice or Race on an eligible personal track, a published Map2Lap track or an installed Kunos
+  layout. The relay connects up to eight players, subject to the track’s grid capacity. Areas and free-roam routes offer
+  Practice. Race starts 45 seconds after the session opens. When the host exits AC, everyone returns to the lobby.
+- **Editor.** Search built and edited tracks by title, then inspect them in 3D. Move, copy and delete objects,
   import models and textures, paint object groups,
-  adjust tree spacing, raise terrain, edit roads and add racing kerbs. Move or redraw the AI line and mark danger zones
+  adjust tree spacing, raise terrain, edit roads and add racing kerbs. Change house roofs and facades, fit bridge railings,
+  edit sign text and change road finishes. Place ground waypoints to guide the AI line and mark danger zones
   to reserve passing space along either edge. Changes are kept automatically as a draft. Undo restores the previous step.
   **Save** writes the track without rebuilding. Overwriting adds `_edit` to its title, and **▾** offers **Save as new track**.
   **▶ Play** saves if needed before driving. Keep the retained source to restore deleted built objects after Save.
@@ -58,8 +61,9 @@ These features describe the current source tree. For a downloaded build, see its
   objects or ground regions. **Help** in the lower-right corner of the 3D view explains the active tool and its modifiers.
 - **Conditions:** preview time of day, seasons and weather, then use them for the next Play, with independent air/road
   temperatures and wind. These session controls do not change the saved track.
-- **My tracks.** Search Built or Edited tracks by name and filter by Route, Circuit or Area. Built tracks offer
-  **Rebuild** and **Build as copy**. To copy an Edited track with its edits, open it in the Editor and choose
+- **My tracks.** Search built and edited tracks under **Built** by name and filter by Route, Circuit or Area. Built tracks offer
+  **Rebuild** and **Build as copy**. Under **Map2Lap**, install and update finished Map2Lap tracks. Installed Kunos
+  layouts also appear in My tracks, with offline Race and Hotlap on supported layouts. To copy an Edited track with its edits, open it in the Editor and choose
   **Save as new track**.
 
 Short routes (2–20 km) work best: Assetto Corsa loads the whole track at once.
