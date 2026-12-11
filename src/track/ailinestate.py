@@ -17,7 +17,7 @@ FILE = Path("data/map2lap_ai.json")
 RECORDINGS = Path("data/map2lap_recordings")
 # When line code changes, bump this and update LaneCodeVersionTest in engine/tests/test_fastlane.py.
 # For comments or refactors proven to leave the generated line unchanged, update only the test's source digest.
-CODE_VERSION = 20
+CODE_VERSION = 21
 ERRORS = (AssertionError, IndexError, KeyError, OSError, ValueError, struct.error)
 
 
@@ -34,7 +34,7 @@ def reason(error):
     return str(error) or "Invalid installed KN5"
 
 
-def fingerprint(inputs, circuit):
+def fingerprint(inputs, circuit, *, boxes=None):
     """Hash the delimited lane inputs in driving order. Pure."""
     route, markers, meshes, mapped, rings, origin, corrections = inputs
     digest = hashlib.sha256()
@@ -55,6 +55,10 @@ def fingerprint(inputs, circuit):
     for name, matrix in sorted(markers.items()):
         field(name.encode())
         field(struct.pack("<16f", *matrix))
+    if boxes is not None:
+        field(b"queried obstacles")
+        field(boxes.astype("<f8").tobytes())
+        meshes = _scoped_meshes(meshes, boxes, field)
     field(struct.pack("<I", len(meshes)))
     for key, (_, vertices, _, faces) in meshes.items():
         # The absolute KN5 mesh index also counts trees and decorations.
@@ -69,6 +73,64 @@ def fingerprint(inputs, circuit):
             field(coords)
             field(struct.pack("<d", width))
     return digest.hexdigest()
+
+
+def _scoped_meshes(meshes, boxes, field):
+    """Hash nearby obstacle faces by their collision role and return the solver's other meshes."""
+    floors = {}
+    walls, slabs = [], []
+    for key, mesh in meshes.items():
+        # Free waypoint edits can use raised sidewalk meshes as a floor.
+        if not key.startswith("1WALL_"):
+            floors[key] = mesh
+            continue
+        triangles = _queried_triangles(boxes, mesh[1], mesh[3])
+        if len(triangles):
+            group = slabs if key.startswith("1WALL_deck_con") else walls
+            group.append(triangles.astype("<f4").reshape(-1, 9))
+    # A model placement can regroup the same faces into different KN5 batches.
+    for group in (walls, slabs):
+        if group:
+            rows = np.concatenate(group).view(np.dtype("V36")).ravel()
+            rows.sort()
+            field(rows.tobytes())
+        else:
+            field(b"")
+    return floors
+
+
+def _queried_triangles(boxes, vertices, faces):
+    """Obstacle triangles touching any previously searched rectangle in X/Z. Pure."""
+    xz = vertices[:, fastlane.XZ]
+    nearby = boxes[((boxes[:, :2] <= xz.max(axis=0)) & (boxes[:, 2:] >= xz.min(axis=0))).all(axis=1)]
+    if not len(nearby):
+        return ()
+    corners = xz[faces]
+    low, high = corners.min(axis=1), corners.max(axis=1)
+    hit = np.zeros(len(faces), dtype=bool)
+    for rect in nearby:
+        hit |= fastlane._overlap(low, high, *rect)
+    return vertices[faces[hit]]
+
+
+def obstacle_coverage(inputs, circuit):
+    """Bind the solver's actual obstacle searches to the geometry that could affect its result. Pure."""
+    boxes = list(inputs[2].obstacle_boxes.values())
+    if boxes:
+        return {"boxes": boxes, "inputs": fingerprint(inputs, circuit, boxes=np.asarray(boxes))}
+
+
+def coverage_matches(inputs, circuit, coverage):
+    """Check all floor and route inputs and obstacles in the saved solver searches. Pure."""
+    if not isinstance(coverage, dict) or not coverage.get("inputs"):
+        return False
+    try:
+        boxes = np.asarray(coverage["boxes"], dtype=float)
+        if boxes.ndim != 2 or boxes.shape[1] != 4 or not len(boxes) or not np.isfinite(boxes).all():
+            return False
+        return fingerprint(inputs, circuit, boxes=boxes) == coverage["inputs"]
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def _raw_record(folder):
@@ -111,6 +173,7 @@ class BuildLane(NamedTuple):
     detail: np.ndarray
     metres: np.ndarray
     skipped: dict
+    coverage: dict | None = None
 
 
 def previous_build_lane(folder):
@@ -129,7 +192,7 @@ def previous_build_lane(folder):
             return None
         metres = _sample_metres(record.get("metres"), len(points))
         if metres is not None:
-            return BuildLane(record["inputs"], points, detail, metres, record["skipped"])
+            return BuildLane(record["inputs"], points, detail, metres, record["skipped"], record.get("coverage"))
     except (OSError, ValueError, TypeError, AttributeError):
         pass
     return None
@@ -344,18 +407,18 @@ def _ready_data(folder, lane, skipped, circuit, metres):
     return fields, result.data
 
 
-def record_ready(folder, inputs, skipped=None, *, circuit=False, metres=None):
+def record_ready(folder, inputs, skipped=None, *, circuit=False, metres=None, coverage=None):
     """Record the generated lane, its route metres and hints in the build folder."""
     fields, data = _ready_data(folder, folder / fastlane.FILE, skipped, circuit, metres)
     if not route_race.ac_running():
         aihints.install(folder, data)
-    _write(folder, inputs, "ready", **fields)
+    _write(folder, inputs, "ready", coverage=coverage, **fields)
 
 
-def publish(folder, inputs, candidate, skipped=None, *, circuit=False, metres=None):
+def publish(folder, inputs, candidate, skipped=None, *, circuit=False, metres=None, coverage=None):
     """Install a worker's complete candidate, restoring the original bytes on metadata failure."""
     fields, data = _ready_data(folder, candidate, skipped, circuit, metres)
-    publish_files(folder, inputs, candidate, fields, data)
+    publish_files(folder, inputs, candidate, dict(fields, coverage=coverage), data)
 
 
 def publish_files(folder, inputs, candidate, fields, data):
@@ -456,15 +519,31 @@ def carry(source, model, circuit):
     if (source / fastlane.FILE).is_file():
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source / fastlane.FILE, target)
+    rebound = None
     try:
-        key = input_key(model, circuit)
+        record = _record(source)
+        inputs = None
+        if record.get("coverage") and record.get("status") == "ready" and not recorded_key(model.parent):
+            inputs = fastlane.lane_inputs(model, circuit, lambda _: None)
+            key = fingerprint(inputs, circuit)
+        else:
+            key = input_key(model, circuit)
         state = status(source, key)
+        if inputs is not None and state["status"] == "pending":
+            # A hand-replaced spline may travel outside the automatic solver's checked corridor.
+            previous = status(source, record["inputs"])
+            if previous["status"] == "ready" and coverage_matches(inputs, circuit, record["coverage"]):
+                state = previous
+                rebound = {**record, "inputs": key}
     except ERRORS as error:
         key = None
         state = {"status": "failed", "message": reason(error)}
     if state["status"] in ("manual", "ready"):
         (model.parent / FILE).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source / FILE, model.parent / FILE)
+        if rebound is not None:
+            (model.parent / FILE).write_text(json.dumps(rebound), encoding="utf-8")
+        else:
+            shutil.copy2(source / FILE, model.parent / FILE)
     else:
         record = _raw_record(source)
         mark_outdated(model.parent, key, state.get("message"), keep=(record.get("lane"), record.get("metres")))

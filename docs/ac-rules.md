@@ -271,6 +271,11 @@ ring facts, circuit mode, line-code version and the Move and Redraw corrections 
 identifies hand-replaced lines so the driver can choose which line to use. When rebuilding the same track,
 the builder reuses the previous generated spline if its checksum and the new input fingerprint match.
 It renders the AI hints from the current recipe and the saved samples' route metres.
+A generated line also records the horizontal bounds of its obstacle checks, including the car-width sweeps, side
+widths, tracking reserve and free waypoint sections. Save can reuse the line when only wall triangles outside these
+bounds change. The full route, markers, corrections and floor geometry must still match. Older records acquire these
+bounds on their next calculation. Recolouring part of a collision deck keeps its connected physics mesh and draws
+the coloured and remaining faces separately.
 
 Tangent arcs and the sampled line need a continuous 2 m strip of
 `1ROAD_` or `1GRAVEL_` on the driving level.

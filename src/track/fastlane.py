@@ -676,6 +676,17 @@ class _RoadMeshes(dict):
     """KN5 surfaces and the spacing of this track's collision terrain."""
     cell = aicorridor.acgrid.CELL
 
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.obstacle_boxes = {}
+
+    def used_obstacles(self, cell, rect):
+        """Keep the union of collision lookups in each search cell, including lookups with no obstacles."""
+        old = self.obstacle_boxes.get(cell)
+        if old is not None:
+            rect = min(old[0], rect[0]), min(old[1], rect[1]), max(old[2], rect[2]), max(old[3], rect[3])
+        self.obstacle_boxes[cell] = rect
+
 
 def _roads(model, meshes, free=False):
     """Read active road, sidewalk and wall meshes from the finished KN5."""
@@ -695,6 +706,19 @@ def _roads(model, meshes, free=False):
 
 class _RoadPatch(dict):
     """Road meshes for level queries, with nearby barrier triangles for cross sections."""
+
+    def record_sweep(self, centre, side, lo, hi, reach):
+        """Bound obstacles in the measured cross section, including the full swept chord."""
+        if self.obstacle_lookup is None:
+            return
+        record, cell = self.obstacle_lookup
+        x, z = centre[0], centre[2]
+        sx, sz = side
+        dx, dz = abs(sz) * reach, abs(sx) * reach
+        # Round outwards to metres to include contact at the edge under floating-point projection.
+        box = (math.floor(x + min(sx*lo, sx*hi) - dx), math.floor(z + min(sz*lo, sz*hi) - dz),
+               math.ceil(x + max(sx*lo, sx*hi) + dx), math.ceil(z + max(sz*lo, sz*hi) + dz))
+        record(cell, box)
 
     @cached_property
     def barriers(self):
@@ -720,6 +744,7 @@ def _local_roads(roads, free=False):
     """Return a local face lookup with cached metre cells for nearby spline probes. Pure."""
     # Expose permitted grass and kerb triangles through the same indexed road
     # query. WALL meshes retain their collision role, including tunnel floors exported as walls.
+    record_obstacles = getattr(roads, "used_obstacles", None)
     tooth_length = getattr(roads, "cell", aicorridor.acgrid.CELL) * math.sqrt(2)
     roads = {("1ROAD_free_" + name if free and name.startswith(FREE_FLOORS) else name): mesh
              for name, mesh in roads.items() if name.startswith(ROAD_PREFIXES + aicorridor.BLOCKERS)
@@ -791,6 +816,7 @@ def _local_roads(roads, free=False):
         picked.built_edges = np.concatenate(built_edges) if built_edges else ()
         picked.edges = np.concatenate(boundaries) if boundaries else ()
         picked.obstacles = barriers, slab_sides, deck_rims
+        picked.obstacle_lookup = (record_obstacles, (ix, iz)) if record_obstacles else None
         if built_edges and ground_edges:
             seams = aicorridor.abutment_seams(picked.built_edges, np.concatenate(ground_edges))
             if len(seams):
@@ -2004,13 +2030,14 @@ def regenerate(model, *, circuit, log=print, previous=None):
         lane = model.parent / FILE
         if previous is not None and previous.inputs == fingerprint:
             _write_lane(lane, previous.points, previous.detail)
-            skipped, metres = previous.skipped, previous.metres
+            skipped, metres, coverage = previous.skipped, previous.metres, previous.coverage
             log(f"AI line: reused {len(metres):,} points from the previous build")
             for message in skipped.values():
                 log(f"AI correction skipped: {message}")
         else:
             skipped, metres = calculate(model, inputs, circuit, lane, log)
-        ailinestate.record_ready(model.parent, fingerprint, skipped, circuit=circuit, metres=metres)
+            coverage = ailinestate.obstacle_coverage(inputs, circuit)
+        ailinestate.record_ready(model.parent, fingerprint, skipped, circuit=circuit, metres=metres, coverage=coverage)
     except ailinestate.ERRORS as error:
         reason = ailinestate.reason(error)
         ailinestate.clear(model.parent, fingerprint, reason)

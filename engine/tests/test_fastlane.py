@@ -25,7 +25,7 @@ class LaneCodeVersionTest(unittest.TestCase):
             # Text mode makes the same source hash identical on CRLF and LF checkouts.
             digest.update((folder / f"{name}.py").read_text(encoding="utf-8").encode("utf-8"))
             digest.update(b"\0")
-        expected = (20, "87daec9e3640217582168ce7d6fdad58576769032c015ffb9918e3bd1544ad0f")
+        expected = (21, "7b75b68f16950ea8e70781d32855dd8f23e4274adfa335d91e1f2478f1aaf16d")
         self.assertEqual(expected, (ailinestate.CODE_VERSION, digest.hexdigest()),
                          "Bump CODE_VERSION and update the pair for code changes. "
                          "For comments or refactors proven to preserve the generated line, update only the digest.")
@@ -284,6 +284,15 @@ class AILineTest(unittest.TestCase):
         np.testing.assert_allclose(detail["left"], fastlane.CAR_HALF_WIDTH)
         np.testing.assert_allclose(detail["right"], fastlane.CAR_HALF_WIDTH)
 
+    def test_ground_remainder_boundary_is_inside_the_connected_road(self):
+        faces = np.array([[0, 1, 2], [0, 2, 3]])
+        def strip(left, right):
+            vertices = np.array([[left, 0., -8.], [right, 0., -8.], [right, 0., 8.], [left, 0., 8.]])
+            return None, vertices, None, faces
+        road = fastlane._local_roads({"1ROAD_stitchcut_12": strip(-3., .35), "1ROAD_ground_1": strip(.35, 3.)})
+        point, side = np.zeros(3), np.array([1., 0., 0.])
+        np.testing.assert_allclose(fastlane._span(road, point, side, 0)[:2], [-3., 3.])
+
     def test_built_ribbon_ends_at_its_own_edges_above_gravel(self):
         faces = np.array([[0, 1, 2], [0, 2, 3]])
         ground = np.array([[-30., 0., -80.], [130., 0., -80.], [130., 0., 80.], [-30., 0., 80.]])
@@ -473,6 +482,44 @@ class AILineTest(unittest.TestCase):
         self.assertEqual([span.id for span in result.spans], ["placed"])
         self.assertIn(b"RIGHT=1.00", (self.folder / aihints.FILE).read_bytes())
 
+    def test_editor_guide_reuses_decorative_changes_and_tracks_free_ground_and_blockers(self):
+        from server_editor import _editor_lane_keys
+        from track import ailinestate
+        road = [(20, 10), (80, 10)]
+        square = [(20, 9, 15), (30, 9, 15), (30, 9, 20), (20, 9, 20)]
+        def keys(obstacles):
+            self.write_track(road, obstacles=obstacles)
+            keys = _editor_lane_keys(self.model, False)
+            self.assertEqual(keys.race, ailinestate.input_key(self.model, False))
+            return keys.race, keys.guide
+        race, guide = keys([])
+        self.assertEqual((race, guide), keys([("nocol_bench", square)]))
+        grass_race, grass_guide = keys([("1GRASS_ground", square)])
+        self.assertEqual(race, grass_race)
+        self.assertNotEqual(guide, grass_guide)
+        wall_race, wall_guide = keys([("1WALL_railing", square)])
+        self.assertNotEqual(race, wall_race)
+        self.assertNotEqual(guide, wall_guide)
+
+    def test_prepared_guide_reuses_distant_house_edit_but_free_preview_reads_its_new_position(self):
+        from server_editor import _editor_lane_keys, _move_preview, _move_reference
+        road = [(20, 10), (80, 10)]
+        def write(z):
+            self.write_track(road, obstacles=[("1WALL_house", [(36,9,z), (38,9,z), (38,12,z), (36,12,z)])])
+        write(300)
+        before = _editor_lane_keys(self.model, False).guide
+        guide = _move_preview(self.model, {"guide": True})
+        write(400)
+        after = _editor_lane_keys(self.model, False).guide
+        self.assertEqual(before, after)
+        with patch.object(fastlane, "preview_reference", side_effect=AssertionError("guide recalculated")):
+            self.assertEqual(guide, _move_preview(self.model, {"guide": True}))
+            _, _, free_road, _ = _move_reference(self.model, False, _editor_lane_keys(self.model, False), None)
+            self.assertEqual(0, len(free_road(37, 300, 1).barriers))
+            self.assertEqual(2, len(free_road(37, 400, 1).barriers))
+        write(10)
+        self.assertNotEqual(before, _editor_lane_keys(self.model, False).guide)
+
     def test_ai_road_edge_controls_band_and_fingerprint(self):
         from unittest.mock import patch
         import surface
@@ -611,6 +658,51 @@ class AILineTest(unittest.TestCase):
             np.testing.assert_array_equal(out[~mask], xyz[~mask])
             self.assertAlmostEqual(out[25,2], (z-4)/2)
 
+
+    def test_save_keeps_lane_for_distant_house_but_checks_a_house_moved_to_the_road(self):
+        from track import ailinestate
+        road = [(20, 10), (80, 10)]
+        def house(z):
+            return [("1WALL_bldcol", [(36, 9, z), (38, 9, z), (38, 12, z), (36, 12, z)])]
+        self.write_track(road, obstacles=house(300))
+        self.generate()
+        old_lane = self.lane.read_bytes()
+        dest = self.folder / "save"
+        (dest / "data").mkdir(parents=True)
+        model = dest / self.model.name
+        (dest / fastlane.ROUTE).write_bytes((self.folder / fastlane.ROUTE).read_bytes())
+        for z, status in [(400, "ready"), (10, "pending")]:
+            self.write_track(road, obstacles=house(z))
+            model.write_bytes(self.model.read_bytes())
+            self.assertEqual(status, ailinestate.carry(self.folder, model, False)["status"])
+            self.assertEqual(status, ailinestate.inspect(model, False)["status"])
+            self.assertEqual(old_lane, (dest / fastlane.FILE).read_bytes())
+
+    def test_distant_placement_can_renumber_a_model_batch_containing_a_roadside_wall(self):
+        from track import ailinestate
+        road = [(20, 10), (80, 10)]
+        wall = [(36,9,12), (38,9,12), (38,12,12), (36,12,12)]
+        def inputs(batch, shape):
+            self.write_track(road, mapped_width=8, obstacles=[(f"1WALL_m2l_model_0_0_{batch}", shape)])
+            return fastlane.lane_inputs(self.model, False, lambda _: None)
+        inputs(4, wall)
+        self.generate()
+        coverage = ailinestate._record(self.folder)["coverage"]
+        self.assertTrue(ailinestate.coverage_matches(inputs(5, wall), False, coverage))
+        self.assertFalse(ailinestate.coverage_matches(inputs(5, np.asarray(wall) + [0,0,1]), False, coverage))
+
+    def test_house_just_outside_a_narrow_street_does_not_change_lane_coverage(self):
+        from track import ailinestate
+        road = [(20, 10), (80, 10)]
+        def inputs(z):
+            wall = [(36,9,z), (38,9,z), (38,12,z), (36,12,z)]
+            self.write_track(road, strips=[(-10,120,7,13)], mapped_width=6, obstacles=[("1WALL_house", wall)])
+            return fastlane.lane_inputs(self.model, False, lambda _: None)
+        inputs(18)
+        self.generate()
+        coverage = ailinestate._record(self.folder)["coverage"]
+        self.assertTrue(ailinestate.coverage_matches(inputs(19), False, coverage))
+        self.assertFalse(ailinestate.coverage_matches(inputs(12), False, coverage))
 
     def test_save_keeps_last_line_visible_until_pending_replacement_is_ready(self):
         from unittest.mock import patch

@@ -5,6 +5,7 @@ import os
 import struct
 from functools import lru_cache
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import parse_qs, urlsplit
 
 import generator
@@ -167,17 +168,65 @@ class _PreviewBand:
         return np.column_stack((pts, yellow, pts + transverse*widths[:,0,None], pts - transverse*widths[:,1,None]))
 
 
+class _LaneKeys(NamedTuple):
+    race: str
+    guide: str
+    geometry: str
+
+
+def _editor_lane_keys(model, circuit):
+    files = [model, model.parent / fastlane.ROUTE, model.parent / mytracks.FILE, *map(Path, editorinfo.archives(model))]
+    stamps = tuple((path.name, lanerecording.stamp(path)) for path in files)
+    return _lane_keys(model, circuit, stamps)
+
+
 @lru_cache(maxsize=1)
-def _move_reference(model, circuit, revision, source=None):
+def _guide_cache(model, circuit):
+    """Retain the most recently prepared automatic guide across scenery Saves."""
+    return {}
+
+
+@lru_cache(maxsize=4)
+def _lane_keys(model, circuit, stamps):
+    """Fingerprint driving and editing inputs on each installed revision. Free editing also samples grass and kerbs."""
+    inputs = fastlane.lane_inputs(model, circuit, lambda _: None, preview=True)
+    path, markers, meshes, mapped, rings, origin, corrections = inputs
+    all_floors = ailinestate.fingerprint(inputs, circuit)
+    # A guide has a geodetic origin even when the automatic line has no corrections anchored to it.
+    full = f"{all_floors}/{origin}"
+    prior = _guide_cache(model, circuit)
+    guide = full
+    if prior.get("origin") == origin and ailinestate.coverage_matches(inputs, circuit, prior.get("coverage")):
+        guide = prior["revision"]
+    race = all_floors
+    if not any(item["free"] for item in corrections):
+        driving = type(meshes)((k, mesh) for k, mesh in meshes.items()
+                               if k.startswith(fastlane.ROAD_PREFIXES + fastlane.aicorridor.BLOCKERS))
+        if len(driving) != len(meshes):
+            driving.cell = meshes.cell
+            race = ailinestate.fingerprint((path, markers, driving, mapped, rings, origin, corrections), circuit)
+    return _LaneKeys(race, guide, full)
+
+
+@lru_cache(maxsize=1)
+def _move_reference(model, circuit, keys, source=None):
     """Keep the automatic reference across pointer gestures on the same installed geometry."""
     if source:
         inputs, reference, measured = lanerecording.editing(model, source)
         sections, invalid = [(reference[0]["pos"], measured)], {}
     else:
         inputs = fastlane.lane_inputs(model, circuit, lambda _: None, preview=True)
+        prior = _guide_cache(model, circuit)
+        if keys.guide != keys.geometry and prior.get("revision") == keys.guide:
+            # New off-road gestures can reach objects outside the guide's own collision searches.
+            reference = (*prior["samples"], fastlane._local_roads(inputs[2]), prior["route"])
+            return reference, prior["invalid"], fastlane._local_roads(inputs[2], free=True), prior["band"]
         sections = []
         reference, invalid = fastlane.preview_reference(model, inputs, circuit, preview_sections=sections)
     band = _PreviewBand(reference, inputs[3], sections)
+    if not source:
+        prior.update(revision=keys.guide, origin=inputs[5], coverage=ailinestate.obstacle_coverage(inputs, circuit),
+                     samples=reference[:4], route=reference[5], invalid=invalid, band=band)
     return reference, invalid, fastlane._local_roads(inputs[2], free=True), band
 
 
@@ -354,10 +403,8 @@ def _stored_controls(item, route):
 
 def _move_preview(model, body):
     """Editor-only guide and swept-width check. Never publishes a line."""
-    files = [model, model.parent / fastlane.ROUTE, *map(Path, editorinfo.archives(model))]
-    revision = tuple((path.name, _lane_revision(path.stat())) for path in files)
     circuit = mytracks.is_circuit(model.parent)
-    ref, errors, wider, band = _move_reference(model, circuit, revision, body.get("source"))
+    ref, errors, wider, band = _move_reference(model, circuit, _editor_lane_keys(model, circuit), body.get("source"))
     points, detail, ribbon, _, road, route = ref
     if body.get("guide"):
         xyz = points["pos"].astype(float)
@@ -485,9 +532,12 @@ class EditorHandlers:
                         circuit = mytracks.is_circuit(model.parent)
                         data["hints"] = ailinestate.hints_state(model.parent, circuit)
                         try:
-                            state = ailinestate.inspect(model, circuit)
+                            keys = _editor_lane_keys(model, circuit)
+                            race_key = keys.race
+                            data["guideRevision"] = keys.geometry if source else keys.guide
                         except ailinestate.ERRORS:
-                            state = ailinestate.status(model.parent, None)
+                            race_key = None
+                        state = ailinestate.status(model.parent, ailinestate.recorded_key(model.parent) or race_key)
                         data["validity"] = state["status"]
                         if state.get("message"):
                             data["message"] = state["message"]

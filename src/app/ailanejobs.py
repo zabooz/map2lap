@@ -76,7 +76,8 @@ def _worker(model, circuit, target):
         inputs = fastlane.lane_inputs(model, circuit, lambda line: None)
         key = ailinestate.fingerprint(inputs, circuit)
         skipped, metres = fastlane.calculate(model, inputs, circuit, target, lambda line: None)
-        return {"inputs": key, "skipped": skipped, "metres": metres.tolist()}
+        return {"inputs": key, "skipped": skipped, "metres": metres.tolist(),
+                "coverage": ailinestate.obstacle_coverage(inputs, circuit)}
     except ailinestate.ERRORS as error:
         return {"inputs": key, "message": ailinestate.reason(error)}
 
@@ -124,7 +125,7 @@ def _calculate(model, circuit, slot, revision, original, key):
                     ailinestate.mark_outdated(model.parent, key, message)
                 return _failed(message)
             ailinestate.publish(model.parent, key, target, answer.get("skipped"),
-                                circuit=circuit, metres=answer.get("metres"))
+                                circuit=circuit, metres=answer.get("metres"), coverage=answer.get("coverage"))
             return ailinestate.status(model.parent, key)
 
 

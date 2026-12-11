@@ -191,14 +191,20 @@ class RedrawTest(unittest.TestCase):
             np.testing.assert_allclose(widths, np.tile([4 + edge, 2 + edge], (len(xz), 1)))
 
     def test_free_move_can_go_onto_grass_but_never_through_a_wall(self):
+        from track import ailinestate
         grass = ("1GRASS_ground", [(-10,9,10.5),(120,9,10.5),(120,9,40),(-10,9,40)])
         wall = ("1WALL_house", [(48,8,14),(52,8,14),(52,11,14),(48,11,14)])
         edit = dict(id="side", kind="move", free=True, range=26, routeOffset=-4, anchor=self.anchor(30))
+        coverage = None
         for obstacles, expected in [([grass],14), ([grass,wall],10)]:
             self.write_track([(20,10),(80,10)],strips=[(-10,120,0,11.5)],obstacles=obstacles)
             self.save(edit)
+            if coverage:
+                inputs = fastlane.lane_inputs(self.model, False, lambda _: None)
+                self.assertFalse(ailinestate.coverage_matches(inputs, False, coverage))
             log = self.generate()
             self.assertTrue(self.lane.exists(),log)
+            coverage = ailinestate._record(self.folder)["coverage"]
             xyz = fastlane.read_lane(self.lane)[0]["pos"]
             self.assertAlmostEqual(expected, xyz[abs(xyz[:,0]-50).argmin(),2],delta=.05)
 

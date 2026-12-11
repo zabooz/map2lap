@@ -10,7 +10,8 @@ if paths.ENGINE not in sys.path:
     sys.path.insert(0, paths.ENGINE)
 import acgrid
 
-BUILT = ("1ROAD_deck", "1ROAD_stitch")
+# A stitchcut is a remaining piece of the original road. Its internal border can meet more asphalt.
+BUILT = ("1ROAD_deck", "1ROAD_stitch_")
 BLOCKERS = ("1KERB_walkcol_", "1WALL_")
 # Clearance for the body of a road car. A high van needs more; a tunnel ceiling above this stays passable.
 CAR_HEIGHT = 2.0
@@ -459,6 +460,8 @@ def free_span(patch, centre, side, reach=0., grade=0., *, limits=None, barriers=
     if span is None:
         return None
     lo, hi = max(lo, span[0]), min(hi, span[1])
+    if record := getattr(patch, "record_sweep", None):
+        record(centre, side, lo, hi, reach)
     if not len(obstacles):
         return lo, hi
     x, y = obstacles.transpose(2, 0, 1)
@@ -573,6 +576,8 @@ def tracking_widths(patch, point, side, widths, limits, *, refine=False, sweep=0
     along, across = along[near], across[near]
     # A swept wall or raised walk remains hard even when part of it overhangs
     # a raster tooth. Do not smooth that side through its longitudinal section.
+    if record := getattr(patch, "record_sweep", None):
+        record(point, side, -min(limits[1], widths[1]+depth), min(limits[0], widths[0]+depth), sweep)
     walls = _cuts(patch.barriers, point, side, sweep) if len(patch.barriers) else ()
     result = list(widths)
     for j, sign in enumerate((1, -1)):
