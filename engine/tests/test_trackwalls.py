@@ -109,8 +109,9 @@ class WallEditsTest(unittest.TestCase):
         with mock.patch.object(mytracks, "ROOT", root):
             now = trackedits.load(root, "t")
             walls = [{"id": "t_0_0#0", "rise": 1.25, "material": None}]
+            pose = {"id": "t_0_0#0", "x": 4., "y": 2., "z": -5., "turn": 15., "scale": 1.2}
             answer = trackedits.save_telling(root, "t", {"base": now["base"], "revision": now["revision"], "id": "wall-test",
-                                                        "deleted": [], "walls": walls})
+                                                        "deleted": [], "walls": walls, "placed": [pose]})
             self.assertIn(-1, answer["meshes"])
             self.assertEqual(walls, trackedits.load(root, "t")["walls"])
             shown = trackview.index(root, "t")
@@ -122,7 +123,11 @@ class WallEditsTest(unittest.TestCase):
             stored = kn5.read(saved)
             added = [n for n in kn5.walk_meshes(stored["root"]) if n.name.startswith("1WALL_wall_")]
             self.assertTrue(added)
-            self.assertAlmostEqual(16.25, max(float(n.vertices["pos"][:, 1].max()) for n in added))
+            pivot_y = self.objects["t_0_0"]["at"][0][1]
+            self.assertAlmostEqual(pivot_y + (16.25 - pivot_y) * 1.2 + 2, max(float(n.vertices["pos"][:, 1].max()) for n in added))
+            baked = trackview.list_of(saved)["t_0_0"]["details"][0]["wall"]
+            visible = {tuple(p) for mesh in added for p in mesh.vertices["pos"]}
+            self.assertTrue(all(tuple(np.float32(p)) in visible for p in baked["tops"]))
 
     def test_material_and_height_survive_library_removal_and_a_standalone_transfer(self):
         import io

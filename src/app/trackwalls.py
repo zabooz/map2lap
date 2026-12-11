@@ -80,7 +80,7 @@ def linked(objects, ids):
     return sorted(out)
 
 
-def asset(ac, name, id_):
+def asset_files(ac, name, id_):
     """Resolve and verify a retained texture independently of its library entry or local caches."""
     trackpaint._key(id_)
     folder = trackpaint._out("paint-assets", id_)
@@ -88,6 +88,12 @@ def asset(ac, name, id_):
         folder = Path(trackview.kn5_path(ac, name)).parent / BUNDLE / id_
     meta = trackpaint._verified(folder / "asset.json", id_)
     trackpaint._validate_asset(folder, meta)
+    return folder, meta
+
+
+def asset(ac, name, id_):
+    """Read the retained material for an opaque wall."""
+    folder, meta = asset_files(ac, name, id_)
     colour = folder / "colour.png"
     return {"id": id_, "repeat": meta["repeat"], "colour": _colour(str(colour), trackpaint._file_digest(colour))}
 
@@ -226,8 +232,5 @@ def export(ac, name, edits, target):
     if destination.exists():
         shutil.rmtree(destination)
     for id_ in {e["material"] for e in edits if e["material"]}:
-        asset(ac, name, id_)
-        source = trackpaint._out("paint-assets", id_)
-        if not source.is_dir():
-            source = Path(trackview.kn5_path(ac, name)).parent / BUNDLE / id_
+        source, _meta = asset_files(ac, name, id_)
         shutil.copytree(source, destination / id_)

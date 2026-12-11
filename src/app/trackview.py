@@ -205,6 +205,13 @@ def _route(root):
     return anchor, [[float(a), float(b)] for a, b, *_rest in (r for r in rows if len(r) >= 2 and r[0] != "anchor")]
 
 
+def _mesh_info(i, m):
+    """Common display metadata for mesh i in the full index and Insert replies. Pure."""
+    return {"i": i, "name": m["name"], "material": m["material"], "vertices": m["vertices"], "indices": m["indices"],
+            "lod_in": m["lod_in"], "lod_out": m["lod_out"], "center": m["center"], "radius": m["radius"],
+            "copy": bool(m.get("copy")), **({"model": m["model"]} if m.get("model") else {})}
+
+
 def index(ac, name):
     """The track's meshes (the invisible collision ones left out), materials, textures, start, anchor and route, as JSON for
     the page. A mesh's "i" asks for its bytes (mesh_bytes), with "revision": the numbers hold for this
@@ -213,13 +220,13 @@ def index(ac, name):
     path, _s, revision = _scanned(ac, name)
     from app import trackedits
     _path, s, listed = trackedits.context(ac, name, revision)
-    from app import tracknative
+    from app import roadfinishes, tracksurfaces, tracknative
     native_sources=tracknative.inherited(ac,name,path).get('render_sources',{})
-    meshes = [{"i": i, "name": m["name"], "material": m["material"], "vertices": m["vertices"], "indices": m["indices"],
-               "lod_in": m["lod_in"], "lod_out": m["lod_out"], "center": m["center"], "radius": m["radius"],
-               "copy": bool(m.get("copy")),
-               **({"kerb_id": m["kerb_id"]} if m.get("kerb_id") else {}),
-               **({"model": m["model"]} if m.get("model") else {})}
+    meshes = [{**_mesh_info(i, m),
+               **({"approach_strip": True} if m.get("approach_strip") or tracksurfaces.is_strip(s, m) else {}),
+               **({"stitch_surface": m["stitch_id"]} if m.get("stitch_id") and m["name"].startswith("1ROAD_stitch_") else {}),
+               **({"verge_source": m["verge_source"]} if m.get("verge_source") else {}),
+               **({"kerb_id": m["kerb_id"]} if m.get("kerb_id") else {})}
               for i, m in enumerate(s["meshes"]) if (m["renderable"] or native_sources.get(m['name'])) and not m["name"].startswith(tracknative.PREFIX)]
     anchor, route = _route(os.path.dirname(kn5_path(ac, name)))      # (the track's own: a source holds only the kn5 and its list)
     facts = editorinfo.manifest(path)
@@ -254,6 +261,7 @@ def index(ac, name):
             "anchor": anchor, "route": route, "objects": _view_objects(listed), "draft": s.get("draft", 0),
             "wall_hidden": s.get("wall_hidden", []),
             "copy_revision": s.get("copy_key", ""), "surface_tiles": facts["tiles"] if facts else [],
+            "road_joints": roadfinishes.groups(path, s),
             "source_ownership": editorinfo.source_ownership(path, facts["tiles"]) if facts else {},
             "surface_unprepared": surfaceindex.unprepared(path) if facts else 0,
             "models": s.get("models", []), "model_assets": s.get("model_assets", {}),
@@ -337,17 +345,20 @@ def copy_index(ac, name):
     meshes = [{"i": i, "name": m["name"], "material": m["material"], "vertices": m["vertices"], "indices": m["indices"],
                "lod_in": m["lod_in"], "lod_out": m["lod_out"], "center": m["center"], "radius": m["radius"],
                "first_face": None, "base": None, "copy": True,
+               **({"approach_strip": True} if m.get("approach_strip") else {}),
+               **({"stitch_surface": m["stitch_id"]} if m.get("stitch_id") and m["name"].startswith("1ROAD_stitch_") else {}),
+               **({"verge_source": m["verge_source"]} if m.get("verge_source") else {}),
                **({"kerb_id": m["kerb_id"]} if m.get("kerb_id") else {})}
               for i, m in enumerate(scan["meshes"]) if m.get("copy") and m["renderable"]]
     wall_materials = {}
-    if scan.get("kerb_images") or any(kind in ("retaining wall", "parapet") for entry in listed.values() for kind in entry["kinds"]):
+    if scan.get("wall_images") or scan.get("painted_stitch_tops") or any(m.get("verge_source") for m in meshes) or scan.get("kerb_images") or any(kind in ("retaining wall", "parapet") for entry in listed.values() for kind in entry["kinds"]):
         # The current painted-ground descriptors must survive a wall layout change too, including their mask versions.
         complete = index(ac, name)
         wall_materials = {key: complete[key] for key in ("materials", "textures")}
     return {"revision": revision, "draft": scan.get("draft", 0), "copy_revision": scan.get("copy_key", ""), "meshes": meshes,
             "wall_hidden": scan.get("wall_hidden", []), **wall_materials,
             "objects": _view_objects({key: value for key, value in listed.items() if key.startswith("copy_") or
-                                     any(kind in ("retaining wall", "parapet") for kind in value["kinds"])})}
+                                     key in scan.get("house_tiles", ()) or any(kind in ("retaining wall", "parapet") for kind in value["kinds"])})}
 
 
 @functools.lru_cache(maxsize=2)

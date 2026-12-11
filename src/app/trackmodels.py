@@ -12,7 +12,8 @@ import threading
 
 import numpy as np
 
-from app import modeldata, modelmesh, mytracks, objectlibrary, placement, trackcopies, trackheights, tracktrees, trackview
+from app import editortownsigns, modeldata, modelmesh, mytracks, objectlibrary, placement, trackcopies, trackheights, tracktrees, trackview
+from scenery import bridgerails
 from track import kn5, obj_to_kn5, objectlist
 
 SCHEMA = 1
@@ -567,6 +568,11 @@ def _extend(ac, name, scan, objects, models, for_save=False):
         kind = {"tree": "tree", "bush": "bush", "building": "house", "vehicle": "car"}.get(meta["category"], "model")
         listed[instance["id"]] = {"kinds": [kind], "sorts": [meta["name"]], "at": [instance["at"]],
                                    "parents": [-1], "faces": [[]], "details": [{"model": asset, **({"treefx": True} if meta.get("native_tree") else {})}]}
+        railing = meta.get("builtin", {}).get("name")
+        if railing in bridgerails.TITLES:
+            listed[instance["id"]]["details"][0]["railing"] = railing
+        if editortownsigns.is_sign(meta):
+            listed[instance["id"]]["details"][0].update(asset=editortownsigns.KEY, town_name=meta.get("town_name", editortownsigns.townsignasset.DEFAULT_NAME))
         ready = prepared[asset]
         car_proxy = bool(for_save and meta.get("native_car"))
         key = (asset, ready["stamp"], _json(instance), car_proxy)
@@ -604,6 +610,11 @@ def snapshot(asset):
     """Freeze all semantic import settings and the original GLB before an instance can enter the draft."""
     meta, raw = objectlibrary.get(asset), objectlibrary.original(asset)
     id, record = snapshot_description(meta)
+    return _store_snapshot(asset, raw, id, record)
+
+
+def _store_snapshot(asset, raw, id, record):
+    """Atomically retain one frozen original and the source Library entry's licence."""
     destination = _folder(id)
     with _gate:
         if destination.is_dir():
@@ -615,7 +626,7 @@ def snapshot(asset):
                 (ready / "original/model.glb").write_bytes(raw)
                 (ready / "asset.json").write_bytes(_json({**record, "id": id}))
                 source = objectlibrary._folder(asset)
-                if meta.get("native_tree"):
+                if record.get("native_tree"):
                     (ready / "native").mkdir()
                     shutil.copyfile(source / "native/model.bin", ready / "native/model.bin")
                 if (source / "LICENSE.txt").is_file():
@@ -727,7 +738,12 @@ def _replacements(ac, name, now, body, asset, meta, targets):
 def create(ac, name, now, body):
     """Prepare placement or an atomic group replacement; the page commits bindings and poses in one Undo step."""
     if "instances" in body:
-        return _mixture(now, body["instances"])
+        return _mixture(ac, name, now, body["instances"])
+    if "railing" in body:
+        from app import editorrailings
+        return editorrailings.replace(ac, name, now, body)
+    if "sign" in body:
+        return editortownsigns.rename(ac, name, now, body)
     asset, meta = snapshot(body.get("model"))
     if meta.get("native_tree") and body.get("collision", "none") != "none":
         raise ValueError("TreeFX trees have no mesh collision")
@@ -746,12 +762,14 @@ def create(ac, name, now, body):
     wrong = problems([instance])
     if wrong:
         raise ValueError(wrong)
+    if editortownsigns.is_sign(meta):
+        instance["asset"] = editortownsigns.at_location(ac, name, point, meta)
     instance["at"] = list(point)
     instance["at"][1] -= float(trackheights.Field(now["heights"]).at(point[0], point[2])[0])
     return {"model": instance, "placed": []}
 
 
-def _mixture(now, entries):
+def _mixture(ac, name, now, entries):
     """Prepare one bounded browser-generated stroke; verify every pose before freezing any asset."""
     if not isinstance(entries, list) or not 1 <= len(entries) <= 2000:
         raise ValueError("Place between 1 and 2000 objects per stroke")
@@ -768,6 +786,8 @@ def _mixture(now, entries):
     for e in entries:
         asset, meta = snapshots[e["model"]]
         at = list(e["at"])
+        if editortownsigns.is_sign(meta):
+            asset = editortownsigns.at_location(ac, name, at, meta)
         at[1] -= float(field.at(at[0], at[2])[0])
         id = "instance_" + secrets.token_hex(12)
         models.append({"id": id, "asset": asset, "at": at, "replaces": None, "collision": meta["collision"]})

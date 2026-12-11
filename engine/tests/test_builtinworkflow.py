@@ -110,6 +110,57 @@ class WorkflowTest(Base):
         seasons.install(folder, "summer")
         self.assertIn("ACTIVE=0", (ext / "map2lap_seasons.ini").read_text())
 
+    def test_town_name_follows_placement_and_remains_editable_after_save(self):
+        from app import trackinspect, trackmodels
+        from scenery import townsignasset
+        Path(self.root, "data/map2lap_settlements.json").write_text(
+            '{"version":1,"places":[[18,12,"town","Kitzbühel"],[8000,200,"town","Wörgl"]]}', encoding="utf-8")
+        first = self.add("at-town-sign")
+        self.assertEqual(trackmodels.original(self.ac, self.name, first["asset"]), townsignasset.named_glb("Kitzbühel"))
+        self.keep([first])
+        key = first["id"] + "#0"
+        now = trackedits.load(self.ac, self.name)
+        info = trackinspect.object_info(self.ac, self.name, key, now["base"])
+        self.assertEqual(info["details"]["town_name"], "Kitzbühel")
+        renamed = trackedits.model(self.ac, self.name, {"base": now["base"], "revision": now["revision"],
+                                  "sign": key, "town_name": "St. Johann in Tirol"})["model"]
+        self.assertEqual(first["id"], renamed["id"])
+        self.assertNotEqual(first["asset"], renamed["asset"])
+        self.keep([renamed])
+        trackcopy.save(self.ac, self.name, "tyrol", "Tyrol")
+        self.assertEqual(trackmodels.original(self.ac, "tyrol", renamed["asset"]), townsignasset.named_glb("St. Johann in Tirol"))
+
+    def test_generated_town_sign_retains_road_direction_and_pose_when_renamed(self):
+        from app import placement
+        entry = self.objects["t_0_0"]
+        entry["kinds"][0] = "town sign"
+        entry["details"] = [{"asset": "at-town-sign", "town_name": "Innsbruck", "turn": 85}, *[{} for _ in range(5)]]
+        objectlist.write(self.kn5, self.objects)
+        pose = {"id": "t_0_0#0", "x": 4, "y": 2, "z": -1, "turn": 10, "scale": 1.25}
+        self.keep([], [pose])
+        now = trackedits.load(self.ac, self.name)
+        answer = trackedits.model(self.ac, self.name, {"base": now["base"], "revision": now["revision"],
+                                  "sign": pose["id"], "town_name": "Igls"})
+        instance = answer["model"]
+        self.assertEqual(instance["replaces"], pose["id"])
+        np.testing.assert_allclose(np.reshape(instance["basis"], (3, 3)), placement.turning(85))
+        self.assertEqual(answer["placed"], [{**pose, "id": instance["id"] + "#0"}])
+        self.keep([instance], [pose, *answer["placed"]])
+        trackcopy.save(self.ac, self.name, "igls", "Igls")
+        saved = trackview.list_of(trackview.kn5_path(self.ac, "igls"))
+        self.assertEqual(saved["t_0_0"]["faces"][0], [], "old sign poles must leave with their board")
+        self.assertTrue(saved["t_0_0"]["faces"][1], "the adjacent object's collision must survive")
+
+
+    def test_a_turned_and_resized_generated_sign_keeps_its_baked_heading(self):
+        from app import placement
+        details = {"asset": "at-town-sign", "town_name": "Achenkirch", "turn": 85}
+        entry = {"kinds": ["town sign"], "parents": [-1], "at": [[0, 0, 0]], "details": [details]}
+        pose = {"id": "towns#0", "x": 4, "y": 2, "z": -1, "turn": 30, "scale": 1.5}
+        moved = placement.list_placed({"towns": entry}, [pose])["towns"]["details"][0]
+        self.assertAlmostEqual(moved["turn"], 115)
+        self.assertAlmostEqual(moved["scale"], 1.5)
+        self.assertEqual(details["turn"], 85)
 
     def test_only_the_two_delineator_lenses_return_headlight_illumination_on_save(self):
         from app import trackvariation

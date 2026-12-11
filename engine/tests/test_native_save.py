@@ -24,7 +24,7 @@ class RegionMaskTest(unittest.TestCase):
     build = guarded.PhasedSaveTest.build
     quad = guarded.PhasedSaveTest.quad
 
-    def painted(self, stripes, phased=False):
+    def painted(self, stripes, phased=False, road=False):
         """Tile 0 in two pieces of one material, as a build splits big ground, its seven stripes painted from the second
         on with that many greys (more than three: a regional Save). phased: its UVs as a build writes them, world tiles times
         groundmaterial.UV_SCALE to 4 places (make_obj), else the tile's own. The paint ids."""
@@ -32,6 +32,8 @@ class RegionMaskTest(unittest.TestCase):
         self.build(stripes=7, scale=self.scale)
         native = kn5.read(str(self.path))
         whole = native["root"].children[0]
+        if road:
+            whole.name = "1ROAD_ground_0_0"
         whole.vertices = whole.vertices.copy()
         whole.vertices["uv"] = np.round(whole.vertices["uv"], 4)
         second = copy.deepcopy(whole)
@@ -201,6 +203,25 @@ class RegionMaskTest(unittest.TestCase):
         self.assertEqual([256., 0.], [triangles[..., 0].max(), triangles[..., 2].max()])
         area = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])[:, 1]
         self.assertAlmostEqual(256 * 256, float(abs(area).sum() / 2), places=2)
+
+    def test_stitched_painted_ground_writes_one_visible_surface_and_keeps_stitch_collision(self):
+        self.keep(self.painted(5, road=True))
+        now = trackedits.load(self.ac, self.name)
+        stitch = {"id": "shortcut", "rows": [[65, -65], [95, -65]], "width": [8, 8],
+                  "heights": [[0] * 9, [0] * 9], "road_ids": [], "levels": [[0, 30, ""]], "marks": []}
+        trackedits.save_telling(self.ac, self.name, {"base": now["base"], "revision": now["revision"],
+                                "id": "stitch", "deleted": [], "stitches": [stitch]})
+        trackcopy.save(self.ac, self.name)
+        triangles, _ = self.region_triangles(self.name)
+        self.assert_whole_tile(triangles)
+        saved = kn5.read(str(self.path))
+        road = next(m for m in kn5.walk_meshes(saved["root"]) if m.name.startswith("1ROAD_stitch_"))
+        self.assertGreater(len(road.indices), 0)
+        self.assertFalse(road.renderable)
+        recipe = trackview.recipe(self.ac, self.name)
+        self.assertFalse(trackedits._needs_material_save(recipe))
+        recipe.pop("region_cuts")
+        self.assertTrue(trackedits._needs_material_save(recipe))
 
     def test_a_built_tile_s_region_copies_reach_its_edges_and_its_collision_stays(self):
         # A build's UVs end up to 1.3 cm inside or past the tile's edge (0.9688 for 0.96875): a cut there left a slit.

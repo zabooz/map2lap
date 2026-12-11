@@ -141,6 +141,13 @@ class Base(unittest.TestCase):
 
 
 class ListTest(Base):
+    def test_object_placement_reuses_the_current_geometry_layout(self):
+        pose = {"id": item()["id"], "x": 0, "y": 1, "z": 0, "turn": 0, "scale": 1}
+        self.save([], placed=[pose])
+        with mock.patch.object(trackedits.trackhouses, "extend", side_effect=AssertionError("rebuilt the layout")):
+            self.save([], placed=[{**pose, "y": 2}])
+        self.assertEqual(2, self.load()["placed"][0]["y"])
+
     def test_a_track_without_changes(self):
         now = self.load()
         self.assertEqual((0, []), (now["revision"], now["deleted"]))

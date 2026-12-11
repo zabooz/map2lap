@@ -341,7 +341,15 @@ class RoadToolHandlers:
         try:
             body = self._body()
             path, scan = trackview._scan_of(ac, name, body.get("base"))
-            selection, cuts, objects = sidewalkcuts.selection(path, scan, body.get("point"), body.get("mesh"))
+            if str(body.get("mesh")).startswith("1WALL_deck_con_"):
+                from app import editorrailings
+                try:
+                    selection, cuts, _ = editorrailings.selected(path, body.get("base"), body)
+                except editorrailings.NoRailing:
+                    return self._send(200, {"section": None})
+                objects = []
+            else:
+                selection, cuts, objects = sidewalkcuts.selection(path, scan, body.get("point"), body.get("mesh"))
             return self._send(200, {"selection": selection, "cuts": cuts, "objects": objects})
         except (ValueError, AttributeError, TypeError) as error:
             self._send(409, {"error": str(error)})

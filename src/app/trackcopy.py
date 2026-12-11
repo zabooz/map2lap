@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from app import (ailanejobs, lanerecording, cardensity, mytracks, placement, trackcopies, trackdetail, trackedits, trackheights, trackkerbs, trackpaint, trackstitch, trackplace, tracksource, tracksurfaces,
-                 tracktrees, trackvariation, trackview, trackwalls, weather, treespacing)
+                 tracktrees, trackhouses, trackverges, trackvariation, trackview, trackwalls, weather, treespacing)
 from track import aihints, ailinestate, dnfparking, editorinfo, fastlane, groundmaterial, kn5, objectlist, route_race
 
 TEMPORARY, OLD = ".map2lap_new_", ".map2lap_old_"     # (folders AC doesn't show: a new track until it is whole, an old one until replaced)
@@ -189,7 +189,7 @@ def _save(ac, name, copy_to, title, revision):
     if edits["base"] != objectlist.state_of(path):
         raise Refused("The track changed")
     changed = (edits["deleted"] or edits["object_sorts"] or edits["heights"] or edits["placed"] or edits["copies"] or edits["paints"]
-               or edits.get("models") or edits.get("surfaces") or edits.get("trees") or edits.get("walls") or edits.get("kerbs") or edits.get("stitches") or edits.get("aiLine") or edits.get("aiCorrections") or edits.get("aiMargins")
+               or edits.get("models") or edits.get("surfaces") or edits.get("trees") or edits.get("houses") or edits.get("walls") or edits.get("kerbs") or edits.get("stitches") or edits.get("aiLine") or edits.get("aiCorrections") or edits.get("aiMargins")
                or edits.get('tree_spacing') or edits.get('car_density'))
     # (a cold track's kn5 holds its model bindings and regional paints itself: an empty list there removes them, so it is a change)
     built = trackview.recipe(ac, name) if source is None else None
@@ -225,8 +225,10 @@ def _written(ac, name, edits, own, source, objects, trees, copy_to, title):
     walls = edits.get("walls", [])
     scan, objects = trackwalls.extend(path, copied_scan, objects, walls,
                                      {w["material"]: trackwalls.asset(ac, name, w["material"]) for w in walls if w["material"]})
+    scan, objects = trackhouses.extend(path, scan, objects, edits.get("houses", []))
     scan = trackkerbs.extend(scan, edits.get("kerbs", []))
     scan = trackstitch.extend(path, scan, edits.get("stitches", []))
+    scan = trackverges.extend(ac, name, path, scan, edits.get("surfaces", []), for_save=True)
     scan, objects = trackmodels.extend(ac, name, {**scan, "model_source_path": path}, objects, edits.get("models", []), for_save=True)
     scan = {**scan, "model_images": trackmodels.images(ac, name, scan, own)}       # (the last Save holds them already)
     # (bundled before placements, heights and deletions: they all work on face ranges, as in the source's own shared meshes)
@@ -266,7 +268,17 @@ def _written(ac, name, edits, own, source, objects, trees, copy_to, title):
     if copy_to and os.path.exists(target):
         raise Refused(f"A track called {copy_to} is there already")
     shutil.rmtree(temporary, ignore_errors=True)        # (left by a Map2Lap that ended halfway)
-    going, seen = faces_left_out(scan, objects, [d["id"] for d in edits["deleted"]], edits["object_sorts"])
+    consumed = {m["id"]: m.get("replaces") for m in inherited["models"]} if inherited else {}
+    replacements = [m["replaces"] for m in edits.get("models", [])
+                    if m.get("replaces") and consumed.get(m["id"]) != m["replaces"]]
+    # A renamed town sign carries its own posts. Retire all faces of the original, including its collision.
+    signs = []
+    for replaced_id in replacements:
+        group, _, index = replaced_id.rpartition("#")
+        kinds = objects.get(group, {}).get("kinds", [])
+        if index.isdecimal() and int(index) < len(kinds) and kinds[int(index)] == "town sign":
+            signs.append(replaced_id)
+    going, seen = faces_left_out(scan, objects, [d["id"] for d in edits["deleted"]] + signs, edits["object_sorts"])
     for i, first, count in scan.get("wall_hidden", []):
         going.setdefault(i, np.zeros(scan["meshes"][i]["indices"] // 3, bool))[first:first + count] = True
     for i, mask in tracksurfaces.going(scan, edits.get("surfaces", [])).items():
@@ -275,17 +287,18 @@ def _written(ac, name, edits, own, source, objects, trees, copy_to, title):
     for i, mesh in enumerate(scan["meshes"]):
         if mesh["name"].startswith(tracknative.PREFIX):
             going[i] = np.ones(mesh["indices"] // 3, bool)
-    consumed = {m["id"]: m.get("replaces") for m in inherited["models"]} if inherited else {}
     for i, mesh in enumerate(source_scan["meshes"]):
         if inherited and mesh["name"] in inherited["meshes"]:
             going[i] = np.ones(mesh["indices"] // 3, bool)
-    replacements = [m["replaces"] for m in edits.get("models", [])
-                    if m.get("replaces") and consumed.get(m["id"]) != m["replaces"]]
     if replacements:
         hidden, _seen = faces_left_out(source_scan, source_objects, replacements)
         for i, mask in hidden.items():
             if source_scan["meshes"][i]["name"].startswith("nocol_"):
                 going[i] = going.get(i, np.zeros_like(mask)) | mask
+    for i, (source_i, _) in scan.get("verge_vertices", {}).items():
+        if source_i in scan.get("finish_renderable", {}) and source_i in going:
+            ranges = scan["meshes"][i]["verge_source"]["faces"]
+            going[i] = np.concatenate([going[source_i][first:first+count] for first, count in ranges])
     try:
         skip = {name + ".kn5", name + '.uv2', objectlist.FILE, str(trackpaint.BUNDLE)}
         skip.update((str(fastlane.FILE), str(ailinestate.FILE)))
@@ -293,10 +306,11 @@ def _written(ac, name, edits, own, source, objects, trees, copy_to, title):
             skip.add(str(aihints.FILE))
         _copy_folder(folder, temporary, skip)
         new_kn5 = os.path.join(temporary, new + ".kn5")
-        materials, images, change, added, native_config, drop_textures, native_files = trackdetail.saved(ac, name, edits["base"], textures.values(), scan, change, path, added)
-        if scan.get("wall_images"):
+        materials, images, change, added, native_config, drop_textures, native_files = trackdetail.saved(ac, name, edits["base"], textures.values(), scan, change, path, added, going)
+        native_files.setdefault("renderable", {}).update(scan.get("finish_renderable", {}))
+        if scan.get("wall_images") or scan.get("painted_stitch_tops") or any(m.get("verge_source") for m in added):
             materials = materials if materials is not None else scan["materials"]
-            images.extend(scan["wall_images"].items())
+            images.extend(scan.get("wall_images", {}).items())
         if scan.get("kerb_images"):
             materials = materials if materials is not None else scan["materials"]
             images.extend(scan["kerb_images"].items())
@@ -326,9 +340,12 @@ def _written(ac, name, edits, own, source, objects, trees, copy_to, title):
             treefx.write_text(os.path.join(temporary, "extension", "trees"), trees)
         editorinfo.copy(path, new_kn5)
         trackpaint.export(ac, name, edits["paints"], temporary)
-        trackwalls.export(ac, name, walls, temporary)
+        trackwalls.export(ac, name, [*walls, *(s for field in ("surfaces", "stitches") for s in edits.get(field, []) if "material" in s)], temporary)
         trackmodels.export(ac, name, edits.get("models", []), temporary, new_kn5, model_edits, inherited)
-        from app import parkedmodels
+        from app import balesnow, builtinobjects, parkedmodels
+        bale_assets = {key for key, meta in scan.get("model_assets", {}).items()
+                       if meta.get("builtin", {}).get("name") in builtinobjects.HAY_BALES}
+        balesnow.export(Path(new_kn5), bale_assets)
         parkedmodels.export(temporary, scan, edits)
         modeltrees.export(ac, name, scan, temporary, edits)
         trackdetail.write_bindings(ac, name, path, textures.values(), scan, new_kn5)
@@ -337,12 +354,13 @@ def _written(ac, name, edits, own, source, objects, trees, copy_to, title):
         recipe = {"source": source, "base": edits["base"], "deleted": manual_edits["deleted"],
                   'tree_spacing': edits.get('tree_spacing'), 'car_density': edits.get('car_density'),
                   "object_sorts": edits["object_sorts"], "heights": edits["heights"], "placed": edits["placed"], "copies": edits["copies"], "paints": edits["paints"],
-                  "models": edits.get("models", []), "surfaces": edits.get("surfaces", []), "trees": edits.get("trees", []), "walls": walls,
+                  "models": edits.get("models", []), "surfaces": edits.get("surfaces", []), "trees": edits.get("trees", []), "walls": walls, "houses": edits.get("houses", []),
                   "kerbs": edits.get("kerbs", []),
                   "stitches": edits.get("stitches", []), "aiCorrections": edits.get("aiCorrections", []),
                   "aiLine": edits.get("aiLine"), "aiMargins": edits.get("aiMargins", []),
                   "trees_next": edits.get("trees_next", 0), "detail_profile": trackdetail.PROFILE,
-                  "region_geometry": tracknative.GEOMETRY_CACHE_VERSION, "ground_format": groundmaterial.GROUND_FORMAT,
+                  "region_geometry": tracknative.GEOMETRY_CACHE_VERSION, "region_cuts": 1, "road_finish_joints": 1, "matte_verges": True,
+                  "ground_format": groundmaterial.GROUND_FORMAT,
                   "kn5": objectlist.state_of(new_kn5), "saved": time.time()}
         if inherited:
             recipe["model_source"] = inherited

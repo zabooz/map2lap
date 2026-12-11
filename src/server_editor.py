@@ -565,6 +565,17 @@ class EditorHandlers:
         except OSError as e:
             self._send(500, {"error": str(e)})
 
+    def _house_preview(self, name):
+        from app import trackhouses
+        try:
+            body = self._body()
+            glb, options = trackhouses.preview(settings.ac_path(), name, body["base"], body["house"])
+            self._send(200, glb, "model/gltf-binary", headers={"X-House-Options": json.dumps(options)})
+        except (ValueError, KeyError, TypeError, OSError, trackview.NotOurs) as error:
+            self._send(400, {"error": str(error)})
+        except (trackedits.Conflict, trackview.Unreadable):
+            self._send(409, {"error": "The track changed. Reopen the house."})
+
     def _treefx(self, name, model, texture):
         """A track's TreeFX trees as its draft leaves them, one of its models or an image of one, from its own folder."""
         ac, name = settings.ac_path(), generator.slug(name)

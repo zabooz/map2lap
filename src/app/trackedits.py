@@ -19,7 +19,7 @@ import numpy as np
 
 
 from app import (lanerecording, cardensity, mytracks, placement, trackcopies, trackdetail, trackheights, trackhistory, trackkerbs, trackmodels, tracknative, trackpaint, trackplace, trackstitch, tracksurfaces,
-                 tracktrees, trackview, trackwalls, treespacing)
+                 tracktrees, trackverges, trackview, trackhouses, trackwalls, treespacing)
 from track import aicorrections, aimargins, groundmaterial, objectlist, route_race
 
 SCHEMA = 2
@@ -91,7 +91,16 @@ def _needs_material_save(saved):
     """Whether saved paint operations still use an older native material layout, region copies of an older geometry
     (tracknative.GEOMETRY_CACHE_VERSION; before 2 they left a slit at the tile edges, recorded since) or another ground
     shader (groundmaterial.GROUND_FORMAT; before 3 fuPBR, recorded as pbr_format). Pure."""
+    if not saved.get("matte_verges") and any("material" in s and s["mesh"].startswith("nocol_road_edge_dirt_")
+                                             for s in saved.get("surfaces", ())):
+        return True
+    if not saved.get("road_finish_joints") and (
+        any("material" in s and tracksurfaces.ROAD_TOP.match(s["mesh"]) for s in saved.get("surfaces", ()))
+        or any("material" in s for s in saved.get("stitches", ()))
+    ):
+        return True
     return bool(saved.get("paints")) and (saved.get("detail_profile") != trackdetail.PROFILE
+                                          or (bool(saved.get("stitches") or saved.get("surfaces")) and not saved.get("region_cuts"))
                                           or saved.get("region_geometry", 1) != tracknative.GEOMETRY_CACHE_VERSION
                                           or saved.get("ground_format", 1) != groundmaterial.GROUND_FORMAT)
 
@@ -109,6 +118,7 @@ def _parts(stored):
             [json.dumps(m, sort_keys=True) for m in stored.get("models", ())],
             [json.dumps(x, sort_keys=True) for x in stored.get("surfaces", ())], [json.dumps(t, sort_keys=True) for t in stored.get("trees", ())],
             [json.dumps(w, sort_keys=True) for w in stored.get("walls", ())],
+            [json.dumps(h, sort_keys=True) for h in stored.get("houses", ())],
             [json.dumps(k, sort_keys=True) for k in stored.get("kerbs", ())],
             [json.dumps(k, sort_keys=True) for k in stored.get("stitches", ())],
             [stored["aiLine"]] if stored.get("aiLine") else [],
@@ -122,7 +132,7 @@ def _count(stored):
     """How many changes a list holds: each object, each sort, each height change, each object placed. Pure."""
     return (len(stored["deleted"]) + len(stored.get("object_sorts", ())) + len(stored.get("heights", ()))
             + len(stored.get("placed", ())) + len(stored.get("copies", ())) + len(stored.get("paints", ())) + len(stored.get("models", ()))
-            + len(stored.get("surfaces", ())) + len(stored.get("trees", ())) + len(stored.get("walls", ())) + len(stored.get("kerbs", ()))
+            + len(stored.get("surfaces", ())) + len(stored.get("trees", ())) + len(stored.get("houses", ())) + len(stored.get("walls", ())) + len(stored.get("kerbs", ()))
             + bool(stored.get("aiLine")) + len(stored.get("stitches", ())) + len(stored.get("aiCorrections", ())) + len(stored.get("aiMargins", ()))
             + bool(stored.get('tree_spacing')) + bool(stored.get('car_density')))
 
@@ -141,6 +151,7 @@ def _well_formed(d):
             and trackheights.problems(d.get("heights", [])) is None and placement.problems(d.get("placed", [])) is None
             and trackcopies.problems(d.get("copies", [])) is None and trackpaint.problems(d.get("paints", [])) is None
             and trackmodels.problems(d.get("models", [])) is None and tracksurfaces.problems(d.get("surfaces", [])) is None
+            and trackhouses.problems(d.get("houses", [])) is None
             and trackwalls.problems(d.get("walls", [])) is None
             and trackkerbs.problems(d.get("kerbs", [])) is None
             and (d.get("aiLine") is None or lanerecording.valid(d["aiLine"]))
@@ -167,6 +178,7 @@ def _stored(path, saved=None):
             if (trackheights.problems(saved.get("heights", [])) or placement.problems(saved.get("placed", []))
                     or trackcopies.problems(saved.get("copies", [])) or trackpaint.problems(saved.get("paints", []))
                     or trackmodels.problems(saved.get("models", [])) or tracksurfaces.problems(saved.get("surfaces", []))
+                    or trackhouses.problems(saved.get("houses", []))
                     or trackwalls.problems(saved.get("walls", [])) or trackkerbs.problems(saved.get("kerbs", []))
                     or (saved.get("aiLine") is not None and not lanerecording.valid(saved["aiLine"]))
                     or aicorrections.problem(saved.get("aiCorrections", []))
@@ -177,7 +189,7 @@ def _stored(path, saved=None):
             return {"base": saved["base"], "revision": 0, "deleted": saved["deleted"],
                     "object_sorts": saved["object_sorts"], "heights": saved.get("heights", []), "placed": saved.get("placed", []), "copies": saved.get("copies", []), "paints": saved.get("paints", []), "models": saved.get("models", []),
                     "surfaces": saved.get("surfaces", []), "trees": saved.get("trees", []), "trees_next": saved.get("trees_next", 0),
-                    "walls": saved.get("walls", []), "kerbs": saved.get("kerbs", []), "stitches": saved.get("stitches", []), "aiCorrections": saved.get("aiCorrections", []),
+                    "houses": saved.get("houses", []), "walls": saved.get("walls", []), "kerbs": saved.get("kerbs", []), "stitches": saved.get("stitches", []), "aiCorrections": saved.get("aiCorrections", []),
                     "aiLine": saved.get("aiLine"), "aiMargins": saved.get("aiMargins", []), 'tree_spacing': saved.get('tree_spacing'), 'car_density': saved.get('car_density')}
         return {"base": None, "revision": 0, "deleted": []}
     except (ValueError, KeyError, TypeError):
@@ -204,7 +216,7 @@ def load(ac, name, *, for_write=False):
             "object_sorts": s.get("object_sorts", []) if same else [],
             "heights": s.get("heights", []) if same else [], "placed": s.get("placed", []) if same else [], "copies": s.get("copies", []) if same else [], "paints": s.get("paints", []) if same else [],
             "models": s.get("models", []) if same else [], "surfaces": s.get("surfaces", []) if same else [], "trees": trees,
-            "walls": s.get("walls", []) if same else [],
+            "houses": s.get("houses", []) if same else [], "walls": s.get("walls", []) if same else [],
             "kerbs": s.get("kerbs", []) if same else [],
             "stitches": s.get("stitches", []) if same else [],
             "aiCorrections": s.get("aiCorrections", []) if same else [],
@@ -221,7 +233,7 @@ def load(ac, name, *, for_write=False):
                 "paints": saved.get("paints", []), "models": saved.get("models", []),
                 "surfaces": saved.get("surfaces", []),
                 "trees": saved.get("trees", []),
-                "walls": saved.get("walls", []),
+                "houses": saved.get("houses", []), "walls": saved.get("walls", []),
                 "kerbs": saved.get("kerbs", []),
                 "stitches": saved.get("stitches", []),
                 "aiCorrections": saved.get("aiCorrections", []),
@@ -267,23 +279,27 @@ def saved_edits(ac, name):
     if saved and saved["base"] != revision:
         raise Conflict("The saved track changed; read it again")
     return {"base": revision, "aiLine": (saved or {}).get("aiLine"), 'tree_spacing': (saved or {}).get('tree_spacing'), 'car_density': (saved or {}).get('car_density'), **{key: (saved or {}).get(key, []) for key in
-            ("deleted", "object_sorts", "heights", "placed", "copies", "paints", "models", "surfaces", "trees", "walls", "kerbs", "stitches", "aiCorrections", "aiMargins")}}
+            ("deleted", "object_sorts", "heights", "placed", "copies", "paints", "models", "surfaces", "trees", "houses", "walls", "kerbs", "stitches", "aiCorrections", "aiMargins")}}
 
 
-def context(ac, name, revision, copies=None, models=None, walls=None, kerbs=None, stitches=None):
+def context(ac, name, revision, copies=None, models=None, walls=None, kerbs=None, stitches=None, surfaces=None, houses=None):
     """The source path, scan and list extended by the copies of this draft (or the explicit list)."""
     path, scan = trackview._scan_of(ac, name, revision)
-    if copies is not None or models is not None or walls is not None or kerbs is not None or stitches is not None:
+    if copies is not None or models is not None or walls is not None or kerbs is not None or stitches is not None or surfaces is not None or houses is not None:
         stored = _stored(_file(ac, name), trackview.recipe(ac, name))
         copies = copies if copies is not None else stored.get("copies", []) if stored["base"] == revision else []
         models = models if models is not None else stored.get("models", []) if stored["base"] == revision else []
         extended, objects = trackcopies.build(path, scan, trackview.list_of(path), copies)
         walls = walls if walls is not None else stored.get("walls", []) if stored["base"] == revision else []
         extended, objects = trackwalls.extend(path, extended, objects, walls, {w["material"]: trackwalls.asset(ac, name, w["material"]) for w in walls if w["material"]})
+        houses = houses if houses is not None else stored.get("houses", []) if stored["base"] == revision else []
+        extended, objects = trackhouses.extend(path, extended, objects, houses)
         kerbs = kerbs if kerbs is not None else stored.get("kerbs", []) if stored["base"] == revision else []
         extended = trackkerbs.extend(extended, kerbs)
         stitches = stitches if stitches is not None else stored.get("stitches", []) if stored["base"] == revision else []
         extended = trackstitch.extend(path, extended, stitches)
+        surfaces = surfaces if surfaces is not None else stored.get("surfaces", []) if stored["base"] == revision else []
+        extended = trackverges.extend(ac, name, path, extended, surfaces)
         extended, objects = trackmodels.extend(ac, name, {**extended, "model_source_path": path, "model_source_revision": revision}, objects, models)
         return path, extended, objects
     with _context_lock:
@@ -295,8 +311,10 @@ def context(ac, name, revision, copies=None, models=None, walls=None, kerbs=None
         extended, objects = trackcopies.build(path, scan, trackview.list_of(path), copies)
         walls = stored.get("walls", []) if stored["base"] == revision else []
         extended, objects = trackwalls.extend(path, extended, objects, walls, {w["material"]: trackwalls.asset(ac, name, w["material"]) for w in walls if w["material"]})
+        extended, objects = trackhouses.extend(path, extended, objects, stored.get("houses", []) if stored["base"] == revision else [])
         extended = trackkerbs.extend(extended, stored.get("kerbs", []) if stored["base"] == revision else [])
         extended = trackstitch.extend(path, extended, stored.get("stitches", []) if stored["base"] == revision else [])
+        extended = trackverges.extend(ac, name, path, extended, stored.get("surfaces", []) if stored["base"] == revision else [])
         extended, objects = trackmodels.extend(ac, name, {**extended, "model_source_path": path, "model_source_revision": revision}, objects, stored.get("models", []) if stored["base"] == revision else [])
         value = path, {**extended, "draft": stored["revision"], "paints": stored.get("paints", []) if stored["base"] == revision else []}, objects
         # An atomic save may have replaced the draft while its geometry was generated. Never cache it under the old stat.
@@ -661,8 +679,13 @@ def _meshes_between(path, scan, objects, before, after):
     placed_then, placed_now = (set(_placements({"placed": d["placed"]})) for d in (before, after))
     moving = {p[0] for p in placed_then ^ placed_now}
     copied = (before.get("copies", []) != after.get("copies", []) or before.get("walls", []) != after.get("walls", [])
+              or before.get("houses", []) != after.get("houses", [])
               or before.get("kerbs", []) != after.get("kerbs", []) or before.get("stitches", []) != after.get("stitches", []))
-    modeled = before.get("models", []) != after.get("models", [])
+    if before.get("surfaces") != after.get("surfaces") and any(
+            "material" in e for d in (before, after) for e in d.get("surfaces", [])):
+        copied = True
+    # A house can replace face ownership in an existing source tile. Reload its original index on Undo as well.
+    modeled = before.get("models", []) != after.get("models", []) or before.get("houses", []) != after.get("houses", [])
     if not (different or moving or copied or modeled):
         return []
     out = set()
@@ -712,6 +735,9 @@ def save_telling(ac, name, body):
         wrong = trackcopies.problems(copies)
         if wrong:
             raise Invalid(wrong)
+        houses = body.get("houses", s.get("houses", []) if s["base"] == revision else [])
+        if wrong := trackhouses.problems(houses):
+            raise Invalid(wrong)
         walls = body.get("walls", s.get("walls", []) if s["base"] == revision else [])
         if wrong := trackwalls.problems(walls):
             raise Invalid(wrong)
@@ -737,7 +763,18 @@ def save_telling(ac, name, body):
         if wrong := trackstitch.problems(stitches):
             raise Invalid(wrong)
         try:
-            source, scan, objects = context(ac, name, revision, copies, models, walls, kerbs, stitches)
+            raw = body.get("surfaces", s.get("surfaces", []) if s["base"] == revision else [])
+            if wrong := tracksurfaces.problems(raw):
+                raise ValueError(wrong)
+            layout = {"copies": copies, "models": models, "walls": walls, "kerbs": kerbs,
+                      "stitches": stitches, "surfaces": raw, "houses": houses}
+            if s["base"] == revision and all(value == s.get(key, []) for key, value in layout.items()):
+                source, scan, objects = context(ac, name, revision)
+            else:
+                source, scan, objects = context(ac, name, revision, **layout)
+            surfaces = tracksurfaces.checked(raw, scan)
+            from app import editorrailings
+            editorrailings.validate_cuts(source, revision, surfaces)
         except ValueError as e:
             raise Invalid(str(e)) from e
         section = trackview.treefx_of(source)
@@ -767,10 +804,6 @@ def save_telling(ac, name, body):
             raise Invalid(wrong)
         if density and not set(density['hidden']) <= cardensity.candidates(objects):
             raise Invalid('Car density can only hide existing parked cars')
-        try:
-            surfaces = tracksurfaces.checked(body["surfaces"] if "surfaces" in body else s.get("surfaces", []) if s["base"] == revision else [], scan)
-        except ValueError as error:
-            raise Invalid(str(error)) from error
         previous_paints = s.get("paints", []) if s["base"] == revision else []
         paints = body.get("paints", previous_paints)
         if trackpaint.problems(paints):
@@ -800,11 +833,12 @@ def save_telling(ac, name, body):
             trackhistory.write(name, history, revision, new, _write)
         _write(path, {"schema": SCHEMA, "base": revision, "revision": new, "last": request, "deleted": deleted,
                       "object_sorts": object_sorts, "heights": heights, "placed": placed, "copies": copies, "paints": paints, "models": models,
-                      "surfaces": surfaces, "trees": added, "trees_next": trees_next, "walls": walls, "kerbs": kerbs, "stitches": stitches, "aiCorrections": corrections,
+                      "surfaces": surfaces, "trees": added, "trees_next": trees_next, "houses": houses, "walls": walls, "kerbs": kerbs, "stitches": stitches, "aiCorrections": corrections,
                       "aiLine": line, "aiMargins": margins,
                       'tree_spacing': spacing, 'car_density': density})
         same = s["base"] == revision
-        before = {"heights": s.get("heights", []) if same else [], "placed": s.get("placed", []) if same else [], "copies": s.get("copies", []) if same else [], "models": s.get("models", []) if same else [], "walls": s.get("walls", []) if same else [], "kerbs": s.get("kerbs", []) if same else [], "stitches": s.get("stitches", []) if same else []}
+        before = {"heights": s.get("heights", []) if same else [], "placed": s.get("placed", []) if same else [], "copies": s.get("copies", []) if same else [], "models": s.get("models", []) if same else [], "houses": s.get("houses", []) if same else [], "walls": s.get("walls", []) if same else [], "kerbs": s.get("kerbs", []) if same else [], "stitches": s.get("stitches", []) if same else []}
+        before["surfaces"] = s.get("surfaces", []) if same else []
         # (the trees that stand otherwise now, by a placement, a height change or what is added: the page takes them as they come)
         moved_trees = tracktrees.changed(section, {**before, "trees": s.get("trees", []) if same else []},
                                          {"trees": added, "placed": placed, "heights": heights}) if section else None
@@ -817,7 +851,8 @@ def save_telling(ac, name, body):
         scan = {**scan, "draft": new, "paints": paints}
         with _context_lock:
             _context_cache.update(key=_context_key(ac, name, source, revision), value=(source, scan, objects))
-    return {"revision": new, "meshes": _meshes_between(source, scan, objects, before, {"heights": heights, "placed": placed, "copies": copies, "models": models, "walls": walls, "kerbs": kerbs, "stitches": stitches}),
+    after = {**layout, "surfaces": surfaces, "heights": heights, "placed": placed}
+    return {"revision": new, "meshes": _meshes_between(source, scan, objects, before, after),
             "textures": textures, "treefx": moved_trees, "history": kept}
 
 
@@ -859,6 +894,34 @@ def tree_spacing(ac, name, body):
         except ValueError as error:
             raise Invalid(str(error)) from error
         return {'tree_spacing': result, 'total': len(points)}
+
+
+def verge_edit(ac, name, body):
+    """Prepare one library colour for the selected verge, deck or stitch surfaces in the current draft."""
+    if not isinstance(body, dict):
+        raise Invalid("Select a road verge")
+    with _saving:
+        now = load(ac, name, for_write=True)
+        if body.get("base") != now["base"] or body.get("revision") != now["revision"]:
+            raise Conflict(name)
+        try:
+            path, scan = trackview._scan_of(ac, name, now["base"])
+            cuts, ids = body.get("cuts"), body.get("stitchIds", [])
+            if (not isinstance(cuts, list) or not isinstance(ids, list) or not (cuts or ids)
+                    or not all(isinstance(id_, str) for id_ in ids) or set(ids) - {s["id"] for s in now["stitches"]}
+                    or tracksurfaces.problems(cuts) or any("material" in c or not tracksurfaces.PAINTABLE.match(c["mesh"]) for c in cuts)):
+                raise ValueError("Select a road verge, bridge surface or stitch")
+            from app import roadfinishes
+            if any(tracksurfaces.ROAD_TOP.match(c["mesh"]) or tracksurfaces.GROUND_PART.fullmatch(c["mesh"]) for c in cuts):
+                cuts = roadfinishes.expand(cuts, roadfinishes.groups(path, scan))
+            key = trackpaint._snapshot(body.get("material"), variation=False)
+            edits = [*now["surfaces"], *({**cut, "material": key} for cut in cuts)]
+            result = {"surfaces": tracksurfaces.checked(edits, scan)}
+            if ids:
+                result["stitches"] = [{**s, "material": key} if s["id"] in ids else s for s in now["stitches"]]
+            return result
+        except (ValueError, KeyError, TypeError, OSError) as error:
+            raise Invalid(str(error)) from error
 
 
 def wall_edit(ac, name, body):

@@ -1927,6 +1927,13 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                 self.close_connection = True
                 return self._send(413, {'error': 'Select fewer trees'})
             return self._edits_answer(lambda: trackedits.tree_spacing(settings.ac_path(), spacing[1], self._body()))
+        house = re.fullmatch(r"/api/editor/([a-z0-9_]+)/house-preview", self.path)
+        if house:
+            if not self._own_page():
+                return self._send(403, {"error": "Open the house in the Editor"})
+            if int(self.headers.get("Content-Length") or 0) > 4096:
+                return self._send(413, {"error": "Select one house"})
+            return self._house_preview(house[1])
         wall = re.fullmatch(r"/api/editor/([^/]+)/wall", self.path)
         if wall:
             if not self._own_page():
@@ -1935,7 +1942,7 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                 self.close_connection = True
                 return self._send(413, {"error": "Select fewer walls"})
             return self._edits_answer(lambda: trackedits.wall_edit(settings.ac_path(), wall[1], self._body()))
-        paint = re.fullmatch(r"/api/editor/([^/]+)/(paint|paint-settings|textures)", self.path)
+        paint = re.fullmatch(r"/api/editor/([^/]+)/(paint|paint-settings|textures|verge-material)", self.path)
         if paint:
             if not self._own_page():
                 return self._send(403, {"error": "Only the page itself can edit materials"})
@@ -1951,6 +1958,8 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                             {name: {"phase": phase, "done": done, "total": total}}))
                     finally:
                         painting.pop(name, None)
+                if paint[2] == "verge-material":
+                    return trackedits.verge_edit(ac, name, body)
                 if paint[2] == "paint-settings":
                     return trackedits.restyle(ac, name, body)
                 try:

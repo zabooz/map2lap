@@ -59,7 +59,7 @@ def _source(f, scan, objects, id_, arrays=None):
         entry = objects[base]
         kind, at, faces = entry["kinds"][k], entry["at"][k], entry["faces"][k]
         sort = objectlist.sorts_of(entry)[k]
-        if not faces or kind in placement.NOT_ALONE:
+        if not faces or kind in placement.NOT_ALONE or kind in ("retaining wall", "parapet"):
             raise ValueError("this object cannot be copied on its own")
         details = entry.get("details", [{}] * len(entry["kinds"]))[k]
         return {"kind": kind, "sort": sort, "at": np.array(at, np.float64), "faces": faces, "details": details}
@@ -159,7 +159,14 @@ def _generate(path, scan, objects, copies):
                 entry["at"].append(at.tolist())
                 entry["parents"].append(part["parent"])
                 entry["faces"].append([])
-                entry["details"].append(source["details"])
+                details = source["details"]
+                if details.get("asset") == "at-town-sign" and "turn" in details:
+                    linear = np.asarray(part["matrix"]).reshape(3, 4)[:, :3]
+                    details = placement.sign_pose(details, float(np.degrees(np.arctan2(linear[0, 2], linear[2, 2]))),
+                                                  float(np.linalg.norm(linear[:, 0])))
+                if source["kind"] == "house" and details.get("footprint"):
+                    details = placement.house_pose(details, np.asarray(part["matrix"]).reshape(3, 4))
+                entry["details"].append(details)
                 tile = int(np.floor(at[0] / 256)), int(np.floor(-at[2] / 256))
                 for i, first, count in source["faces"]:
                     info = scan["meshes"][i]
