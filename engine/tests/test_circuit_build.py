@@ -70,6 +70,7 @@ class CircuitBuildTest(unittest.TestCase):
             anchor, log = self.build_anchor(line=None)
         route.assert_called_once_with([(lat, generator.wrap_lon(lon)) for lat, lon in PINS])
         self.assertEqual(anchor["kind"], "circuit")
+        self.assertEqual(anchor["aid"], generator.build_tiles.AID)
         self.assertEqual(anchor["route"][0], anchor["route"][-1])
         self.assertEqual(anchor["line"], [list(p) for p in COORDS])
         self.assertEqual(anchor["timing"]["start_m"], 0.0)
@@ -124,7 +125,7 @@ class CircuitBuildTest(unittest.TestCase):
 
     def test_circuit_is_not_point_to_point(self):
         anchor = {"kind": "circuit", "route": [[0., 0.], [0., 100.], [50., 50.], [0., 0.]], "lat": 46.65, "lon": 14.62,
-                  "tiles": [[0, 0]], "points": PINS, "width": 120, "length_m": 242.0,
+                  "aid": generator.build_tiles.AID, "tiles": [[0, 0]], "points": PINS, "width": 120, "length_m": 242.0,
                   "timing": {"start_m": 0.0, "twice": SAVED_TIMING["twice"]}}
         self.anchor.parent.mkdir(parents=True)
         self.anchor.write_text(json.dumps(anchor), encoding="utf-8")
@@ -396,7 +397,11 @@ class CircuitBuildTest(unittest.TestCase):
         stage = {"approach": [[-100, 40], [-44, 40]], "gate_approach_count": 1, "start_m": 0., "finish_m": 350.}
         xy = np.array([[0., 40.], [300., 40.], [400., 40.]])
         original = {"points": PINS, "width": 120, "length_m": 300., "lat": PINS[0][0], "lon": PINS[0][1],
-                    "tiles": [[0, 0]], "timing": stage}
+                    "tiles": [[0, 0]], "rules": {"country": "AT"}, "timing": stage}
+        # A retained stage with only its coordinates still uses the generator's tile filenames.
+        self.anchor.parent.mkdir(parents=True)
+        signs = self.anchor.parent / f"signs_{generator.build_tiles.AID}_0_0.json"
+        signs.write_text(json.dumps({"towns": {"places": [[4, 7, "village", "Igls"]]}}), encoding="utf-8")
         report = self.installed / "data"  # Track Debug copies both files from here verbatim.
         report.mkdir(parents=True)
 
@@ -414,6 +419,8 @@ class CircuitBuildTest(unittest.TestCase):
               mock.patch.object(generator.fastlane, "regenerate")):
             generator._finish("test", "Test", self.work, original, xy, PINS, [], (0, 0, 0), 0,
                               lambda msg: None, mock.Mock(), False, None)
+        settlements = json.loads((report / "map2lap_settlements.json").read_bytes())
+        self.assertEqual(settlements["places"], [[4, -7, "village", "Igls"]])
         with (mock.patch.object(sys, "argv", ["from_debug.py", str(report), "--upto", "obj"]),
               mock.patch.object(from_debug, "differences", return_value=[]),
               mock.patch.object(generator, "build", return_value={"work": str(self.work)}) as build,

@@ -517,6 +517,10 @@ class MapData:
     def settlements(self, key, kind="demand"):
         """[(lon, lat, place, name)] of the OpenStreetMap places in map cell key (settlements.py); none when the
         source fails (no town signs there)."""
+        return self.settlements_area(key.bounds(), kind)
+
+    def settlements_area(self, bounds, kind="demand"):
+        """Named OSM places in one geographic rectangle (west, south, east, north)."""
         import osmtags
         import settlements
         if self.fetcher is None:
@@ -525,11 +529,11 @@ class MapData:
             with self._lock:
                 if getattr(self, "_settlements", None) is None:
                     self._settlements = settlements.Settlements(self.raw_dir, self.fetcher)
-            return self._settlements.area(key.bounds(), kind)
+            return self._settlements.area(bounds, kind)
         except osmtags.Unreachable:     # (the build said so at its start: osmtags.blocked)
             return []
         except Exception as e:          # optional scenery
-            _warn_once("settlements", e, "mapdata: places of %s: %s: %s", key, type(e).__name__, e)
+            _warn_once("settlements", e, "mapdata: places of %s: %s: %s", bounds, type(e).__name__, e)
             return []
 
     @staticmethod

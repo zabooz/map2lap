@@ -53,6 +53,9 @@ def write_tile(out_dir, vfs_dir, aid, tx, ty, meshes):
     for kind, mesh in zip(KINDS, meshes):
         if mesh is None:
             continue
+        if isinstance(mesh, townsigns.TownModels):
+            data[kind] = {'models': mesh.models, 'places': mesh.places}
+            continue
         name = shape_files(aid, tx, ty)[kind]
         roadmesh.write(os.path.join(out_dir, name), mesh)
         if getattr(mesh, 'starts', None):
@@ -89,7 +92,7 @@ def build_tile(md, frame, aid, tx, ty, elev, out_dir, vfs_dir, urban=None, width
                 pts = np.column_stack(frame.geodetic_to_enu(ring[:, 1], ring[:, 0], 0.))
                 decks.append({'deck': True, 'n': pts, 'w': spec.width})
     speeds = _speeds(frame, tx, ty, elev, context, decks, left_hand, mph, speedsigns.style(country, us))
-    towns = _towns(frame, tx, ty, elev, context, md, decks, left_hand)
+    towns = _towns(frame, tx, ty, elev, context, md, decks, left_hand, country)
     if not (WORLD or us):
         return write_tile(out_dir, vfs_dir, aid, tx, ty, (None, None, None, speeds, towns))  # (not the US: no guide signs)
     exits, miles = highwaysigns.build_tile(md, frame, tx, ty, elev, decks, left_hand, mph, urban, widths)
@@ -113,11 +116,11 @@ def _speeds(frame, tx, ty, elev, context, decks, left_hand, mph, face):
         return None
 
 
-def _towns(frame, tx, ty, elev, context, md, decks, left_hand):
+def _towns(frame, tx, ty, elev, context, md, decks, left_hand, country=None):
     """townsigns.build_tile, or None: optional scenery never stops the other signs."""
     global _warned_towns
     try:
-        return townsigns.build_tile(frame, tx, ty, elev, context, md, decks, left_hand)
+        return townsigns.build_tile(frame, tx, ty, elev, context, md, decks, left_hand, country)
     except Exception as error:
         now = time.monotonic()
         if now - _warned_towns >= 60.:

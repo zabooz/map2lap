@@ -101,6 +101,7 @@ class RoundaboutTraffic(unittest.TestCase):
         rs.append(("entry", entry, np.array([(18, 0, 0), (120, 0, 0)], float), None))
         props = furniture.junction_props(rs, (-150, -150, 150, 150))
         self.assertEqual([r[0] for r in props], [furniture.G_YIELD])
+        self.assertEqual(props[0][6], 2.4)
 
 
 class NarrowAndCurvedStreets(unittest.TestCase):

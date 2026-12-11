@@ -18,6 +18,15 @@ URL = osmtags.URL
 
 
 class VersionTest(unittest.TestCase):
+    def test_offline_editor_can_open_an_older_settlement_pin_without_marking_it_unreachable(self):
+        with tempfile.TemporaryDirectory() as folder:
+            pin = Path(folder, "settlements", "pinned")
+            pin.parent.mkdir()
+            pin.write_text('"yesterday"\n12345\n0\n')
+            reader = osmtags.OsmTags(folder, netfetch.Fetcher(offline=True), sub="settlements")
+            self.assertEqual(reader.version()[0], '"yesterday"')
+            self.assertFalse((pin.parent / "unreachable").exists())
+
     def test_independent_readers_can_publish_the_same_version_together(self):
         for sub in ('pois', 'osmtags', 'settlements'):
             with self.subTest(layer=sub), tempfile.TemporaryDirectory() as folder:

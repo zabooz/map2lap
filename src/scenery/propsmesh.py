@@ -13,16 +13,14 @@ out. (The module isn't called "furniture": the BeamNG.Earth server already has o
 """
 import math
 import os
-import sys
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from app import paths
+from scenery import trafficsigns
 
-# Library previews import scenery without the generator's engine bootstrap.
-if paths.ENGINE not in sys.path:
-    sys.path.insert(0, paths.ENGINE)
+paths.include_engine()
 import poleprofile  # noqa: E402
 
 ATLAS = 5
@@ -427,7 +425,16 @@ def sort_of(group):
     return "substation" if group in SUBSTATION else group
 
 
-def build(groups, rows, marks=None):
+def square_sign(solid, deco, x, y, z, yaw, h, cell):
+    """Append a pole and a square plate with the given atlas cell on both faces."""
+    solid.box(x, y, z - 0.3, 0.07, 0.07, h + 0.3, yaw, METAL)
+    c, s, w = math.cos(yaw), math.sin(yaw), 0.36
+    def point(dx, dz):
+        return x + dx * c, y + dx * s, z + h - 0.35 + dz
+    deco.quad(point(-w, -w), point(w, -w), point(w, w), point(-w, w), cell, back=cell)
+
+
+def build(groups, rows, marks=None, *, country=None, left_hand=False):
     """(collision mesh, visible mesh without collision, the street lamps' glass, street tree rows [x, y, z, yaw, h, rank]). marks: a
     list that gets per row (its number, the vertices so far of the first mesh, of the second, of the glass)."""
     solid, deco, glass, street_trees = Builder(), Builder(), Builder(), []
@@ -460,12 +467,11 @@ def build(groups, rows, marks=None):
         elif g == "polelamp":                               # lamp on a pole (without its own pole)
             deco.box(x, y, z - 0.25, 0.6, 0.3, 0.25, yaw, LAMP)
             glass.box(x, y, z - 0.3, 0.45, 0.2, 0.06, yaw, YELLOW)
-        elif g in SPEED or g in ("stop", "giveway"):        # post and double-sided sign on top
-            k = SPEED.get(g, STOP if g == "stop" else GIVEWAY)
-            solid.box(x, y, z - 0.3, 0.07, 0.07, h + 0.3, yaw, METAL)
-            c, s, w = math.cos(yaw), math.sin(yaw), 0.36
-            p = lambda dx, dz: (x + dx * c, y + dx * s, z + h - 0.35 + dz)         # noqa: E731
-            deco.quad(p(-w, -w), p(w, -w), p(w, w), p(-w, w), k, back=k)
+        elif g in trafficsigns.MODELS:
+            # Junction yaw points to the approach's kerb, which swaps sides in left-hand traffic.
+            trafficsigns.place(trafficsigns.asset(g, country), solid, deco, x, y, z, yaw + math.pi if left_hand else yaw, h)
+        elif g in SPEED or g == "stop":
+            square_sign(solid, deco, x, y, z, yaw, h, SPEED.get(g, STOP))
         elif g == "signal":                                 # traffic light on a post, head on both faces
             solid.box(x, y, z - 0.3, 0.14, 0.14, 3.9, yaw, METAL)
             _signal_head(deco, x, y, z + 2.6, yaw)

@@ -199,7 +199,8 @@ class OsmTags:
                 with open(pin) as f:
                     etag, size, when = f.read().split("\n")[:3]
                     size, when = int(size), float(when)
-                if time.time() - when > VERSION_TTL_S:
+                # An offline reader can still use the pinned file's cached ranges after its next refresh date.
+                if time.time() - when > VERSION_TTL_S and getattr(self.fetcher, "offline_flag", False) is not True:
                     etag = None
             except (OSError, ValueError):
                 etag = None

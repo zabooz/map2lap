@@ -39,6 +39,7 @@ import overture             # noqa: E402
 import overturebuild        # noqa: E402
 import plancache            # noqa: E402
 import revisit              # noqa: E402
+import townsigns            # noqa: E402
 
 OSRM = "https://router.project-osrm.org/route/v1/driving/"
 NOMINATIM = "https://nominatim.openstreetmap.org/"
@@ -816,6 +817,8 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
                                       trees=trees, ground_colour_credit=dryness.SOURCE.attribution
                                       if anc.get("ground_quality", "sd") == "sd" and
                                       os.path.isfile(os.path.join(tiles_dir, "dryness.npz")) else "")
+        aid = anc.get("aid", build_tiles.AID)
+        townsigns.install_places(tiles_dir, aid, tiles, root, anc.get("rules", {}).get("country"))
         # For the debug app: the route in AC coordinates (x east, z = -north). Areas remove the previous route, if any.
         route_txt = os.path.join(root, "data", "map2lap_route.txt")
         for old in (route_txt, os.path.join(root, "data", "ac_export_route.txt")):     # (the second: older builds)

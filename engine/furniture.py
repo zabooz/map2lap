@@ -275,6 +275,8 @@ def wire_mesh(lines, origin, starts=None):
 MAJOR = {"primary", "secondary", "tertiary", "trunk"}
 MINOR = {"residential", "unclassified", "living_street"}
 G_SIGNAL, G_STOP, G_YIELD = "signal", "stop", "giveway"
+# Top height above the kerb in metres. The give-way plate sits lower on its roadside post.
+JUNCTION_PROP_HEIGHT = {G_SIGNAL: 9.4, G_STOP: 3.0, G_YIELD: 2.4}
 JUNCTION_SNAP_M = 1.0       # road ends this close are one junction
 
 
@@ -490,7 +492,7 @@ def junction_props(roads, box, curb_h=0.15, left_hand=False, decks=(), signals=N
             if q is None or not (x0 - 20 <= q[0] < x1 + 20 and y0 - 20 <= q[1] < y1 + 20):
                 continue
             rows.append([what, round(float(q[0]), 2), round(float(q[1]), 2), round(float(c[2] + curb_h), 2),
-                         round(_yaw(right[0], right[1]), 1), 1.0, 9.4 if what == G_SIGNAL else 3.0, 0.0])
+                         round(_yaw(right[0], right[1]), 1), 1.0, JUNCTION_PROP_HEIGHT[what], 0.0])
     return rows
 
 

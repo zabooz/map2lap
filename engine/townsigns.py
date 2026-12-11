@@ -6,10 +6,16 @@ Where: along every road a town sign stands on (speedsigns.RANK residential to tr
 stretches with buildings beside them (the map's footprints: the land cover's built-up class misses most villages,
 whose houses stand in gardens), long enough to be a place, their gaps closed, entered from open country. The name: the OpenStreetMap place (settlements.py: city, town, village, hamlet)
 nearest that run within the place's reach. A run with no place near (an industrial estate, a lone petrol station)
-gets no sign; nor a name the lettering can't write (another script: no stray letters).
+gets no sign. Austria uses its Blender Ortstafel with the original place name; the procedural fallback omits
+names outside the guide signs' glyph set.
 
 Built in the sign tiles (signstream.py, field "towns"), render-only like the speed signs.
 """
+from dataclasses import dataclass
+import json
+import math
+from pathlib import Path
+
 import numpy as np
 
 import buildings
@@ -33,6 +39,7 @@ OPEN, BUILT, DEAD = "open", "built", "dead"     # beyond a road's end: open land
 REACH_M = {"city": 6000.0, "town": 2500.0, "village": 1200.0, "hamlet": 500.0}
 RANKS = (1, 6)          # speedsigns.RANK of the roads with town signs: residential to trunk
 SIDE_M = 1.5            # m from the carriageway's edge to the posts
+AT_HALF_WIDTH = .75     # half the Austrian plate: closer run entries can put two signs on the same support line
 MARGIN_M = 50.0         # m round a tile: the roads whose runs may put a sign in it
 # the plate (m): its height for one and two lines of name, its width round the name within PLATE_W, the capitals
 PLATE_H = (0.65, 0.95)
@@ -124,9 +131,10 @@ def _samples(pts):
     return np.column_stack([x, y]), s / cum[-1], d
 
 
-def place(frame, box, context, md, left_hand=False):
+def place(frame, box, context, md, left_hand=False, mapped_names=False, centres=None):
     """The town signs of box (x0, y0, x1, y1): [(x, y, travel x, travel y, half width, name lines)], the post's
-    middle on the road's right (left_hand: left) of the traffic entering the place."""
+    middle on the road's right (left_hand: left) of the traffic entering the place. mapped_names keeps original
+    OSM names instead of guide-sign glyphs; centres, when supplied, collects the places already read."""
     if md is None or not hasattr(md, "settlements"):
         return []
     x0, y0, x1, y1 = box
@@ -185,8 +193,10 @@ def place(frame, box, context, md, left_hand=False):
                 continue                                # (on a bridge or in a tunnel)
             if places is None:
                 places = _places(frame, box, md)
+                if centres is not None:
+                    centres.extend(places)
             name = nearest_place(pts[run[0]:run[1] + 1], places)
-            lines_ = sign_lines(name)
+            lines_ = name if mapped_names else sign_lines(name)
             if not lines_:
                 continue
             t = dirs[i] * sense
@@ -241,6 +251,27 @@ def _places(frame, box, md):
     ll = np.asarray([(g[0], g[1]) for g in got], np.float64)
     e, n, _ = frame.geodetic_to_enu(ll[:, 1], ll[:, 0], np.zeros(len(ll)))
     return [(float(a), float(b), g[2], g[3]) for a, b, g in zip(np.ravel(e), np.ravel(n), got)]
+
+
+def install_places(tiles_dir, aid, tiles, track, country):
+    """Keep the AT build's already-read OSM centres in portable AC horizontal coordinates for Editor placement."""
+    dest = Path(track, "data/map2lap_settlements.json")
+    if country != "AT":
+        dest.unlink(missing_ok=True)
+        return
+    places = set()
+    for tx, ty in tiles:
+        path = Path(tiles_dir, f"signs_{aid}_{tx}_{ty}.json")
+        try:
+            with path.open(encoding="utf-8") as stream:
+                towns = json.load(stream).get("towns", {})
+            places.update((round(east, 2), round(-north, 2), kind, name) for east, north, kind, name in towns.get("places", ()))
+        except (FileNotFoundError, ValueError):
+            continue
+    temp = dest.with_suffix(".json.tmp")
+    temp.write_text(json.dumps({"version": 1, "places": sorted(places)}, ensure_ascii=False, separators=(",", ":")),
+                    encoding="utf-8")
+    temp.replace(dest)
 
 
 class _Mesh:
@@ -332,22 +363,46 @@ def sign_mesh(m, data, x, y, z, tx, ty, lines, left_hand=False):
             m.quad([(*(a + rr * px), zm + pz) for px, pz in p], [(0, 0)] * 4, RED)
 
 
-def build_tile(frame, tx, ty, elev, context, md, decks=(), left_hand=False):
-    """The mesh (signstream.write_tile's) of road tile (tx, ty)'s town signs, or None (none)."""
+@dataclass
+class TownModels:
+    models: list
+    places: list
+
+
+def build_tile(frame, tx, ty, elev, context, md, decks=(), left_hand=False, country=None):
+    """Austrian model placements or the regional fallback mesh for road tile (tx, ty)."""
     box = roads.tile_bbox(tx, ty)
-    signs = place(frame, box, context, md, left_hand)
+    austrian = country == "AT"
+    centres = []
+    area = np.asarray(box) + np.array([-1, -1, 1, 1]) * AT_HALF_WIDTH if austrian else box
+    signs = place(frame, area, context, md, left_hand, mapped_names=austrian, centres=centres if austrian else None)
     posts = []
-    for x, y, tx_, ty_, half, lines in signs:
+    neighbours = []
+    for x, y, tx_, ty_, half, lines in sorted(signs) if austrian else signs:
         right = np.array([ty_, -tx_]) if not left_hand else np.array([-ty_, tx_])
         p = np.array([x, y]) + right * (half + SIDE_M)
-        if not exitsigns._on_deck(p, decks, 1.5):
-            posts.append((p, tx_, ty_, lines))
+        if exitsigns._on_deck(p, decks, 1.5):
+            continue
+        if austrian:
+            # Two overlapping source roads at one threshold can produce the same sign a few cm apart.
+            # The same ordered halo on either side of a tile edge elects one owner. Distinct approaches stay separate.
+            if any(lines == name and tx_ * dx + ty_ * dy > .97 and np.linalg.norm(p - q) < AT_HALF_WIDTH
+                   for q, dx, dy, name in neighbours):
+                continue
+            neighbours.append((p, tx_, ty_, lines))
+            if not (box[0] <= x < box[2] and box[1] <= y < box[3]):
+                continue
+        posts.append((p, tx_, ty_, lines))
     if not posts:
-        return None
+        return TownModels([], centres) if centres else None
     pts = np.asarray([p for p, _, _, _ in posts])
     la, lo, _ = frame.enu_to_geodetic(pts[:, 0], pts[:, 1], np.zeros(len(pts)))
     h = np.asarray(elev(la, lo), np.float64).ravel()
     z = np.asarray(frame.geodetic_to_enu(la, lo, h)[2], np.float64).ravel()
+    if austrian:
+        # The GLB entrance faces +Z in AC (south). Turn it toward the arriving traffic.
+        return TownModels([[float(p[0]), float(p[1]), float(zz), math.degrees(math.atan2(-dx, dy)), name]
+                           for (p, dx, dy, name), zz in zip(posts, z)], centres)
     m = _Mesh((box[0], box[1], 0.0))
     data = exitsigns.lettering()
     starts = []

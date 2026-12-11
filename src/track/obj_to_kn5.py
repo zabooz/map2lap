@@ -79,7 +79,7 @@ VIEW = (
     ("nocol_information", 400.0, 1),         # visitor signs and trail wayfinding
     ("1WALL_cars", 300.0, 1),                   # parked cars (cars.py)
     ("1WALL_fuel", 800.0, 1), ("nocol_fuel", 400.0, 1),     # gas stations (propsmesh.fuel)
-    ("nocol_signs", 600.0, 1),                  # road signs (make_obj: BeamNG.Earth's sign tiles)
+    ("nocol_signs", 600.0, 1), ("1WALL_signs", 600.0, 1),  # road signs and their posts share the view distance
     ("1WALL_gate", 3000.0, 1), ("nocol_gate_band", 1500.0, 0), ("nocol_gate", 3000.0, 1),     # start/finish (gates.py)
     ("1WALL_pylon", 2500.0, 1), ("nocol_pylon", 2500.0, 1),     # high-voltage pylons (30 m high)
     ("1WALL_tower", 2500.0, 1),                 # silos, tanks, masts (leisure.py)

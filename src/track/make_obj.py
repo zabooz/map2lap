@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from app import system
+from app import placement, system
 from app.paths import ENGINE, ROOT, SRC
 sys.path.insert(0, ENGINE)
 if SRC not in sys.path:         # (after the chdir Python would no longer find our packages through "")
@@ -33,7 +33,7 @@ import medians              # noqa: E402
 import parking              # noqa: E402
 import roads as roadsmod    # noqa: E402
 import vegetation           # noqa: E402
-from scenery import bushes, dryness, facades, fences, ground, groundcover, informationsigns, leisure, propsmesh, roadtex, rocks, seating, trees, water  # noqa: E402
+from scenery import bushes, dryness, facades, fences, ground, groundcover, informationsigns, leisure, propsmesh, roadtex, rocks, seating, townsignasset, trees, water  # noqa: E402
 from track import buildscenery, editorinfo, objectlist, parallel  # noqa: E402
 
 TILES = os.path.join(ROOT, "out", "tiles")
@@ -991,17 +991,42 @@ def _write_roadside_props(obj, tile, sites, surface, road, buildings, wet, road_
         number = obj.listed.new("street furniture", *pivot, sort=site.sort, details={"asset": key, "osm": site.source})
         group = "information" if site.tags is not None else "seating"
         for material, p, uv, faces, normals in meshes:
-            groups.setdefault((group, material), []).append((p, uv, faces, normals, number))
+            groups.setdefault(("nocol", group, material), []).append((p, uv, faces, normals, number))
+    return _write_owned_props(obj, tile, groups), printed
+
+
+def _write_town_models(obj, tile, sites):
+    """Write Austrian Blender signs at mapped poses, keeping the anchor, text and heading with every owner."""
+    groups, printed = {}, {}
+    for x, y, z, turn, name in sites:
+        try:
+            name = townsignasset.normalize_name(name)
+        except ValueError:
+            continue  # An invalid map label cannot prevent the other names on this tile from being printed.
+        parts, artwork = townsignasset.printed_parts(name)
+        printed.update(artwork)
+        details = {"asset": townsignasset.KEY, "town_name": name, "turn": turn}
+        number = obj.listed.new("town sign", x, y, z, sort="towns", details=details)
+        # Local AC (east, up, south) through the Editor's exact heading into the OBJ writer's ENU.
+        rotate = placement.turning(turn).T[:, [0, 2, 1]] * [1, -1, 1]
+        for material, solid, p, uv, faces, normals in parts:
+            key = ("1WALL" if solid else "nocol", "signs", material)
+            groups.setdefault(key, []).append((p @ rotate + [x, y, z], uv, faces, normals @ rotate, number))
+    return _write_owned_props(obj, tile, groups).get("signs", 0), printed
+
+
+def _write_owned_props(obj, tile, groups):
+    """Batch each physics prefix and material into one tile mesh, preserving per-face object ownership."""
     counts = {}
-    for (group, material), parts in groups.items():
+    for (prefix, group, material), parts in groups.items():
         points, uvs, faces, normals, numbers = zip(*parts)
         offsets = np.cumsum([0, *(len(p) for p in points[:-1])])
         indices = np.concatenate([t + offset for t, offset in zip(faces, offsets)])
         owners = np.repeat(numbers, [len(t) for t in faces])
-        obj.add(f"nocol_{group}_{material}_{tile}", material, np.concatenate(points), np.concatenate(uvs),
+        obj.add(f"{prefix}_{group}_{material}_{tile}", material, np.concatenate(points), np.concatenate(uvs),
                 indices, np.concatenate(normals), owners=owners)
         counts[group] = counts.get(group, 0) + len(indices)
-    return counts, printed
+    return counts
 
 
 def _scenery_tile(tx, ty, part_path):
@@ -1136,8 +1161,10 @@ def _scenery_tile(tx, ty, part_path):
     if data.get("props"):
         try:
             marks = []
+            rules = anc.get("rules", {})
             solid, deco, glass, street_trees = propsmesh.build(
-                data["props"]["groups"], data["props"]["items"], marks)
+                data["props"]["groups"], data["props"]["items"], marks,
+                country=rules.get("country"), left_hand=rules.get("left_hand", False))
             of_solid, of_deco, of_glass = _props_listed(obj.listed, data["props"]["groups"], data["props"]["items"], marks, solid, deco, glass, houses)
             for name, material, mesh, vertex in ((f"1WALL_props_{tx}_{ty}", "props", solid, of_solid), (f"nocol_props_{tx}_{ty}", "props", deco, of_deco),
                                                  (f"nocol_props_glass_{tx}_{ty}", "lamp_glass", glass, of_glass)):
@@ -1170,6 +1197,7 @@ def _scenery_tile(tx, ty, part_path):
                     tris["guardrail"] = tris.get("guardrail", 0) + len(mesh[2])
         except Exception as e:
             log(f"Guard rails, tile {tx},{ty}: {type(e).__name__}: {e}")
+    printed = {}
     signs_json = os.path.join(tiles_dir, f"signs_{anc['aid']}_{tx}_{ty}.json")
     if os.path.exists(signs_json):  # road signs (generator._tile_job: blockworker.signs_tile), visual only like in BeamNG
         try:
@@ -1178,6 +1206,10 @@ def _scenery_tile(tx, ty, part_path):
             sgroups = {}
             for kind in SIGN_KINDS:
                 if kind in sdata:
+                    if kind == "towns" and "models" in sdata[kind]:
+                        count, printed = _write_town_models(obj, f"{tx}_{ty}", sdata[kind]["models"])
+                        tris["signs"] = tris.get("signs", 0) + count
+                        continue
                     shape = os.path.join(tiles_dir, os.path.basename(sdata[kind]["shape"]))
                     vertex = None
                     for bname, P, UV, T, C in shape_parts(shape, sdata[kind]["pos"]):
@@ -1238,14 +1270,14 @@ def _scenery_tile(tx, ty, part_path):
     def terrain_faces():
         return parking_points[np.concatenate(list(ggroups.values()))] if ggroups else np.empty((0, 3, 3))
 
-    printed = {}
     if roadside:
         surface = buildscenery.parking_ground(parking_points, ggroups, on_ground)
         paved = parking_points[ggroups.get("1ROAD", np.empty((0, 3), np.int64))][:, :, :2]
         road = [paved, *(volume[0][:, :, :2] for volume in volumes)]
         road.extend(seating.road_triangles(segments, widths) for segments, widths in road_footprints)
-        counts, printed = _write_roadside_props(obj, f"{tx}_{ty}", roadside, surface, road, rings, wet,
+        counts, artwork = _write_roadside_props(obj, f"{tx}_{ty}", roadside, surface, road, rings, wet,
                                                road_footprints, anc.get("rules", {}).get("country"))
+        printed.update(artwork)
         tris.update(counts)
     try:                        # pools, playgrounds, graves, silos, tanks, masts (leisure.py), standing on our ground
         marks = {}
