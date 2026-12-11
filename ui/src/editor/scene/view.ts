@@ -319,6 +319,7 @@ export class TrackView {
   setWeather(options: WeatherOptions) {
     const previous = this.weatherState ?? DEFAULT_WEATHER;
     this.weatherState = {...options};
+    this.modelDraw?.setWinter(effectiveSeason(options) === "winter");
     this.treeFx?.setSeason(effectiveSeason(options));
     this.textures?.setSeason(effectiveSeason(options));
     this.weatherPreview?.set(options);
@@ -971,8 +972,7 @@ export class TrackView {
   /** What Groups and the ghost showed before the draft had it goes once data draws it, or once a later draft no longer has it. */
   private settlePending(data: TrackIndex) {
     const drawn = (id: string) => {
-      const root = this.modelDraw.instance(id);
-      return !!root && (!root.userData.nativeTree || !!this.treeFx.tree(id + "#0"));
+      return !!this.modelDraw.matrix(id) && (!this.modelDraw.isNative(id) || !!this.treeFx.tree(id + "#0"));
     };
     if (this.groupDraw) void this.groupDraw.settle(data.draft ?? 0, new Set(data.models?.map(m => m.id)), drawn)
       .then(() => { this.dirty = true; }).catch(error => this.onViewFailed((error as Error).message));

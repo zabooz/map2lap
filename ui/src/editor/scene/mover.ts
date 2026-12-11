@@ -130,7 +130,7 @@ export class ObjectMover {
   private grab(ids: string[]): Grabbed[] {
     const out: Grabbed[] = [];
     for (const id of ids) {
-      const modelMatrix = this.host.models().instance(id.split("#")[0])?.matrix.clone();
+      const modelMatrix = this.host.models().matrix(id.split("#")[0])?.clone();
       if (modelMatrix) { out.push({id, modelMatrix}); continue; }
       const treeMatrix = this.host.trees().matrix(id);
       if (treeMatrix) { out.push({id, treeMatrix}); continue; }
@@ -183,10 +183,10 @@ export class ObjectMover {
       for (const g of d.grabbed) {
         if (!ids.includes(g.id)) continue;
         if ("modelMatrix" in g) {
-          const root = this.host.models().instance(g.id.split("#")[0]);
-          if (root) {
+          const matrix = this.host.models().matrix(g.id.split("#")[0]);
+          if (matrix) {
             this.host.models().nudge(g.id.split("#")[0], d.pivots.get(g.id)!, transformOf(nudge), g.modelMatrix);
-            g.modelMatrix = root.matrix.clone();
+            g.modelMatrix = matrix.clone();
           }
           continue;
         }

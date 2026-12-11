@@ -13,6 +13,29 @@ test("native TreeFX bindings keep editable selection roots but never draw a seco
   draw.dispose();
 });
 
+test("native plants keep poses and bounds without cloning a GLB hierarchy or raycasting a second canopy", async () => {
+  const shape = new THREE.Group();
+  shape.add(new THREE.Mesh(new THREE.BoxGeometry(2, 4, 2).translate(0, 2, 0), new THREE.MeshBasicMaterial()));
+  let clones = 0;
+  const clone = shape.clone.bind(shape);
+  shape.clone = recursive => { clones++; return clone(recursive); };
+  const assets = {tree: {url: "spruce", native_tree: {file: "native/model.bin"}}};
+  const drawer = new ModelDraw(new THREE.Scene(), async () => shape);
+  const items = Array.from({length: 100}, (_, i) => ({id: String(i), asset: "tree"}));
+  const poses = Object.fromEntries(items.map(({id}, i) => [id, new THREE.Matrix4().makeTranslation(i * 5, 0, 0).toArray()]));
+  await drawer.sync(items, assets, poses);
+  expect(clones).toBe(0);
+  expect(drawer.bounds("1")!.min.toArray()).toEqual([4, 0, -1]);
+  drawer.nudge("1", [5, 0, 0], new THREE.Matrix4().makeTranslation(3, 0, 0));
+  expect(drawer.bounds("1")!.max.toArray()).toEqual([9, 4, 1]);
+  expect(drawer.intersections(new THREE.Raycaster(new THREE.Vector3(8, 2, 4), new THREE.Vector3(0, 0, -1)))).toEqual([]);
+  expect(clones).toBe(0);
+  expect(drawer.stats().shared[0].instances).toBe(100);
+  await drawer.sync([], {}, {});
+  expect(drawer.bounds("1")).toBeNull();
+  drawer.dispose();
+});
+
 test("a placed library lamp glows at night and its light head follows the pose and deletion", async () => {
   const source = new THREE.Group(), material = new THREE.MeshStandardMaterial();
   material.userData.map2lapLamp = true;
@@ -206,8 +229,9 @@ test("a refused new asset leaves the old instance and its resource balance intac
   });
   const identity = new THREE.Matrix4().toArray();
   await draw.sync([{id: "a", asset: "a"}], {a: {url: "0"}}, {a: identity});
-  const kept = draw.instance("a")!, before = balance; allowed = false;
+  const kept = draw.instance("a")!, before = balance, closeCopy = draw.hold("a"); allowed = false;
   await expect(draw.sync([{id: "b", asset: "b"}], {b: {url: "1"}}, {b: identity})).rejects.toThrow("memory limit");
+  closeCopy();
   expect(draw.instance("a")).toBe(kept); expect(draw.instance("b")).toBeUndefined(); expect(balance).toBe(before);
   await draw.sync([], {}, {}); expect(balance).toBe(0);
 });
@@ -230,7 +254,7 @@ test("an old rejected load cannot remove a newer pending request for the same as
   const matrix = {a: new THREE.Matrix4().toArray()}, bindings = [{id: "a", asset: "a"}], assets = {a: {url: "a"}};
   const old = draw.sync(bindings, assets, matrix).catch(error => error);
   draw.dispose(); const current = draw.sync(bindings, assets, matrix);
-  requests[0].reject(new Error("old network failure")); await old;
+  requests[0].reject(new Error("old network failure")); expect(await old).toBeUndefined();
   const retry = draw.sync(bindings, assets, matrix);
   expect(requests).toHaveLength(2);
   const root = new THREE.Group(); root.add(new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial()));
@@ -298,5 +322,50 @@ test("unused GLB accessor vertices never enlarge an instance's selection or dist
   expect(draw.bounds("a")!.max.toArray()).toEqual([2, 2, 0]);
   draw.cull(new THREE.Vector3(1, 1, 0), new Set(), 10);
   expect(draw.instance("a")!.visible).toBe(true);
+  draw.dispose();
+});
+
+test("only parked car materials receive the live winter cover uniform in a shared batch", async () => {
+  const shape = () => {
+    const group = new THREE.Group();
+    group.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
+    return group;
+  };
+  const scene = new THREE.Scene(), draw = new ModelDraw(scene, async () => shape());
+  draw.setWinter(true);
+  await draw.sync([{id: "a", asset: "car"}, {id: "b", asset: "car"}, {id: "c", asset: "prop"}],
+    {car: {url: "car", native_car: true}, prop: {url: "prop"}},
+    {a: new THREE.Matrix4().toArray(), b: new THREE.Matrix4().makeTranslation(3, 0, 0).toArray(), c: new THREE.Matrix4().toArray()});
+  const meshes = scene.children as THREE.InstancedMesh[];
+  expect(meshes.map(m => m.count).sort()).toEqual([1, 2]);
+  const material = meshes.find(m => m.count === 2)!.material as THREE.MeshStandardMaterial;
+  const shader = {uniforms: {}, vertexShader: "#include <common>\n#include <begin_vertex>", fragmentShader: "#include <common>\n#include <metalnessmap_fragment>"};
+  material.onBeforeCompile(shader as never, {} as THREE.WebGLRenderer);
+  const state = (shader.uniforms as {m2lCarWinter: {value: number}}).m2lCarWinter;
+  expect(state.value).toBe(1);
+  draw.setWinter(false);
+  expect(state.value).toBe(0);
+  expect((meshes.find(m => m.count === 1)!.material as THREE.Material).customProgramCacheKey()).not.toBe(material.customProgramCacheKey());
+  draw.dispose();
+});
+
+test("every hay bale variant receives a light winter cover, including the offset upper bale of a stack", async () => {
+  const keys = ["at-round-hay-bale", "at-round-hay-bale-tarp", "at-square-hay-bale", "at-square-hay-bale-stack"];
+  const draw = new ModelDraw(new THREE.Scene(), async () => {
+    const group = new THREE.Group(), material = new THREE.MeshStandardMaterial();
+    group.add(new THREE.Mesh(new THREE.BoxGeometry(), material));
+    const top = new THREE.Mesh(new THREE.BoxGeometry(), material);
+    top.position.set(.023, .91, -.008); group.add(top);
+    return group;
+  });
+  const matrix = new THREE.Matrix4().makeTranslation(3, 0, 0).toArray();
+  await draw.sync(keys.map(asset => ({id: asset, asset})), Object.fromEntries(keys.map(name => [name, {url: name, builtin: {name, source: `assets/hay-bales/${name}.glb`}}])),
+    Object.fromEntries(keys.map(key => [key, matrix])));
+  for (const key of keys) {
+    const [base, top] = draw.instance(key)!.children as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+    expect(base.material.customProgramCacheKey()).toContain("bale");
+    expect(top.material.customProgramCacheKey()).toContain("bale");
+    expect(top.material).not.toBe(base.material);
+  }
   draw.dispose();
 });

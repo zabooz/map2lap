@@ -1,22 +1,26 @@
 import * as THREE from "three";
 import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
 import {modelEnvironment} from "./modelLighting";
+import {bindBaleSnow, bindParkedSnow} from "./parkedSnow";
 import {lampHeads} from "./nightGlow";
 
 interface Binding {id: string; asset: string}
-interface Asset {url: string; material_lighting?: string; material_colours?: string; source_url?: string; native_tree?: {file: string}}
+interface Asset {url: string; builtin?: {source?: string}; native_car?: boolean; material_lighting?: string; material_colours?: string; source_url?: string; native_tree?: {file: string}}
 interface Loaded {root: THREE.Group; bytes: number; geometryCpuBytes: number; geometryGpuBytes: number; textureCpuEstimate: number; textureGpuEstimate: number;
   geometries: Set<THREE.BufferGeometry>; materials: Set<THREE.Material>; textures: Set<THREE.Texture>; center: THREE.Vector3; released?: boolean}
 
 /** Referenced triangles only: unused accessor vertices must not enlarge selection or culling bounds. */
-function modelBounds(root: THREE.Group) {
+function modelBounds(root: THREE.Group, pose?: THREE.Matrix4) {
   const bounds = new THREE.Box3(), point = new THREE.Vector3();
   root.updateMatrixWorld(true);
+  const world = pose && pose.clone().multiply(root.matrixWorld.clone().invert());
+  const transform = new THREE.Matrix4();
   root.traverse(node => {
     if (!(node instanceof THREE.Mesh)) return;
     const position = node.geometry.getAttribute("position"), index = node.geometry.index;
+    const matrix = world ? transform.multiplyMatrices(world, node.matrixWorld) : node.matrixWorld;
     for (let k = 0; k < (index?.count ?? position.count); k++) {
-      point.fromBufferAttribute(position, index ? index.getX(k) : k).applyMatrix4(node.matrixWorld);
+      point.fromBufferAttribute(position, index ? index.getX(k) : k).applyMatrix4(matrix);
       bounds.expandByPoint(point);
     }
   });
@@ -67,6 +71,8 @@ export class ModelDraw {
   private assets = new Map<string, Loaded>();
   private pending = new Map<string, Promise<Loaded>>();
   private instances = new Map<string, {asset: string; root: THREE.Group}>();
+  // TreeFX owns these plants' drawable geometry and picking. Keep just the live pose for editing.
+  private native = new Map<string, {asset: string; matrix: THREE.Matrix4}>();
   private version = 0;
   private wanted = new Set<string>();
   private held = new Map<string, number>();
@@ -80,6 +86,9 @@ export class ModelDraw {
   private batchBytes = 0;
   private dirty = new Set<string>();                    // instances moved, hidden, shown, added or gone since the last flush
   private night = false;
+  private winter = {value: 0};
+
+  setWinter(on: boolean) { this.winter.value = Number(on); }
   private headPositions = new WeakMap<THREE.BufferGeometry, [number, number, number][]>();
 
   /** The same emitting glass as generator lamps; the road light itself is CSP's, shown here by LampCones. */
@@ -132,18 +141,26 @@ export class ModelDraw {
               private report = true,
               private onNativeTransform: (id: string, matrix: THREE.Matrix4) => void = () => {}) {}
 
-  instance(id: string) { return this.instances.get(id)?.root; }
+  /** A regular model's scene, or an on-demand Copy source while a native tree's TreeFX parts are loading. */
+  instance(id: string) {
+    const native = this.native.get(id);
+    if (!native) return this.instances.get(id)?.root;
+    const root = this.assets.get(native.asset)!.root.clone(true);
+    root.matrixAutoUpdate = false; root.matrix.copy(native.matrix); root.matrixWorldNeedsUpdate = true;
+    return root;
+  }
+
+  matrix(id: string) { return this.native.get(id)?.matrix ?? this.instances.get(id)?.root.matrix; }
+  isNative(id: string) { return this.native.has(id); }
 
   /** Native data arrived after a drag preview: the logical root's current pose wins over that older server answer. */
   refreshNative() {
-    for (const [id, {root}] of this.instances) if (root.userData.nativeTree) {
-      delete root.userData.nativePose; this.dirty.add(id);
-    }
+    for (const [id, {matrix}] of this.native) this.onNativeTransform(id + "#0", matrix);
   }
 
   /** Hold a Copy source's shared images even when Revert removes its binding. Release is idempotent. */
   hold(instance: string) {
-    const id = this.instances.get(instance)?.asset;
+    const id = this.native.get(instance)?.asset ?? this.instances.get(instance)?.asset;
     if (!id) return () => {};
     this.held.set(id, (this.held.get(id) ?? 0) + 1);
     let active = true;
@@ -175,13 +192,22 @@ export class ModelDraw {
     }
   }
 
+  /** After a rejected edit the bindings still on screen own their resources, even when a Copy preview releases its hold. */
+  private keepCurrentBindings() {
+    this.wanted = new Set([...this.instances.values(), ...this.native.values()].map(instance => instance.asset));
+    this.dropUnwanted();
+  }
+
   stats() {
-    return {assets: this.assets.size, instances: this.instances.size,
+    const counts = new Map<string, number>();
+    for (const instances of [this.instances, this.native]) for (const {asset} of instances.values())
+      counts.set(asset, (counts.get(asset) ?? 0) + 1);
+    return {assets: this.assets.size, instances: this.instances.size + this.native.size,
       pickingGeometryBytes: 0,
       reservedBytes: this.batchBytes + [...this.assets.values()].reduce((sum, asset) => sum + asset.bytes, 0),
       instanceBufferBytes: this.batchBytes, renderBatches: this.batches.size, blendedParts: [...this.blended.values()].reduce((n, parts) => n + parts.length, 0),
       shared: [...this.assets].map(([id, asset]) => ({asset: id,
-        instances: [...this.instances.values()].filter(instance => instance.asset === id).length,
+        instances: counts.get(id) ?? 0,
         geometryCpuBytes: asset.geometryCpuBytes, geometryGpuBytes: asset.geometryGpuBytes,
         textureCpuEstimate: asset.textureCpuEstimate, textureGpuEstimate: asset.textureGpuEstimate,
         geometries: [...asset.geometries].map(g => g.uuid), materials: [...asset.materials].map(m => m.uuid), textures: [...asset.textures].map(t => t.uuid)}))};
@@ -200,9 +226,10 @@ export class ModelDraw {
 
   /** Exact selection bounds from shared vertices, allocated only for the requested object. */
   bounds(id: string) {
-    const root = this.instance(id);
+    const native = this.native.get(id);
+    if (native) return modelBounds(this.assets.get(native.asset)!.root, native.matrix);
+    const root = this.instances.get(id)?.root;
     if (!root) return null;
-    root.updateMatrixWorld(true);
     return modelBounds(root);
   }
 
@@ -217,7 +244,9 @@ export class ModelDraw {
 
   transforms(matrices: Record<string, number[]>) {
     for (const [id, values] of Object.entries(matrices)) {
-      const root = this.instance(id);
+      const native = this.native.get(id);
+      if (native) { native.matrix.fromArray(values); this.onNativeTransform(id + "#0", native.matrix); continue; }
+      const root = this.instances.get(id)?.root;
       if (root) { root.matrix.fromArray(values); root.matrixWorldNeedsUpdate = true; this.dirty.add(id); }
     }
   }
@@ -227,13 +256,20 @@ export class ModelDraw {
     if (active) return active;
     let pending = this.pending.get(id);
     if (!pending) {
-      pending = this.load(description.url).then(resources).then(asset => {
+      pending = this.load(description.url).then(root => {
+        if (description.builtin?.source?.startsWith("assets/hay-bales/"))
+          bindBaleSnow(root, this.winter);
+        return resources(root);
+      }).then(asset => {
         // Earlier Map2Lap Kenney palette packages predate the explicit matte flag. Their retained provenance
         // selects the same material response without rewriting a saved GLB, draft binding or object pose.
         const matte = description.material_lighting === "matte" || (description.material_lighting === undefined
           && description.material_colours === "srgb" && description.source_url === "https://kenney.nl/assets/nature-kit");
         if (matte) for (const material of asset.materials) if (material instanceof THREE.MeshStandardMaterial) {
           material.userData.map2lap = {...material.userData.map2lap, lighting: "matte"};
+        }
+        if (description.native_car) for (const material of asset.materials) {
+          if (material instanceof THREE.MeshStandardMaterial) bindParkedSnow(material, this.winter);
         }
         if (this.environment) modelEnvironment(asset.materials, this.environment, this.power);
         asset.root.userData.libraryLamp = [...asset.materials].some(m => m.userData.map2lapLamp);
@@ -257,7 +293,8 @@ export class ModelDraw {
     try {
       loaded = new Map(await Promise.all([...ids].map(async id => [id, await this.asset(id, descriptions[id])] as const)));
     } catch (error) {
-      if (version === this.version) { this.wanted = new Set(this.assets.keys()); this.dropUnwanted(); }
+      if (version !== this.version) return;
+      this.keepCurrentBindings();
       throw error;
     }
     if (version !== this.version) return;
@@ -265,6 +302,7 @@ export class ModelDraw {
     const bytes = additions.reduce((sum, [, asset]) => sum + asset.bytes, 0);
     if (bytes > 0 && !this.reserve(bytes)) {
       for (const [id, asset] of additions) { this.pending.delete(id); release(asset); }
+      this.keepCurrentBindings();
       throw new Error("The models exceed the Editor memory limit");
     }
     for (const [id, asset] of additions) { this.assets.set(id, asset); this.pending.delete(id); }
@@ -274,6 +312,7 @@ export class ModelDraw {
       this.instances.delete(id); this.dirty.add(id);
     }
     for (const binding of bindings) {
+      if (descriptions[binding.asset].native_tree) continue;
       let instance = this.instances.get(binding.id);
       if (!instance) {
         const root = loaded.get(binding.asset)!.root.clone(true);
@@ -281,7 +320,6 @@ export class ModelDraw {
         root.traverse(node => { node.receiveShadow = true; node.userData.modelInstance = binding.id; });
         instance = {asset: binding.asset, root}; this.instances.set(binding.id, instance); this.dirty.add(binding.id);
       }
-      instance.root.userData.nativeTree = !!descriptions[binding.asset].native_tree;
       // (an index reload hands every matrix again: only an instance that moved is drawn anew)
       const matrix = new THREE.Matrix4().fromArray(matrices[binding.id]);
       if (!instance.root.matrix.equals(matrix)) { instance.root.matrix.copy(matrix); instance.root.matrixWorldNeedsUpdate = true; this.dirty.add(binding.id); }
@@ -290,12 +328,23 @@ export class ModelDraw {
     catch (error) {
       this.instances = before;
       for (const [id, matrix] of beforeMatrices) { this.instances.get(id)!.root.matrix.copy(matrix); this.instances.get(id)!.root.matrixWorldNeedsUpdate = true; }
-      this.wanted = new Set([...before.values()].map(i => i.asset));
       for (const [id, asset] of additions) { this.assets.delete(id); release(asset); }
       if (bytes) this.reserve(-bytes);
       this.dirty = dirty;
+      this.keepCurrentBindings();
       throw error;
     }
+    const native = new Map<string, {asset: string; matrix: THREE.Matrix4}>();
+    for (const {id, asset} of bindings) if (descriptions[asset].native_tree) {
+      const previous = this.native.get(id);
+      const matrix = new THREE.Matrix4().fromArray(matrices[id]);
+      if (previous?.asset === asset && previous.matrix.equals(matrix)) native.set(id, previous);
+      else {
+        native.set(id, {asset, matrix});
+        this.onNativeTransform(id + "#0", matrix);
+      }
+    }
+    this.native = native;
     this.releaseUnused(); this.dropUnwanted();
     if (this.report) {
       performance.clearMarks("map2lap.models.resources");
@@ -303,13 +352,12 @@ export class ModelDraw {
     }
   }
 
-  visible(id: string, visible: boolean) { const instance = this.instance(id); if (instance && instance.visible !== visible) { instance.visible = visible; this.dirty.add(id); } }
+  visible(id: string, visible: boolean) { const root = this.instances.get(id)?.root; if (root && root.visible !== visible) { root.visible = visible; this.dirty.add(id); } }
 
   /** An instance's parts: each opaque or cutout one under its batch's key (asset, geometry, materials, 256 m cell) with its matrix,
       shrunk to a point where it is hidden, and its shown blended ones as meshes of their own. Pure but for the root's world matrices. */
   private parts(asset: string, root: THREE.Group) {
     const opaque: {key: string; part: THREE.Mesh; matrix: THREE.Matrix4}[] = [], blended: THREE.Mesh[] = [];
-    if (root.userData.nativeTree) return {opaque, blended}; // TreeFxDraw draws its real LODs; this root supplies selection and Copy.
     root.updateMatrixWorld(true);
     const p = new THREE.Vector3().setFromMatrixPosition(root.matrix), cell = `${Math.floor(p.x / 256)},${Math.floor(p.z / 256)}`;
     root.traverse(node => {
@@ -374,15 +422,6 @@ export class ModelDraw {
       else { this.keys.delete(id); this.blended.delete(id); this.slots.delete(id); }
     }
     if (delta < 0) this.reserve(delta);
-    for (const id of this.dirty) {
-      const root = this.instances.get(id)?.root;
-      if (root?.userData.nativeTree) {
-        const previous = root.userData.nativePose as THREE.Matrix4 | undefined;
-        if (!previous?.equals(root.matrix)) {
-          root.userData.nativePose = root.matrix.clone(); this.onNativeTransform(id + "#0", root.matrix);
-        }
-      }
-    }
     this.batchBytes += delta; this.dirty.clear();
   }
 
@@ -408,20 +447,21 @@ export class ModelDraw {
   }
 
   nudge(id: string, pivot: number[], transform: THREE.Matrix4, initial?: THREE.Matrix4) {
-    const root = this.instance(id);
-    if (!root) return;
-    if (initial) root.matrix.copy(initial);
-    root.matrix.premultiply(new THREE.Matrix4().makeTranslation(-pivot[0], -pivot[1], -pivot[2]))
+    const matrix = this.matrix(id);
+    if (!matrix) return;
+    if (initial) matrix.copy(initial);
+    matrix.premultiply(new THREE.Matrix4().makeTranslation(-pivot[0], -pivot[1], -pivot[2]))
       .premultiply(transform).premultiply(new THREE.Matrix4().makeTranslation(...pivot as [number, number, number]));
-    root.matrixWorldNeedsUpdate = true;
-    this.dirty.add(id);
+    const root = this.instances.get(id)?.root;
+    if (root) { root.matrixWorldNeedsUpdate = true; this.dirty.add(id); }
+    else this.onNativeTransform(id + "#0", matrix);
   }
 
   dispose() {
     this.version++;
     this.wanted.clear();
     for (const instance of this.instances.values()) this.scene.remove(instance.root);
-    this.instances.clear();
+    this.instances.clear(); this.native.clear();
     for (const batch of this.batches.values()) { this.scene.remove(batch); batch.dispose(); }
     for (const parts of this.blended.values()) for (const mesh of parts) this.scene.remove(mesh);
     this.batches.clear(); this.blended.clear(); this.members.clear(); this.keys.clear(); this.slots.clear(); this.dirty.clear();

@@ -35,7 +35,7 @@ export interface TreeFxTrees {
 export interface TreeFxModel {
   height: number;
   width: number;
-  seasonal?: {deciduous: boolean; species: string; season: string};
+  seasonal?: {deciduous: boolean; species: string; season: string; winter_map?: string};
   lods: {distance: number; parts: {diffuse: string | null; normal_map: string | null; indices: number[]; pos: number[]; normals: number[]; uv: number[]}[]}[];
 }
 
@@ -47,7 +47,9 @@ export interface TreeFxSource {
 }
 
 interface Part {geometry: THREE.BufferGeometry; material: THREE.Material}
-interface Model {lods: {distance: number; parts: Part[]}[]; bytes: number; height: number; width: number}
+interface SeasonalMap {material: THREE.MeshLambertMaterial; summer: THREE.Texture; winter: THREE.Texture}
+interface Model {lods: {distance: number; parts: Part[]}[]; bytes: number; height: number; width: number;
+  seasonalMaps: SeasonalMap[]; textures: THREE.Texture[]}
 interface Batch {key: string; cell: string; model: string; members: string[]; meshes: THREE.InstancedMesh[]; lod: number}
 interface Cell {centre: THREE.Vector3; radius: number; batches: Set<Batch>}
 
@@ -101,7 +103,15 @@ const MATRIX_BYTES = 16 * 4 * 2;        // (a slot's matrix, on the CPU and uplo
 export class TreeFxDraw {
   private season = {value: 1};
 
-  setSeason(season: Season) { this.season.value = seasonNumber(season); }
+  setSeason(season: Season) {
+    this.season.value = seasonNumber(season);
+    for (const model of this.models.values()) this.updateSeasonalMaps(model);
+  }
+
+  private updateSeasonalMaps(model: Model) {
+    for (const {material, summer, winter} of model.seasonalMaps)
+      material.map = this.season.value === 3 ? winter : summer;
+  }
   private trees = new Map<string, TreeFxTree>();
   private models = new Map<string, Model>();
   private batches = new Map<string, Batch>();
@@ -163,6 +173,7 @@ export class TreeFxDraw {
       if (this.models.has(name)) { this.drop(model); continue; }
       if (!this.reserve(model.bytes)) { this.drop(model); throw new Error("The 3D trees exceed the Editor memory limit"); }
       this.models.set(name, model);
+      this.updateSeasonalMaps(model);
     }
     return true;
   }
@@ -190,11 +201,13 @@ export class TreeFxDraw {
     const data = await this.source.model(name), images = new Map<string, Promise<THREE.Texture>>();
     const image = (file: string) => { if (!images.has(file)) images.set(file, this.source.texture(name, file)); return images.get(file)!; };
     const materials = new Map<string, Promise<THREE.Material>>();
+    const seasonalMaps: SeasonalMap[] = [];
     const material = (file: string | null) => {
       if (!materials.has(file ?? "")) materials.set(file ?? "", (file ? image(file) : Promise.resolve(null))
-        .then(map => {
+        .then(async map => {
           const m = new THREE.MeshLambertMaterial({map, alphaTest: ALPHA_REF, side: THREE.DoubleSide});
-          if (data.seasonal) bindSeason(m, this.season, true, data.seasonal.deciduous, ["birch", "larch"].includes(data.seasonal.species));
+          if (map && data.seasonal?.winter_map) seasonalMaps.push({material: m, summer: map, winter: await image(data.seasonal.winter_map)});
+          else if (data.seasonal) bindSeason(m, this.season, true, data.seasonal.deciduous, ["birch", "larch"].includes(data.seasonal.species));
           return m;
         }));
       return materials.get(file ?? "")!;
@@ -204,22 +217,22 @@ export class TreeFxDraw {
       bytes += 4 * (part.pos.length + part.normals.length + part.uv.length) + 2 * part.indices.length;
       return {geometry: geometryOf(part), material: await material(part.diffuse)};
     }))})));
-    for (const texture of await Promise.all(images.values())) {
+    const textures = await Promise.all(images.values());
+    for (const texture of textures) {
       const im = texture.image as {width?: number; height?: number} | undefined;
       bytes += Math.ceil((im?.width ?? 0) * (im?.height ?? 0) * 4 * 4 / 3);
     }
-    return {lods, bytes, height: data.height, width: data.width};
+    return {lods, bytes, height: data.height, width: data.width, textures, seasonalMaps};
   }
 
   private drop(model: Model) {
     const materials = new Set<THREE.Material>();
     for (const lod of model.lods) for (const part of lod.parts) { part.geometry.dispose(); materials.add(part.material); }
-    for (const material of materials) {
-      const map = (material as THREE.MeshLambertMaterial).map;
-      map?.dispose();
-      if (typeof ImageBitmap !== "undefined" && map?.image instanceof ImageBitmap) map.image.close();     // (its pixels go now, not with the page)
-      material.dispose();
+    for (const map of model.textures) {
+      map.dispose();
+      if (typeof ImageBitmap !== "undefined" && map.image instanceof ImageBitmap) map.image.close();
     }
+    for (const material of materials) material.dispose();
   }
 
   /** A tree into the members of its batch, which is made when it is the first. */

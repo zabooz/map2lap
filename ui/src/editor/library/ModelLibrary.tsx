@@ -5,7 +5,7 @@ import {ImportModel} from "./ImportModel";
 import {LibraryBrowser, LibraryCard, LibraryCards, LibraryNotice, LibraryPages, LibraryPrimary, LibrarySelection} from "./LibraryBrowser";
 import {ModelThumbnail} from "./ModelThumbnail";
 import {ModelPreview} from "./ModelPreview";
-import {ModelDetails, modelName} from "./ModelDetails";
+import {ModelDetails, modelName, modelStorage} from "./ModelDetails";
 import type {TrackCost} from "./ModelCost";
 import styles from "./ModelLibrary.module.css";
 
@@ -75,7 +75,7 @@ Objects already placed in tracks are kept.`)) return;
       </>}
       browser={fault ? <p role="alert">{fault}</p> : !result ? <p role="status">Loading objects…</p>
         : !result.items.length ? <p className="muted">{query || category ? "No matching objects." : "Import GLB, FBX or OBJ. Include companion textures and MTL files in a ZIP with one model."}</p>
-        : <LibraryCards>{result.items.map(model => <LibraryCard key={model.id} label={modelName(model)} selected={selected?.id === model.id}
+        : <LibraryCards>{result.items.map(model => <LibraryCard key={model.id} label={modelName(model)} description={modelStorage(model)} selected={selected?.id === model.id}
           disabled={busy} onClick={() => setSelected(model)} thumbnail={<ModelThumbnail id={model.id} name={modelName(model)} enabled={open} />} />)}</LibraryCards>}
       preview={selected ? <LibrarySelection>
         {open ? <ModelPreview key={selected.id} url={`/api/library/models/${selected.id}/original`} />

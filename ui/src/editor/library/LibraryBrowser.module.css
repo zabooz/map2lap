@@ -18,6 +18,7 @@
 .card[aria-pressed=true], .card:hover { border-color: var(--accent); }
 .card img, .card svg { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; margin-bottom: 6px; border-radius: 4px; }
 .card span { display: block; min-height: 2.5em; line-height: 1.25; overflow-wrap: anywhere; }
+.description { margin-top: auto; padding-top: 3px; color: var(--muted); font-size: 11px; }
 .preview { overflow: auto; }
 .selected { display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
 .selected img { width: 100%; aspect-ratio: 1; object-fit: contain; background: var(--raised); border: 1px solid var(--line); border-radius: 7px; }

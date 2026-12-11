@@ -26,6 +26,16 @@ test("unprovided credits stay unknown and source links allow only web URLs", () 
   expect(html).not.toContain('href="javascript:');
 });
 
+test("imported trees and vehicles describe per-placement track geometry", () => {
+  for (const category of ["tree", "vehicle"]) {
+    const model = {id: "imported", name: "Imported model", category, metres_per_unit: 1,
+      anchor: [0, 0, 0], collision: "none" as const};
+    const html = renderToStaticMarkup(<ModelDetails model={model} />);
+    expect(html).toContain("Track KN5");
+    expect(html).toContain("Geometry stored per placement");
+  }
+});
+
 test("parked cars describe shared visuals and the collision hull", () => {
   const model = {id: "car", name: "Parked Zenvo (1A)", category: "vehicle", metres_per_unit: 1,
     anchor: [0, 0, 0], collision: "mesh" as const, native_car: true};

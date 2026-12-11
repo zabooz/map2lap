@@ -20,6 +20,21 @@ function draw(answer = trees(), reserve: (bytes: number) => boolean = () => true
 
 const batches = (scene: THREE.Scene) => scene.children.filter(c => c instanceof THREE.InstancedMesh) as THREE.InstancedMesh[];
 
+test("the painted winter atlas is used in snow and the green atlas returns in summer", async () => {
+  const scene = new THREE.Scene();
+  const summer = new THREE.Texture(), winter = new THREE.Texture();
+  const d = new TreeFxDraw(scene, {trees: async () => trees(), model: async () => ({...MODEL,
+    seasonal: {species: "alpenrose_shrub", deciduous: false, season: "summer", winter_map: "snow.png"}}),
+    texture: async (_name, file) => file === "snow.png" ? winter : summer});
+  d.setSeason("winter");
+  await d.load();
+  const material = batches(scene)[0].material as THREE.MeshLambertMaterial;
+  expect(material.map).toBe(winter);
+  d.setSeason("summer");
+  expect(material.map).toBe(summer);
+  d.dispose();
+});
+
 test("current tree count excludes bushes, deleted sorts and ids, and native instances counted in the object list", async () => {
   const {draw: d} = draw();
   await d.load();

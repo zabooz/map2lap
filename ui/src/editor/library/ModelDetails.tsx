@@ -8,6 +8,13 @@ import {LibraryFacts, webSource} from "./LibraryBrowser";
 /** Keep publisher credit in the information panel rather than repeating it in every card title. Pure. */
 export const modelName = (model: Pick<LibraryModel, "name">) => model.name.replace(/^(Kenney|Quaternius)\s*-\s*/i, "");
 
+/** Storage used in the saved track for this model package. Pure. */
+export function modelStorage(model: LibraryModel) {
+  if (model.native_tree) return "TreeFX";
+  if (model.native_car) return "CSP parked car";
+  return "Track KN5";
+}
+
 /** The selected object's title and retained creator, source and licence; absent credits remain explicit. */
 export function ModelDetails({model}: {model: LibraryModel}) {
   const [answer, setAnswer] = useState<{id: string; cost?: TrackCost; error?: string} | null>(null);
@@ -28,12 +35,13 @@ export function ModelDetails({model}: {model: LibraryModel}) {
     || model.tags?.find(tag => ["Kenney", "Quaternius", "Poly Haven"].includes(tag));
   return <section className={styles.details} aria-label="Object information">
     <strong>{modelName(model)}</strong>
-    <span>{MODEL_CATEGORIES.find(([id]) => id === model.category)?.[1] ?? model.category}</span>
+    <span>{MODEL_CATEGORIES.find(([id]) => id === model.category)?.[1] ?? model.category} · {modelStorage(model)}</span>
     <span>{model.metres_per_unit} m per unit · Collision: {model.collision === "none" ? "None" : model.native_car ? "Collision hull" : "Model mesh"}</span>
-    {native ? <><span>Shared tree model · 3 detail levels</span><span>{(native.bytes / 1024).toFixed(1)} KiB per model, shared by its trees.</span></>
-      : model.native_car ? <span>Shared parked car model · Stored once per variant.</span>
-      : cost ? <ModelCost cost={cost} collision={model.collision} />
-      : <span role="status">{error ? `Geometry cost unavailable: ${error}` : "Reading geometry cost…"}</span>}
+    {native ? <><span>Shared tree model · 3 detail levels</span><span>{(native.bytes / 1024).toFixed(1)} KiB per model. Each placement adds a tree list entry.</span></>
+      : model.native_car ? <span>Shared parked car model. Each placement references its variant in the car model file.</span>
+      : <><span>Geometry stored per placement in the track KN5.</span>
+        {cost ? <ModelCost cost={cost} collision={model.collision} />
+          : <span role="status">{error ? `Geometry cost unavailable: ${error}` : "Reading geometry cost…"}</span>}</>}
     {model.builtin && ["streetlight", "polelamp"].includes(model.builtin.name) && <span>Lights the road at night with CSP.</span>}
     <LibraryFacts rows={[["Creator", creator || "Not specified"],
       ["Source", source ? <a href={source} target="_blank" rel="noopener noreferrer">View source</a> : "Not specified"],

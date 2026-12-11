@@ -78,8 +78,8 @@ export class PlacementGhost {
     const geometries: THREE.BufferGeometry[] = [], materials: THREE.Material[] = [];
     group.matrixAutoUpdate = false;
     const ids = [...this.host.objects.withMembers([source])].filter(id => this.host.canMove(id));
-    const model = source.startsWith("instance_") ? this.host.models().instance(source.split("#")[0]) : undefined;
     const tree = this.host.trees().parts(source);
+    const model = !tree && source.startsWith("instance_") ? this.host.models().instance(source.split("#")[0]) : undefined;
     for (const part of tree ?? []) {
       // (a TreeFX tree's ghost shares its model's geometry; only its translucent material is the ghost's own)
       const fade = part.material.clone(); fade.transparent = true; fade.opacity = .5; fade.depthWrite = false; materials.push(fade);
@@ -89,8 +89,7 @@ export class PlacementGhost {
         into.add(mesh);
       }
     }
-    // Native library trees also have a GLB selection root; drawing it over TreeFX makes the preview flicker.
-    if (model && !tree) {
+    if (model) {
       // Copy previews hold the same GLB geometry; only their translucent materials belong to the preview.
       const original = model.clone(true), translucent = model.clone(true);
       original.visible = translucent.visible = true;

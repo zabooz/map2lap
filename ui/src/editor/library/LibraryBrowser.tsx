@@ -32,11 +32,11 @@ export function LibraryCards({children}: {children: ReactNode}) {
 }
 
 /** One asset, with its name and selected state; only the selected model needs a live 3D preview. */
-export function LibraryCard({label, selected, thumbnail, disabled, onClick}: {
-  label: string; selected: boolean; thumbnail: ReactNode; disabled: boolean; onClick: () => void;
+export function LibraryCard({label, description, selected, thumbnail, disabled, onClick}: {
+  label: string; description?: string; selected: boolean; thumbnail: ReactNode; disabled: boolean; onClick: () => void;
 }) {
-  return <button type="button" className={styles.card} aria-label={label} aria-pressed={selected} disabled={disabled} onClick={onClick}>
-    {thumbnail}<span>{label}</span>
+  return <button type="button" className={styles.card} aria-label={label} aria-description={description} aria-pressed={selected} disabled={disabled} onClick={onClick}>
+    {thumbnail}<span>{label}</span>{description && <small className={styles.description}>{description}</small>}
   </button>;
 }
 
