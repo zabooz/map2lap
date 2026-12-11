@@ -8,7 +8,8 @@ test("the next grid stands on the left with its rolls, the current race on the r
     track_info:{title:"Next valley",kind:"route",length_m:4600}, conditions,record:null,
     cars:["car_a"],grid_size:12,entries:[],entry:null,launch_pending:false,driver:"Driver",preparing:null,
     starting_grid:[{position:1,kind:"ai",name:"AI 7",roll:93},{position:2,kind:"ai",name:"AI 2",roll:12},
-      {position:3,kind:"player",name:"Sam",roll:8}]};
+      {position:3,kind:"player",name:"Sam",roll:8},
+      ...Array.from({length:6}, (_, i) => ({position:i+4,kind:"ai",name:`Driver ${i+4}`,roll:7-i}))]};
   await page.route("**/api/multiplayer", r => r.fulfill({json:{...next,server_time_ms:Date.now(),scheduled_ms:Date.now()+600000,
     current:{...hill, race_id:"current", phase:"waiting", start_at_ms:Date.now()+120000},
     join:{...hill,installed:false,car:"car_a",race_id:"current",slot:2,name:"Driver",start_at_ms:Date.now()+120000}}}));
@@ -21,13 +22,17 @@ test("the next grid stands on the left with its rolls, the current race on the r
   await expect(left.getByRole("heading",{name:"Next valley"})).toBeVisible();
   const grid = left.getByRole("region",{name:"Starting grid"}).getByRole("list");
   const rows = grid.getByRole("listitem");
-  await expect(rows).toHaveText([/1\s*AI 7\s*AI\s*93/, /2\s*AI 2\s*AI\s*12/, /3\s*Sam\s*8/]);
+  await expect(rows).toHaveCount(9);
+  await expect(rows.first()).toHaveText(/1\s*AI 7\s*AI\s*93/);
+  await expect(rows.nth(1)).toHaveText(/2\s*AI 2\s*AI\s*12/);
+  await expect(rows.nth(2)).toHaveText(/3\s*Sam\s*8/);
   await grid.scrollIntoViewIfNeeded();
-  await expect(rows.nth(1)).toBeInViewport({ratio: 1});
-  await expect(rows.nth(2)).not.toBeInViewport();
+  await expect(rows.first()).toBeInViewport({ratio: 1});
+  await expect(rows.nth(7)).toBeInViewport({ratio: 1});
+  await expect(rows.nth(8)).not.toBeInViewport();
   await grid.hover();
   await page.mouse.wheel(0, 100);
-  await expect(rows.nth(2)).toBeInViewport({ratio: 1});
+  await expect(rows.nth(8)).toBeInViewport({ratio: 1});
   await expect(rows.first()).not.toBeInViewport();
 });
 

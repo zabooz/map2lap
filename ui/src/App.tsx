@@ -288,7 +288,10 @@ export function App() {
             {tracks.length > 0 && <span aria-hidden="true" className={`${styles.count}${outdated ? ` ${styles.warn}` : ""}`}>{tracks.length}</span>}
           </>, `${tracks.length} ${tracks.length === 1 ? "track" : "tracks"}${outdated ? " · Some tracks were built with an older version" : ""}`)}
           {workspaceButton("edit", "Editor", "nav-editor", <EditorIcon />)}
-          {workspaceButton("multiplayer", "Multiplayer", "nav-multiplayer", <MultiplayerIcon />)}
+          {workspaceButton("multiplayer", "Multiplayer", "nav-multiplayer", <>
+            <MultiplayerIcon />
+            <span aria-hidden="true" className={styles.count}>Beta</span>
+          </>, "Beta")}
           <span className={styles.indicator} data-testid="nav-indicator" aria-hidden="true" />
         </div>
         <button type="button" data-testid="report-bug" className={`${styles.destination} ${styles.reportBug}`}

@@ -18,6 +18,8 @@ test("the left navigation stacks four named workspaces, then bug report, appeara
   await expect(page.getByTestId("app-version")).toHaveText(/^v\d/);
   const multiplayer = nav.getByRole("button", {name: "Multiplayer"});
   await expect(multiplayer).toBeEnabled();
+  await expect(multiplayer.getByText("Beta", {exact: true})).toBeVisible({timeout: 2000});
+  await expect(multiplayer).toHaveAccessibleDescription("Beta");
   const destinations = [
     ["nav-new-track", "New track"], ["nav-my-tracks", "My tracks"], ["nav-editor", "Editor"], ["nav-multiplayer", "Multiplayer"],
   ] as const;
