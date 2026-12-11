@@ -8,6 +8,7 @@ import math
 import os
 import re
 import struct
+import threading
 
 import numpy as np
 
@@ -44,20 +45,37 @@ def kn5_path(ac, name):
     is finished as published and ships without the Editor's files, so the Editor treats it as not ours."""
     root = os.path.join(ac, "content", "tracks", name)
     path = os.path.join(root, name + ".kn5")
-    if not (os.path.exists(os.path.join(root, mytracks.FILE)) and os.path.exists(path)):
+    if not os.path.exists(path):
         raise NotOurs(name)
-    if (mytracks.load(root) or {}).get("official"):
+    try:
+        info = track_info(root)
+    except OSError:
+        raise NotOurs(name) from None
+    if info.get("official"):
         raise NotOurs(name)
     return path
 
 
+_info_lock = threading.Lock()
+
+
 @functools.lru_cache(maxsize=8)
-def _info(path, _revision_of_file):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
+def _read_info(root, stamp):
+    info = mytracks.load(root)
+    if not isinstance(info, dict):
+        raise ValueError("Unreadable track metadata")
+    return info
+
+
+def track_info(root):
+    """Read-only Editor metadata for the installed track directory, shared across requests until its file changes."""
+    root = os.fspath(root)
+    with _info_lock:  # Concurrent mesh and image requests can all arrive before the first parse finishes.
+        st = os.stat(os.path.join(root, mytracks.FILE))
+        try:
+            return _read_info(root, (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size))
+        except ValueError:
+            return {}  # A partial write can be retried on the next request.
 
 
 def recipe(ac, name):
@@ -65,9 +83,8 @@ def recipe(ac, name):
     source is there and the track's kn5 is still the one that Save wrote. Built again since (whole, or failed halfway), or the
     source lost: None, and what the Save left out stays out of the track's own kn5 for good."""
     path = kn5_path(ac, name)
-    info_path = os.path.join(os.path.dirname(path), mytracks.FILE)
     try:
-        edits = _info(info_path, _revision(os.stat(info_path))).get("edits") or {}
+        edits = track_info(os.path.dirname(path)).get("edits") or {}
     except OSError:
         return None
     if not (isinstance(edits, dict) and tracksource.exists(edits.get("source"))):
@@ -210,6 +227,28 @@ def _mesh_info(i, m):
     return {"i": i, "name": m["name"], "material": m["material"], "vertices": m["vertices"], "indices": m["indices"],
             "lod_in": m["lod_in"], "lod_out": m["lod_out"], "center": m["center"], "radius": m["radius"],
             "copy": bool(m.get("copy")), **({"model": m["model"]} if m.get("model") else {})}
+
+
+def model_append(scan, objects, before, after, revision, from_draft):
+    """New bindings for already loaded assets when appending preserves the rest of the index. Pure."""
+    from app import trackmodels
+    previous, models = before["models"], after["models"]
+    if len(models) <= len(previous) or not previous or models[:len(previous)] != previous:
+        return None
+    if any(before[k] != after[k] for k in ("houses", "walls", "kerbs", "stitches", "copies", "surfaces", "heights")):
+        return None
+    added = models[len(previous):]
+    known = {m["asset"] for m in previous}
+    if any(m["asset"] not in known or m.get("replaces") for m in added):
+        return None
+    listed = {m["id"]: objects[m["id"]] for m in added}
+    poses = [p for p in after["placed"] if p["id"].rsplit("#", 1)[0] in listed]
+    if [p for p in after["placed"] if p["id"].rsplit("#", 1)[0] not in listed] != before["placed"]:
+        return None
+    numbers = [i for entry in listed.values() for faces in entry["faces"] for i, _, _ in faces]
+    return {"revision": revision, "from_draft": from_draft, "draft": scan["draft"], "models": added,
+            "model_matrices": trackmodels.view_matrices({**scan, "models": added}, poses, after["heights"]),
+            "objects": _view_objects(listed), "meshes": [_mesh_info(i, scan["meshes"][i]) for i in numbers if scan["meshes"][i]["renderable"]]}
 
 
 def index(ac, name):
@@ -523,6 +562,35 @@ def mesh_bytes(ac, name, i, revision, moved=None, draft=None, copy_revision=None
     if copy_revision is None and draft is not None and draft != s.get("draft"):
         raise ModelsChanged("The model objects changed")
     return scanned_mesh_bytes(path, s, i, revision, moved)
+
+
+# Bound one response while several local transfers run. Larger individual meshes use the single-mesh endpoint.
+BATCH_PARTS = 16
+BATCH_BYTES = 2 * 1024 * 1024
+
+
+def mesh_batch(ac, name, indices, revision):
+    """Read bounded source mesh buffers in request order, with the same draft transforms as individual reads."""
+    from app import trackedits
+    path, scan, _objects = trackedits.context(ac, name, revision)
+    moved = trackedits.moved_now(ac, name, revision)
+    return scanned_mesh_batch(path, scan, indices, revision, moved)
+
+
+class InvalidMeshBatch(ValueError):
+    """The requested group exceeds a transfer limit or contains unsupported meshes."""
+
+
+def scanned_mesh_batch(path, scan, indices, revision, moved=None):
+    """Join checked mesh buffers from one scan in requested order, applying optional Editor transforms."""
+    if not 2 <= len(indices) <= BATCH_PARTS or len(indices) != len(set(indices)):
+        raise InvalidMeshBatch("Invalid mesh batch")
+    meshes = [scan["meshes"][i] for i in indices]
+    if any(m.get("copy") or m.get("model") for m in meshes):
+        raise InvalidMeshBatch("Generated copies and models need their own revision")
+    if sum(m["vertices"] * VERTEX_BYTES + 4 + m["indices"] * 2 for m in meshes) > BATCH_BYTES:
+        raise InvalidMeshBatch("Mesh batch is too large")
+    return b"".join(scanned_mesh_bytes(path, scan, i, revision, moved) for i in indices)
 
 
 def scanned_mesh_bytes(path, s, i, revision, moved=None):

@@ -335,6 +335,15 @@ class WorkflowTest(Base):
         with self.assertRaises((trackedits.Invalid, ValueError)):
             trackedits.model(self.ac, self.name, {"base": now["base"], "revision": now["revision"], "model": meta["id"], "at": [20, 0, 5], "collision": "mesh"})
 
+    def test_an_insert_only_updates_the_added_native_tree(self):
+        first = self.add("spruce")
+        self.keep([first])
+        second = self.add("spruce")
+        delta = self.keep([first, second])
+        self.assertEqual({second["id"] + "#0"}, set(delta["treefx"]["trees"]))
+        rock = self.add("rock_0")
+        self.assertIsNone(self.keep([first, second, rock])["treefx"])
+
     def test_a_mixed_group_keeps_native_trees_and_ordinary_rocks_in_one_draft(self):
         library = {a["builtin"]["name"]: a for a in builtinobjects.catalogue(self.ac)}
         now = trackedits.load(self.ac, self.name)

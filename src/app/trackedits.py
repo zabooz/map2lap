@@ -243,6 +243,29 @@ def load(ac, name, *, for_write=False):
                 'car_density': saved.get('car_density')}}
 
 
+def open_draft(ac, name):
+    """The Editor's opening state, sharing equal saved lists and deferring its revision-bound Undo history."""
+    with _saving:
+        draft = load(ac, name)
+        saved = draft["saved"]
+        if saved:
+            shared = [key for key in ("models", "placed") if draft[key] and saved[key] == draft[key]]
+            saved = {**{k: v for k, v in saved.items() if k not in shared}, "from_draft": shared}
+        return {**draft, "saved": saved, "history_pending": os.path.isfile(trackhistory.path_of(name))}
+
+
+def opened_history(ac, name, base, revision):
+    """The history belonging to the opened state; a later Save or build requires a fresh draft."""
+    with _saving:
+        file = _file(ac, name)
+        if trackview.deletable(ac, name)[0] != base:
+            raise Conflict(name)
+        draft = _stored(file, trackview.recipe(ac, name))
+        if draft["revision"] != revision or draft.get("broken"):
+            raise Conflict(name)
+        return {"history": trackhistory.read(name, base, revision) if draft["base"] == base else None}
+
+
 def history(ac, name):
     """The Undo and Redo steps of the track's draft as the page reads them (trackhistory.page_form), None when there are none for the
     draft and the build there are now."""
@@ -852,8 +875,9 @@ def save_telling(ac, name, body):
         with _context_lock:
             _context_cache.update(key=_context_key(ac, name, source, revision), value=(source, scan, objects))
     after = {**layout, "surfaces": surfaces, "heights": heights, "placed": placed}
+    appended = trackview.model_append(scan, objects, before, after, revision, s["revision"]) if same and previous_paints == paints else None
     return {"revision": new, "meshes": _meshes_between(source, scan, objects, before, after),
-            "textures": textures, "treefx": moved_trees, "history": kept}
+            "textures": textures, "treefx": moved_trees, "history": kept, **({"model_append": appended} if appended else {})}
 
 
 def car_density(ac, name, body):

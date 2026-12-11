@@ -51,6 +51,20 @@ class ContextTest(Base):
         self.assertTrue(all(not isinstance(m['data'], tuple) for m in scan['meshes'] if m.get('model')),
                         'Index metadata must not retain full vertex copies per instance')
 
+    def test_repeated_insert_returns_only_the_added_instances_with_canonical_picking_and_pose(self):
+        first, second = self.instance(1), self.instance(2)
+        initial = self.write([first])
+        result = self.write([first, second], placed=[{'id': second['id'] + '#0', 'x': 0, 'y': 1.5, 'z': 0,
+                                                       'turn': 25, 'scale': 1.2}])
+        patch = result['model_append']
+        index = trackview.index(self.ac, self.name)
+        self.assertEqual(initial['revision'], patch['from_draft'])
+        self.assertEqual([second], patch['models'])
+        self.assertEqual({second['id']: index['objects'][second['id']]}, patch['objects'])
+        self.assertEqual({second['id']: index['model_matrices'][second['id']]}, patch['model_matrices'])
+        self.assertEqual([m for m in index['meshes'] if m.get('model', {}).get('instance') == second['id']], patch['meshes'])
+        self.assertNotIn('model_append', self.write([first]))
+
     def test_editing_pose_height_delete_and_copy_template_never_materializes_model_vertices(self):
         models = [self.instance(1), self.instance(2)]
         self.write(models)

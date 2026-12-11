@@ -491,12 +491,15 @@ class EditorHandlers:
                 draft = int(self.path.split("&d=", 1)[1].split("&", 1)[0]) if "&d=" in self.path else None
                 copy_revision = self.path.rsplit("&c=", 1)[1] if "&c=" in self.path else None
                 self._send(200, trackview.mesh_bytes(ac, name, int(i), revision, moved, draft, copy_revision), "application/octet-stream")
+            elif kind == "meshes":
+                data = trackview.mesh_batch(ac, name, [int(number) for number in i.split(",")], revision)
+                self._send(200, data, "application/octet-stream")
             elif kind == "texture":
                 paint = parse_qs(urlsplit(self.path).query).get("p", [""])[0]
                 tex, data = trackview.texture_bytes(ac, name, int(i), revision, paint)
                 self._send(200, data, IMAGE_TYPES.get(os.path.splitext(tex)[1].lower(), "application/octet-stream"))
             else:
-                self._send(200, trackview.index(ac, name))
+                self._send(200, {**trackview.index(ac, name), "mesh_batch": trackview.BATCH_PARTS})
         except (trackview.NotOurs, IndexError):
             self._send(404, {"error": "This track has no track file (build it again)"})
         except trackview.ModelsChanged:
@@ -552,10 +555,10 @@ class EditorHandlers:
         else:
             self._send(200, data, "application/octet-stream", headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
-    def _edits_answer(self, work):
+    def _edits_answer(self, work, headers=None):
         """The answer of work() on a track's edits: 200 with its result, or what went wrong."""
         try:
-            self._send(200, work())
+            self._send(200, work(), headers=headers)
         except trackview.NotOurs:
             self._send(404, {"error": "This track has no track file (build it again)"})
         except (trackedits.Invalid, ValueError) as e:

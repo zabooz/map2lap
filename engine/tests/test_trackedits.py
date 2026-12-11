@@ -333,6 +333,19 @@ class RequestsTest(Base):
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
         return self.request("PUT", f"/api/editor/{name}/edits", data, headers)
 
+    def test_editor_can_fetch_undo_separately_for_the_exact_opened_revision(self):
+        opts = {"X-Map2Lap-Edits": "compact"}
+        now = json.loads(self.request("GET", "/api/editor/t/edits", headers=opts)[1])
+        self.assertNotIn("history", now)
+        self.assertFalse(now["history_pending"])
+        self.put({"base": now["base"], "revision": 0, "deleted": [item(0)], "history": HistoryTest.STEP, "id": "a"})
+        compact = json.loads(self.request("GET", "/api/editor/t/edits", headers=opts)[1])
+        self.assertTrue(compact["history_pending"])
+        url = f"/api/editor/t/edits/history?base={now['base']}&revision=1"
+        self.assertEqual(["e1"], json.loads(self.request("GET", url)[1])["history"]["past"])
+        self.put({"base": now["base"], "revision": 1, "deleted": [], "id": "b"})
+        self.assertEqual(409, self.request("GET", url)[0])
+
     def test_read_and_saved(self):
         code, body = self.request("GET", "/api/editor/t/edits")
         self.assertEqual(200, code)
@@ -402,6 +415,16 @@ class HistoryTest(Base):
     def save(self, deleted, **changed):
         now = self.load()
         return trackedits.save_telling(self.ac, self.name, {"base": now["base"], "revision": now["revision"], "deleted": deleted, "id": "x", **changed})
+
+    def test_compact_open_shares_only_identical_saved_lists_and_preserves_full_response(self):
+        data = {"base": "b", "revision": 2, "models": [{"id": "same"}], "placed": [{"turn": 1}],
+                "saved": {"models": [{"id": "same"}], "placed": [{"turn": 2}]}}
+        with mock.patch.object(trackedits, "load", return_value=data):
+            compact = trackedits.open_draft(self.ac, self.name)
+        self.assertEqual(compact["saved"]["from_draft"], ["models"])
+        self.assertNotIn("models", compact["saved"])
+        self.assertEqual(compact["saved"]["placed"], [{"turn": 2}])
+        self.assertIn("models", data["saved"])
 
     def test_a_save_keeps_its_steps_and_the_draft_hands_them_back(self):
         answer = self.save([item(0)], history=self.STEP)

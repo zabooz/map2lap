@@ -53,22 +53,28 @@ def config(scan):
 def changed(ac, name, scan, before, after):
     """A draft delta for native library bindings, sharing the generated trees' incremental Editor update protocol."""
     from app import trackmodels
-    modeled = before["models"] != after["models"]
-    native = any(a.get("native_tree") for a in scan.get("model_assets", {}).values())
-    if not modeled and (not native or (before["placed"] == after["placed"] and before["heights"] == after["heights"])):
+    if all(before[k] == after[k] for k in ("models", "placed", "heights")):
         return None
-    current = trees(scan, after["placed"], after["heights"])
-    gone = []
-    if modeled:
-        for instance in before["models"]:
-            id_ = instance["id"] + "#0"
-            if id_ not in current:
-                meta = scan.get("model_assets", {}).get(instance["asset"])
-                if meta is None:
-                    _folder, meta = trackmodels.resolve(ac, name, instance["asset"])
-                if meta.get("native_tree"):
-                    gone.append(id_)
-    return {"trees": {id_: {**tree, "base": tree["pos"]} for id_, tree in current.items()}, "gone": gone} if current or gone else None
+    old, new = ({m["id"]: m for m in d["models"]} for d in (before, after))
+    assets = scan.get("model_assets", {})
+    native = {id_: m for id_, m in new.items() if assets[m["asset"]].get("native_tree")}
+    removed = []
+    for id_, m in old.items():
+        if id_ in native or m == new.get(id_):
+            continue
+        meta = assets.get(m["asset"])
+        if meta is None:
+            _folder, meta = trackmodels.resolve(ac, name, m["asset"])
+        if meta.get("native_tree"):
+            removed.append(id_ + "#0")
+    previous, poses = ({p["id"]: p for p in d["placed"]} for d in (before, after))
+    heights_changed = before["heights"] != after["heights"]
+    affected = [m for id_, m in native.items() if heights_changed or m != old.get(id_)
+                or poses.get(id_ + "#0") != previous.get(id_ + "#0")]
+    if not affected and not removed:
+        return None
+    current = trees({**scan, "models": affected}, after["placed"], after["heights"])
+    return {"trees": {id_: {**tree, "base": tree["pos"]} for id_, tree in current.items()}, "gone": removed}
 
 
 def replacement(ac, name, source, instance, meta, pose, keep_height):

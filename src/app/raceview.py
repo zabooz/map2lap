@@ -18,7 +18,7 @@ def index(path, scan, revision):
     anchor, route = trackview._route(path.parent)
     masks = trackview._masks(scan["materials"])
     fields = ("name", "material", "vertices", "indices", "lod_in", "lod_out", "center", "radius")
-    return {"revision": revision, "start": trackview._start(scan["points"].get(trackview.START)),
+    return {"revision": revision, "mesh_batch": trackview.BATCH_PARTS, "start": trackview._start(scan["points"].get(trackview.START)),
             "anchor": anchor, "route": route, "objects": {},
             "treefx": (path.parent / "extension/trees/trees.txt").is_file(),
             "meshes": [{"i": i, **{k: m[k] for k in fields}} for i, m in enumerate(scan["meshes"])
@@ -34,6 +34,9 @@ def asset(ac, name, kind, number, revision):
         return index(path, scan, current), "application/json"
     if current != revision:
         raise trackview.Unreadable("The installed track changed. Reopen the 3D view.")
+    if kind == "meshes":
+        indices = [int(i) for i in number.split(",")]
+        return trackview.scanned_mesh_batch(path, scan, indices, current), "application/octet-stream"
     read = trackview.scanned_mesh_bytes if kind == "mesh" else trackview.scanned_texture_bytes
     return read(path, scan, int(number), current), "application/octet-stream"
 

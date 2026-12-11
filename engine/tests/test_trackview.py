@@ -9,7 +9,9 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
@@ -33,6 +35,42 @@ def mesh(name, n, material=0, renderable=1):
 
 
 class TrackViewTest(unittest.TestCase):
+    def test_parallel_editor_requests_share_one_metadata_read_until_replaced(self):
+        info = Path(self.path).parent / mytracks.FILE
+        info.write_text('{"official":0}', encoding="utf-8")
+        real_load, reads = json.load, []
+
+        def count(file, *args, **kwargs):
+            if Path(file.name) == info:
+                reads.append(file.name)
+            return real_load(file, *args, **kwargs)
+
+        start = threading.Barrier(6)
+
+        def request(_):
+            start.wait(timeout=5)
+            return trackview.kn5_path(self.ac, self.name)
+
+        with mock.patch.object(json, "load", side_effect=count):
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                self.assertEqual(list(pool.map(request, range(6))), [self.path] * 6)
+            index = trackview.index(self.ac, self.name)
+            trackview.mesh_bytes(self.ac, self.name, 0, index["revision"])
+            self.assertEqual(len(reads), 1)
+
+            old = info.stat()
+            replacement = info.with_suffix(".tmp")
+            replacement.write_text('{"official":1}', encoding="utf-8")
+            os.utime(replacement, ns=(old.st_atime_ns, old.st_mtime_ns))
+            replacement.replace(info)
+            with self.assertRaises(trackview.NotOurs):
+                trackview.kn5_path(self.ac, self.name)
+            self.assertEqual(len(reads), 2)
+
+            info.write_text('{"official":false}', encoding="utf-8")
+            self.assertEqual(trackview.kn5_path(self.ac, self.name), self.path)
+            self.assertEqual(len(reads), 3)
+
     def test_plain_source_mesh_names_are_checked_once_for_thousands_of_part_requests(self):
         from app import tracknative
         visits = []
@@ -296,6 +334,30 @@ class EditorRequestsTest(TrackViewTest):
         self.assertEqual(b"PNGDATA", self.get(f"/texture/0?r={revision}")[1])
         self.assertEqual(200, self.get(f"/mesh/0?r={revision}")[0])
         self.assertEqual(409, self.get("/mesh/0?r=old")[0])
+
+    def test_race_mesh_batch_uses_installed_parts_in_order(self):
+        (Path(self.path).parent / mytracks.FILE).write_text('{"official":{"id":"test","version":1}}')
+        self.url = self.url.replace("/api/editor/", "/api/multiplayer/track/")
+        index = json.loads(self.get("/index")[1])
+        revision = index["revision"]
+        parts = [self.get(f"/mesh/{i}?r={revision}")[1] for i in (2, 0)]
+        self.assertEqual((200, b"".join(parts)), self.get(f"/meshes/2,0?r={revision}"))
+        self.assertEqual(trackview.BATCH_PARTS, index["mesh_batch"])
+        self.assertEqual(409, self.get("/meshes/2,0?r=old")[0])
+        self.assertEqual(404, self.get(f"/meshes/2,99?r={revision}")[0])
+        self.assertEqual(400, self.get(f"/meshes/2,2?r={revision}")[0])
+        with mock.patch.object(trackview, "BATCH_BYTES", sum(map(len, parts)) - 1):
+            self.assertEqual(400, self.get(f"/meshes/2,0?r={revision}")[0])
+
+    def test_mesh_batch_matches_individual_responses_in_requested_order(self):
+        index = json.loads(self.get("/index")[1])
+        revision = index["revision"]
+        expected = b"".join(self.get(f"/mesh/{i}?r={revision}")[1] for i in [2, 0])
+        self.assertEqual((200, expected), self.get(f"/meshes/2,0?r={revision}"))
+        self.assertGreaterEqual(index["mesh_batch"], 2)
+        self.assertEqual(409, self.get("/meshes/2,0?r=old")[0])
+        self.assertEqual(404, self.get(f"/meshes/2,99?r={revision}")[0])
+        self.assertEqual(400, self.get(f"/meshes/0,0?r={revision}")[0])
 
     def test_a_mesh_with_its_revision(self):
         code, body = self.get("/index")

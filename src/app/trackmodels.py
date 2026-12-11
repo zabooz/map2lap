@@ -210,8 +210,7 @@ def compiled(ac, name, path=None):
         stat = manifest.stat()
         candidates.append(_compiled_at(str(manifest), (stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)))
     if path is not None:
-        info = own.parent / mytracks.FILE
-        saved = trackview._info(str(info), trackview._revision(info.stat())).get("edits") or {}
+        saved = trackview.track_info(own.parent).get("edits") or {}
         if saved.get("kn5") == objectlist.state_of(own) and saved.get("model_source"):
             candidates.append(_checked_compiled(saved["model_source"]))
     if not candidates:

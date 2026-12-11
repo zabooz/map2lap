@@ -61,7 +61,9 @@ MARK = os.path.join(ROOT, "out", "build_running.json")
 BUILD_LOG = "build.log"     # a build's log among its build files (out/tracks/<name>): written only while "Keep build
                             # files" is on, replaced by the next build of the track, deleted with the build files
 EDITOR_PATH = re.compile(r"/api/editor/([^/]+)/(?:index|(mesh|texture)/(\d+)\?r=([\w-]+)(?:&d=\d+)?(?:&c=[a-f0-9]*)?(?:&p=[a-f0-9]{64})?)")
+MESH_BATCH_PATH = re.compile(r"/api/editor/([^/]+)/(meshes)/(\d+(?:,\d+)+)\?r=([\w-]+)")
 RACE_TRACK_PATH = re.compile(r"/api/multiplayer/track/([A-Za-z0-9_-]+)/(?:index|(mesh|texture)/(\d+)\?r=([\w-]+))")
+RACE_MESH_BATCH_PATH = re.compile(r"/api/multiplayer/track/([A-Za-z0-9_-]+)/(meshes)/(\d+(?:,\d+)+)\?r=([\w-]+)")
 RACE_TREES_PATH = re.compile(r"/api/multiplayer/track/([A-Za-z0-9_-]+)/treefx(?:/([a-z0-9_]+)(?:/([A-Za-z0-9_-]+\.png))?)?")
 COPIES_PATH = re.compile(r"/api/editor/([^/]+)/copies")
 GLOW_PATH = re.compile(r"/api/editor/([^/]+)/glow/(glow_(?:fac|shp|off)_[0-2]\.png)")
@@ -1680,13 +1682,15 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                 return self._send(200, body, mime, headers={"Cache-Control": cache})
             except (ValueError, KeyError, OSError, TypeError, struct.error, configparser.Error, AssertionError):
                 return self._send(404, {"error": "The installed car appearance is unavailable."})
-        if match := RACE_TRACK_PATH.fullmatch(self.path) or RACE_TREES_PATH.fullmatch(self.path):
-            read = raceview.asset if match.re is RACE_TRACK_PATH else raceview.trees
+        if match := RACE_TRACK_PATH.fullmatch(self.path) or RACE_MESH_BATCH_PATH.fullmatch(self.path) or RACE_TREES_PATH.fullmatch(self.path):
+            read = raceview.trees if match.re is RACE_TREES_PATH else raceview.asset
             try:
                 body, mime = read(settings.ac_path(), *match.groups())
                 return self._send(200, body, mime)
             except (trackview.NotOurs, FileNotFoundError, IndexError, KeyError):
                 return self._send(404, {"error": "The installed race track or part is missing."})
+            except trackview.InvalidMeshBatch as error:
+                return self._send(400, {"error": str(error)})
             except (trackview.Unreadable, ValueError, OSError) as error:
                 return self._send(409, {"error": str(error)})
         if self.path == "/api/multiplayer/live":
@@ -1741,7 +1745,7 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                 return self._send(409, {"error": str(error)})
             except (ValueError, OSError, trackview.NotOurs) as error:
                 return self._send(400, {"error": str(error)})
-        editor, edits = EDITOR_PATH.fullmatch(self.path), EDITS_PATH.fullmatch(self.path)
+        editor, edits = EDITOR_PATH.fullmatch(self.path) or MESH_BATCH_PATH.fullmatch(self.path), EDITS_PATH.fullmatch(self.path)
         if editor:
             self._editor(editor)
         elif (source := re.fullmatch(r"/api/editor/([a-z0-9_]+)/ai-line/source/(original|[0-9a-f]{64})(?:\?r=([\w-]+))?", self.path)):
@@ -1764,7 +1768,13 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
         elif (copies := COPIES_PATH.fullmatch(self.path)):
             self._edits_answer(lambda: trackview.copy_index(settings.ac_path(), generator.slug(copies[1])))
         elif edits:
-            self._edits_answer(lambda: trackedits.load_with_history(settings.ac_path(), edits[1]))
+            read = trackedits.open_draft if self.headers.get("X-Map2Lap-Edits") == "compact" else trackedits.load_with_history
+            self._edits_answer(lambda: read(settings.ac_path(), edits[1]), headers={"Cache-Control": "no-store"})
+        elif (history := re.fullmatch(r"/api/editor/([a-z0-9_]+)/edits/history", urlsplit(self.path).path)):
+            query = parse_qs(urlsplit(self.path).query)
+            self._edits_answer(lambda: trackedits.opened_history(settings.ac_path(), history[1], query.get("base", [""])[0],
+                                                                 int(query.get("revision", ["-1"])[0])),
+                               headers={"Cache-Control": "no-store"})
         elif (saved_edits := re.fullmatch(r"/api/editor/([^/]+)/edits/saved", self.path)):
             self._edits_answer(lambda: trackedits.saved_edits(settings.ac_path(), generator.slug(saved_edits[1])))
         elif self.path == "/api/status":
