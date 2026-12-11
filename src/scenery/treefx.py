@@ -18,6 +18,7 @@ import hashlib
 import io
 import math
 import os
+from pathlib import Path
 import random
 import struct
 import sys
@@ -641,20 +642,69 @@ MODELS = {"broadleaf": (100, _broadleaf), "birch": (101, _birch), "spruce": (102
               ("baobab", _baobab), ("palm", _palm), ("tropical", _tropical), ("juniper", _juniper),
               ("dry_shrub", _dry_shrub), ("jungle_bush", _jungle_bush)))}}
 
+CLASSIC_BUSHES = {name + "_classic": name for name in ("shrub", "shrub_flowers", "dry_shrub", "jungle_bush")}
+AUTHORED_BUSHES = frozenset((*CLASSIC_BUSHES.values(), "alpenrose_shrub"))
+MODELS.update({classic: MODELS[original] for classic, original in CLASSIC_BUSHES.items()})
+MODELS["alpenrose_shrub"] = (0, lambda rng, seed: _bush_asset("alpenrose_shrub"))
+MODEL_OF.update({name: name for name in (*CLASSIC_BUSHES, "alpenrose_shrub")})
 
-DECIDUOUS = frozenset(('broadleaf', 'birch', 'larch', 'baobab'))
-BUSHES = frozenset(('shrub', 'shrub_flowers', 'dry_shrub', 'jungle_bush'))
+# Hand-placed Library trees have their own native meshes. Generator sprite choices stay in MODEL_OF.
+LIBRARY_TREES = {"broadleaf_1": "Broadleaf 1", "broadleaf_2": "Broadleaf 2", "littleleaf_linden": "Littleleaf Linden"}
+LIBRARY_TREE_DIR = Path(__file__).resolve().parents[2] / "assets/deciduous-trees"
+OWNED_SPECIES = (*MODELS, *LIBRARY_TREES)
+
+DECIDUOUS = frozenset(('broadleaf', 'birch', 'larch', 'baobab', 'shrub', 'shrub_flowers', *LIBRARY_TREES))
+BUSHES = AUTHORED_BUSHES.union(CLASSIC_BUSHES)
 # Rounded broadleaf card crowns need the dome blend to soften patchy per-card lighting.
 # Larch is deciduous but has needle cones; palms have fronds rather than rounded crowns.
-LEAF_CROWNS = frozenset(('broadleaf', 'birch', 'olive', 'acacia', 'baobab', 'tropical'))
+LEAF_CROWNS = frozenset(('broadleaf', 'birch', 'olive', 'acacia', 'baobab', 'tropical', *LIBRARY_TREES))
 # Bushes and the low juniper also use rounded card clusters.
 SMOOTH_CROWNS = LEAF_CROWNS | BUSHES | {'juniper'}
 TREE_FORMAT = 16
+BUSH_FORMAT = 17
+
+
+def model_format(name):
+    """TreeFX cache generation for this species. Pure."""
+    if name == "alpenrose_shrub":
+        return 18  # Smaller authored LODs also need fresh seasonal and baked AO files.
+    return BUSH_FORMAT if name in BUSHES else TREE_FORMAT
+
+
+def _bush_asset(name):
+    """Read the three metre-scale LOD meshes and their shared painted atlas from a shipped bush GLB."""
+    from app import modeldata
+    path = Path(__file__).resolve().parents[2] / "assets/bushes" / (name + ".glb")
+    asset = modeldata.load(path.read_bytes())
+    lods = []
+    for part in asset.primitives:
+        mesh = Mesh()
+        mesh.p, mesh.n, mesh.uv = (list(map(tuple, values.tolist())) for values in (part.positions, part.normals, part.uvs))
+        mesh.t = list(map(tuple, part.indices.tolist()))
+        lods.append(mesh)
+    with Image.open(io.BytesIO(asset.images[0])) as atlas_image:
+        return atlas_image.convert("RGBA"), lods
+
+
+def _library_tree(name):
+    """Read the authored TreeFX detail levels and their summer atlas for seasonal variants."""
+    tree = read_bin(LIBRARY_TREE_DIR / (name + ".bin"))
+    lods = []
+    for lod in tree["lods"]:
+        part, = lod["parts"]
+        mesh = Mesh()
+        mesh.p, mesh.n, mesh.uv = part["pos"], part["normals"], part["uv"]
+        mesh.t = part["indices"].reshape(-1, 3)
+        lods.append(mesh)
+    with Image.open(io.BytesIO(tree["textures"][part["diffuse"]])) as image:
+        return image.convert("RGBA"), lods
 
 
 @functools.lru_cache(maxsize=None)
 def base_model(name):
     """(texture image, [Mesh per LOD, finest first]) of a model of MODELS; the same each time."""
+    if name in LIBRARY_TREES:
+        return _library_tree(name)
     seed, make = MODELS[name]
     return make(random.Random(seed), seed)
 
@@ -662,9 +712,13 @@ def base_model(name):
 @functools.lru_cache(maxsize=None)
 def model(name):
     """The original painted crown with crown wood, pointed leaders and shared wind-height samples. Pure."""
+    if name in LIBRARY_TREES:
+        return base_model(name)
+    if name in CLASSIC_BUSHES:
+        return base_model(CLASSIC_BUSHES[name])
+    if name in AUTHORED_BUSHES:
+        return _bush_asset(name)
     texture, lods = base_model(name)
-    if name in BUSHES:
-        return texture, lods
     if name in ('spruce', 'larch', 'fir'):
         seed, make = MODELS[name]
         kwargs = {'inset_tip': True} if name in ('spruce', 'larch') else {}
@@ -682,6 +736,10 @@ def model(name):
 def season_texture(name, season):
     """A canonical atlas for a season; bark occupies D, and only deciduous foliage changes. Pure."""
     original = model(name)[0]
+    if name == "alpenrose_shrub" and season == "winter":
+        path = Path(__file__).resolve().parents[2] / "assets/bushes/alpenrose_shrub_winter.png"
+        with Image.open(path) as winter:
+            return winter.convert("RGBA")
     if season not in ('autumn', 'winter') or name not in DECIDUOUS:
         return original
     pixels = np.asarray(original).copy()
@@ -793,14 +851,17 @@ def _snow_atlas(texture):
     return Image.fromarray(pixels)
 
 
-def tree_ini(name, H, W, meshes):
+def tree_ini(name, H, W, meshes, season='summer'):
     """tree.ini of a model H m high and W wide whose LOD meshes are named meshes, finest first. Pure."""
     # Keep transmission off. Rounded leaf crowns retain dome smoothing, while needle cones
     # use their surface normals to avoid the bright upper crown seen in the backlight comparison.
     sphere = 1.0 if name in SMOOTH_CROWNS else 0.0
+    # The alpenrose winter atlas paints snow only on exposed leaves. A second green-channel
+    # winter mask would whiten the sheltered, evergreen lower whorls as well.
+    leaves = 0.0 if name == "alpenrose_shrub" and season == "winter" else 20.0
     ini = [f"[BASIC]\nHEIGHT={H:.4f}\nWIDTH={W:.4f}\nCACHE_RESOLUTION=256,512\nVERTICAL_OFFSET=0\n",
            f"[SHADING]\nSPECULAR=1.0\nSUBSCATTERING=0.0\nREFLECTIVITY=1.0\nBRIGHTNESS={BRIGHTNESS:.1f}\nUSE_AO_CHANNEL=0\n",
-           f"[NORMALS]\nBOOST=0.9\nSPHERE={sphere:.1f}\n", "[LEAVES]\nMULT=20.0\nOFFSET=0.0\n", "[FAKE_SHADOW]\nSIZE=1.0\nOPACITY=1.0\n"]
+           f"[NORMALS]\nBOOST=0.9\nSPHERE={sphere:.1f}\n", f"[LEAVES]\nMULT={leaves:.1f}\nOFFSET=0.0\n", "[FAKE_SHADOW]\nSIZE=1.0\nOPACITY=1.0\n"]
     if name not in BUSHES:
         # Keep at least quarter visibility when opaque needle tiers enclose the trunk.
         # AO also drives fast wind flutter, so retain the native bake rather than force fully open AO.
@@ -813,23 +874,33 @@ def tree_ini(name, H, W, meshes):
 @functools.lru_cache(maxsize=96)
 def bin_bytes(name, season='summer', *, bright_snow=False):
     """One shared model/geometry for a species, with its selected foliage atlas. Pure."""
+    if name in LIBRARY_TREES and season == "summer":
+        return (LIBRARY_TREE_DIR / (name + ".bin")).read_bytes()
     _, lods = model(name)
     tex = season_texture(name, season)
-    # The shrub leaf clusters already reach the luminance of snow-brightened spruce needles.
-    # Their native TreeFX winter shading keeps the individual clusters visible in direct sun.
-    snow = bright_snow and season == 'winter' and name not in DECIDUOUS and name not in BUSHES
+    snow = (bright_snow and season == 'winter' and name != "alpenrose_shrub" and name not in CLASSIC_BUSHES
+            and (name in BUSHES or name not in DECIDUOUS))
     if snow:
         tex = _snow_atlas(tex)
+        if name in BUSHES and name in DECIDUOUS:
+            # The leafless bushes expose painted twig fans in D. Dust the upper edges
+            # of the twigs while retaining their dark undersides and the cutout silhouette.
+            twigs = np.array(tex)
+            wood = twigs[T:, T:]
+            alpha = wood[..., 3]
+            upper_edge = (alpha > 0) & (np.pad(alpha, ((1, 0), (0, 0)))[:-1] == 0)
+            wood[upper_edge, :3] = (208, 219, 224)
+            tex = Image.fromarray(twigs)
     H, W = size(name)
     # CSP caches textures by filename, across loads. Winter's transparent foliage must
     # never replace summer's atlas in that cache, even when the model geometry is shared.
-    prefix = f'm2l_{name}_f{TREE_FORMAT}_{season}'
+    prefix = f'm2l_{name}_f{model_format(name)}_{season}'
     if snow:
         prefix += f'_snow{round(100 * SNOW_WHITE_GAIN)}'
     textures = [(f"{prefix}_d.png", png(tex)), (f"{prefix}_n.png", png(Image.new("RGBA", (64, 64), (128, 128, 255, 255))))]
     meshes = [(f"{prefix}_lod{i}.mesh", mesh_bytes(m, textures, W / 2, H)[0]) for i, m in enumerate(lods)]
-    marker = f'\n[MAP2LAP]\nTREE_FORMAT={TREE_FORMAT}\nSPECIES={name}\nSEASON={season}\nDECIDUOUS={int(name in DECIDUOUS)}\n'
-    files = meshes + [("tree.ini", (tree_ini(name, H, W, [f for f, _ in meshes]) + marker).encode())] + textures
+    marker = f'\n[MAP2LAP]\nTREE_FORMAT={model_format(name)}\nSPECIES={name}\nSEASON={season}\nDECIDUOUS={int(name in DECIDUOUS)}\n'
+    files = meshes + [("tree.ini", (tree_ini(name, H, W, [f for f, _ in meshes], season) + marker).encode())] + textures
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
         for fname, data in files:
@@ -840,7 +911,7 @@ def bin_bytes(name, season='summer', *, bright_snow=False):
 def runtime_name(name, season, *, bright_snow=False):
     """CSP cache identity of an owned species, season and complete generated payload. Pure."""
     digest = hashlib.sha256(bin_bytes(name, season, bright_snow=bright_snow)).hexdigest()[:16]
-    return f'm2l_runtime_{name}_f{TREE_FORMAT}_{season}_{digest}.bin'
+    return f'm2l_runtime_{name}_f{model_format(name)}_{season}_{digest}.bin'
 
 
 def write_bin(path, name, season='summer'):
@@ -916,7 +987,7 @@ def read_bin(path):
     used = {p[k] for lod in out for p in lod["parts"] for k in ("diffuse", "normal_map")} - {None}
     result = {"height": H, "width": W, "lods": out, "textures": {n: files[n] for n in sorted(used) if n in files}}
     marker = ini.get('MAP2LAP', {})
-    if marker.get('TREE_FORMAT') in map(str, range(1, TREE_FORMAT + 1)) and marker.get('SPECIES') in MODELS:
+    if marker.get('SPECIES') in OWNED_SPECIES and marker.get('TREE_FORMAT') in map(str, range(1, model_format(marker['SPECIES']) + 1)):
         result['seasonal'] = {'format': int(marker['TREE_FORMAT']), 'species': marker['SPECIES'],
                               'deciduous': marker.get('DECIDUOUS') == '1', 'season': marker.get('SEASON', 'summer')}
         if int(marker['TREE_FORMAT']) == 6:
@@ -929,7 +1000,7 @@ def read_bin(path):
 
 def owned_model(tree, name):
     """Recognize our marked models or exact legacy geometry/atlas; unknown/custom trees stay untouched. Pure."""
-    if name not in MODELS:
+    if name not in OWNED_SPECIES:
         return False
     if tree.get('seasonal', {}).get('species') == name:
         return True
@@ -957,9 +1028,9 @@ def owned_model(tree, name):
 def generated_species(tree):
     """Recognize an owned species from content, including immutable library snapshots and their aliases. Pure."""
     marked = tree.get('seasonal', {}).get('species')
-    if marked in MODELS:
+    if marked in OWNED_SPECIES:
         return marked
-    for name in MODELS:
+    for name in OWNED_SPECIES:
         if any(n == name + '_d.png' or n.startswith(f'm2l_{name}_f') for n in tree['textures']) and owned_model(tree, name):
             return name
     return None
@@ -969,7 +1040,14 @@ def canonical_model(path):
     """Read a track model; our generated models always preview their canonical green source, custom trees their file."""
     tree = read_bin(path)
     name = generated_species(tree)
-    return read_bin(io.BytesIO(bin_bytes(name))) if name else tree
+    if not name:
+        return tree
+    canonical = read_bin(io.BytesIO(bin_bytes(name)))
+    if name == "alpenrose_shrub":
+        filename = "alpenrose_shrub_winter.png"
+        canonical["seasonal"]["winter_map"] = filename
+        canonical["textures"][filename] = png(season_texture(name, "winter"))
+    return canonical
 
 
 def write_models(folder, names):

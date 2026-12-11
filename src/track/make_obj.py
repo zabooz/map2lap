@@ -733,10 +733,10 @@ def _nearby_parking(tiles_dir, aid, tx, ty, rings=()):
     return parking.clear_of_buildings(spots, rings)
 
 
-def to_treefx(listed, items, wet, zone):
+def to_treefx(listed, items, wet, zone, country=None):
     """The items' trees and bushes (trees.tile_items' rows) into listed.treefx as CSP TreeFX trees (trees.placements); rocks
     stay for rocks.meshes."""
-    listed.treefx += trees.placements(items, wet, zone)
+    listed.treefx += trees.placements(items, wet, zone, country)
 
 
 def _init_scenery(tiles_dir, tex_dir):
@@ -1278,12 +1278,13 @@ def _scenery_tile(tx, ty, part_path):
     items = trees.clear_of_parking(trees.clear_of_buildings(items, rings), plant_spots)
     extra = trees.clear_of_parking(trees.clear_of_buildings(extra, rings), plant_spots)
     zone = trees.tile_zone(frame, items + extra)
-    to_treefx(obj.listed, items + extra, wet, zone)      # (rocks stay in items: rocks.meshes)
+    country = anc.get("rules", {}).get("country")
+    to_treefx(obj.listed, items + extra, wet, zone, country)      # (rocks stay in items: rocks.meshes)
     try:                        # cheap bushes in groups on shrubland (bushes.py)
         cheap = trees.clear_of_parking(
             trees.clear_of_buildings(bushes.tile_items(frame, blockworker._s, tx, ty, grid, items + extra, zone), rings),
             plant_spots)
-        to_treefx(obj.listed, cheap, wet, zone)
+        to_treefx(obj.listed, cheap, wet, zone, country)
     except Exception as e:      # (rather without them than without the tile)
         log(f"Cheap bushes, tile {tx},{ty}: {type(e).__name__}: {e}")
     places = {}

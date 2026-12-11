@@ -90,7 +90,7 @@ def install(track, season='summer'):
             _replace(runtime, treefx.bin_bytes(species, season, bright_snow=bright_snow))
         aliases[path] = runtime
         marked = tree.get('seasonal', {})
-        if marked.get('season') == season and marked.get('format') == treefx.TREE_FORMAT:
+        if marked.get('season') == season and marked.get('format') == treefx.model_format(species):
             continue                         # CSP may have added AO/cache data; retain it for the same season.
         _replace(path, treefx.bin_bytes(species, season))
     listing = ext / 'trees/trees.txt'

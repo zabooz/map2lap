@@ -419,12 +419,21 @@ the log gives the reason and, for a surface failure, the route metre. Play keeps
 - Scale textures down to the target resolution before sampling them (else a blotchy pattern: asphalt like cobbles).
 - Atlases keep an empty margin per image: else a cut-out's edges reach into the neighbouring image at small mip levels, or
   through the repeat into their own bottom row (floating lines).
-- Trees and bushes are CSP TreeFX models (`scenery/treefx.py`), not KN5 meshes. Each card face is stored once;
+- Generated vegetation uses CSP TreeFX models for trees and bushes (`scenery/treefx.py`). Each card face is stored once;
   coarser LODs reuse subsets of one crown. Wood has eight height bands for wind bending. Spruce and larch needle
   triangles remain unsplit at those bands to avoid horizontal lighting lines; their cone normals follow the surface.
 - Owned deciduous models share geometry across seasons. Play selects green, autumn or transparent winter foliage
   atlases; snow weather uses winter. Native CSP autumn tint stays zero so evergreen needles remain green. Library
   snapshots and object identities stay unchanged.
+- Authored bushes use the metre-scale GLBs in `assets/bushes`. Each GLB contains three named meshes in
+  near-to-far order, one untransformed mesh and one primitive per detail level, sharing a cutout atlas.
+  The first scene is the summer Library preview. The green and flowering shrubs retain their painted twigs
+  in atlas quadrant D throughout winter. The dry and tropical shrubs retain their leaves.
+- The regional bush palettes reuse the original procedural shapes as separate Classic models at about one
+  third of their existing sites. Low Austrian mountain shrubs can also draw the evergreen Alpenrose Shrub.
+  Its default model is 0.79 m tall. Generated Alpenrosen use 80% of the site shrub height, preserving the local size variation.
+  Its authored winter atlas puts snow on exposed leaf clusters and retains the sheltered dark green leaves.
+  The Editor and TreeFX in AC share that winter atlas.
 - CSP caches TreeFX models and atlases by filename. Runtime names contain species, format, season and content hash;
   `trees_seasonal.txt` changes references while `trees.txt` remains stable. Build, Save and Play give each
   runtime filename at most 1,000 placements, counting library and generated trees together after seasonal

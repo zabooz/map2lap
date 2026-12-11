@@ -99,8 +99,10 @@ def report(track, x, z):
         print(f"  height p50 / p90: {np.percentile(h, 50):.1f} / {np.percentile(h, 90):.1f} m")
     zone = trees.tile_zone(frame, kept)
     style = {**trees.STYLE, **trees.ZONE_STYLE.get(zone, {})}
+    country = make_obj._ctx["anc"].get("rules", {}).get("country")
     print(f"  sprites in zone {zone}: "
-          + shares(collections.Counter(trees.look_of(style, n, zone, zc, r)[0] for n, _x, _y, zc, _yaw, _h, r in kept if n not in trees.SKIP)))
+          + shares(collections.Counter(trees.look_of(style, n, zone, zc, r, country=country, height=h)[0]
+                                       for n, _x, _y, zc, _yaw, h, r in kept if n not in trees.SKIP)))
     part = os.path.join(HERE, "out", "tracks", track, "obj", "parts", f"t_{tx}_{ty}.obj")
     if os.path.exists(part):
         print(f"built on the tile: {shares(built_trees(objectlist.load_side(part)))}")

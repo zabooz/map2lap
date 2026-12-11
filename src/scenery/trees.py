@@ -17,7 +17,7 @@ from scenery import treefx
 # the looks a tree can have, each one a TreeFX model (treefx.MODEL_OF)
 SPRITES = ("deciduous", "deciduous2", "conifer", "conifer2", "shrub", "birch", "linden", "spruce", "larch", "fir",
            "shrub_flowers", "pine", "stone_pine", "cypress", "olive", "acacia", "baobab", "palm", "tropical",
-           "dry_shrub", "juniper", "jungle_bush")
+           "dry_shrub", "juniper", "jungle_bush", *treefx.CLASSIC_BUSHES, "alpenrose_shrub")
 # group -> ((look, width/height), ...): each tree gets one of them (by its random value; a look named twice is twice as
 # common). STYLE everywhere, ZONE_STYLE's groups replace it in their climate zone.
 STYLE = {"deciduous": (("deciduous", 0.75), ("deciduous2", 0.75), ("birch", 0.55), ("linden", 0.85)),
@@ -129,16 +129,26 @@ def tile_zone(frame, items):
     return zone(float(lat), float(lon))
 
 
-def look_of(style, name, zone, z, rank):
+def look_of(style, name, zone, z, rank, *, country=None, height=None):
     """(sprite, width / height) of an item of group name at altitude z: one of style's (STYLE with its zone's, by the item's random
     value; every third conifer high up in temperate and boreal zones a larch). Pure."""
     looks = style.get(name, style["deciduous"])
     if name == "conifer" and zone in ("temperate", "boreal") and z > LARCH_FROM_M and int(rank * 7919) % 3 == 0:
         looks = LARCH
-    return looks[int(rank * 1000) % len(looks)]
+    variant, index = divmod(int(rank * 1000), len(looks))
+    sprite, ratio = looks[index]
+    if name in ("shrub", "desert_shrub"):
+        # A low alpine understory shrub, up to 1.2 m tall. Elevation approximates
+        # the Austrian subalpine belt; the source vegetation does not identify species or soil.
+        if (country == "AT" and zone == "temperate" and name == "shrub" and 1400 <= z <= 2500
+                and height is not None and height <= 1.2 and variant % 3 == 2):
+            return "alpenrose_shrub", 1.8
+        if variant % 3 == 1:
+            return sprite + "_classic", ratio
+    return sprite, ratio
 
 
-def placements(items, wet=None, zone="temperate"):
+def placements(items, wet=None, zone="temperate", country=None):
     """The TreeFX trees (treefx.placement) of (group name, x, y, z, rotation, height, random value) in ENU: each item stands as
     its look's model (look_of, treefx.model_of) at its foot, as high and as wide as its look; in water (wet(x, y)) it stands
     nowhere. Rocks are none (rocks.py makes them). Pure."""
@@ -146,8 +156,11 @@ def placements(items, wet=None, zone="temperate"):
     for name, x, y, z, yaw, height, rank in items:
         if name in SKIP or (wet is not None and wet(x, y)):
             continue
-        sprite, ratio = look_of(style, name, zone, z, rank)
-        placed.append(treefx.placement(treefx.model_of(sprite), (x, z - SINK_M, -y), yaw, max(0.8, float(height)), ratio))
+        sprite, ratio = look_of(style, name, zone, z, rank, country=country, height=height)
+        target = max(0.8, float(height))
+        if sprite == "alpenrose_shrub":
+            target *= .8  # Low alpine growth. TreeFX scales to target height regardless of the authored mesh size.
+        placed.append(treefx.placement(treefx.model_of(sprite), (x, z - SINK_M, -y), yaw, target, ratio))
     return placed
 
 

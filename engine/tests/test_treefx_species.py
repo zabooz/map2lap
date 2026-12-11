@@ -17,6 +17,86 @@ NEW = ("fir", "pine", "stone_pine", "cypress", "olive", "acacia", "baobab", "pal
 
 
 class SpeciesTest(unittest.TestCase):
+    def test_climate_mix_reuses_original_bushes_without_adding_placements(self):
+        for zone, shrub in (("temperate", "shrub_flowers"), ("desert", "dry_shrub"), ("rainforest", "jungle_bush")):
+            rows = [("shrub", i, 0, 1700, 0, 1, i / 1000) for i in range(120)]
+            placed = trees.placements(rows, zone=zone)
+            self.assertEqual(len(placed), len(rows))
+            names = {p["model"] for p in placed}
+            self.assertTrue({shrub, shrub + "_classic"} <= names)
+            if zone != "desert":
+                self.assertIn("shrub_classic", names)
+            for name in names:
+                if name.endswith("_classic"):
+                    self.assertIs(treefx.model(name)[1], treefx.base_model(name.removesuffix("_classic"))[1])
+
+    def test_alpenrose_is_compact_at_native_and_generated_sizes(self):
+        name = "alpenrose_shrub"
+        height, width = treefx.size(name)
+        self.assertAlmostEqual(height, .7854, places=3)
+        self.assertAlmostEqual(width, 1.8234, places=3)
+        for source_height in (.65, 1., 1.2):
+            rows = [("shrub", i, 0, 1600, 0, source_height, i / 1000) for i in range(120)]
+            plants = trees.placements(rows, zone="temperate", country="AT")
+            self.assertIn(name, [plant["model"] for plant in plants])
+            for plant in plants:
+                expected = max(.8, source_height) * (.8 if plant["model"] == name else 1.)
+                self.assertAlmostEqual(plant["size"] * treefx.size(plant["model"])[0], expected, delta=.002)
+
+    def test_austrian_mountain_shrub_keeps_shaded_green_leaves_in_snow(self):
+        import io
+        from PIL import Image
+        rows = [("shrub", i, 0, 1600, 0, 1, i / 1000) for i in range(120)]
+        key = "alpenrose_shrub"
+        self.assertIn(key, {p["model"] for p in trees.placements(rows, zone="temperate", country="AT")})
+        self.assertNotIn(key, {p["model"] for p in trees.placements(rows, zone="rainforest", country="BR")})
+        low = [(g, x, y, 250, a, h, r) for g, x, y, z, a, h, r in rows]
+        self.assertNotIn(key, {p["model"] for p in trees.placements(low, country="AT")})
+        native = treefx.read_bin(io.BytesIO(treefx.bin_bytes(key, "winter", bright_snow=True)))
+        atlas = np.asarray(Image.open(io.BytesIO(native["textures"][native["lods"][0]["parts"][0]["diffuse"]])))
+        summer = np.asarray(treefx.model(key)[0])
+        np.testing.assert_array_equal(atlas[..., 3], summer[..., 3])
+        leaves = atlas[:treefx.T]  # A and B are leaves; the solid bark swatch in D covers a whole quadrant.
+        opaque = leaves[..., 3] > 128
+        dark_green = (leaves[..., 1] > leaves[..., 0]) & (leaves[..., 1] < 130)
+        frost = np.min(leaves[..., :3], axis=2) > 160
+        self.assertGreater((dark_green & opaque).sum(), opaque.sum() / 3)
+        self.assertGreater((frost & opaque).sum(), opaque.sum() / 20)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "placed.bin")
+            treefx.write_bin(path, key)
+            preview = treefx.canonical_model(path)
+            winter_map = preview["seasonal"]["winter_map"]
+            np.testing.assert_array_equal(np.asarray(Image.open(io.BytesIO(preview["textures"][winter_map]))), atlas)
+
+    def test_authored_bush_lods_and_atlas_reach_treefx(self):
+        from app import modeldata
+        from pathlib import Path
+        import io
+        from PIL import Image
+        for name in treefx.AUTHORED_BUSHES:
+            with self.subTest(name=name):
+                root = Path(__file__).resolve().parents[2]
+                source = modeldata.load((root / "assets/bushes" / (name + ".glb")).read_bytes())
+                tree = treefx.read_bin(io.BytesIO(treefx.bin_bytes(name)))
+                self.assertEqual(len(source.primitives), 3)
+                self.assertEqual(tree["seasonal"]["species"], name)
+                for part, lod in zip(source.primitives, tree["lods"], strict=True):
+                    native = lod["parts"][0]
+                    np.testing.assert_allclose(part.positions, native["pos"], atol=1e-5)
+                    np.testing.assert_array_equal(part.indices.ravel(), native["indices"])
+                texture = tree["textures"][native["diffuse"]]
+                np.testing.assert_array_equal(Image.open(io.BytesIO(texture)), Image.open(io.BytesIO(source.images[0])))
+
+    def test_temperate_bushes_shed_their_leaves_and_retain_snow_visible_wood(self):
+        for name in ("shrub", "shrub_flowers"):
+            self.assertIn(name, treefx.DECIDUOUS)
+            winter = treefx.season_texture(name, "winter")
+            self.assertEqual(winter.getchannel("A").crop((0, 0, 512, 256)).getbbox(), None)
+            for lod in treefx.model(name)[1]:
+                self.assertTrue(any(u > .5 and v > .5 for u, v in lod.uv))
+            self.assertNotEqual(treefx.bin_bytes(name, "winter"), treefx.bin_bytes(name, "winter", bright_snow=True))
+
     def test_fir_has_its_own_dense_crown_and_retains_needles_in_every_season(self):
         self.assertEqual(treefx.model_of('fir'), 'fir')
         texture, lods = treefx.model('fir')
