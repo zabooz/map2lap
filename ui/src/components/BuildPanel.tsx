@@ -8,7 +8,7 @@ export function BuildPanel({options, onOptions, corridor, disabled}: {
   corridor?: {width: number; onWidth: (width: number) => void};
 }) {
   const {terrain_cell_m: terrainCell, parked_cars: parkedCars, tree_spacing_m: treeSpacing, ground_quality: groundQuality,
-         auto_stitch: autoStitch} = options;
+         auto_stitch: autoStitch, generate_ai_line: generateAiLine} = options;
   return (
     <section className={styles.panel} data-testid="build-options" aria-labelledby="build-options-title">
       <h2 id="build-options-title" data-testid="build-options-title" className={styles.title}>Build options</h2>
@@ -45,7 +45,7 @@ export function BuildPanel({options, onOptions, corridor, disabled}: {
       </div>
       <div className={`${styles.row} ${styles.stitch}`}>
         <div><b className={styles.label}>Auto-Stitch</b><span id="auto-stitch-hint" className={styles.detail}>
-          Experimental. Smooths bridge and tunnel joins along the route.</span></div>
+          Experimental. Smooths bridge and tunnel joins.</span></div>
         <div className={styles.choice}>
           <span className={!autoStitch ? styles.active : ""}>Off</span>
           <button type="button" role="switch" aria-label="Auto-Stitch" aria-checked={autoStitch} aria-describedby="auto-stitch-hint"
@@ -53,6 +53,16 @@ export function BuildPanel({options, onOptions, corridor, disabled}: {
           <span className={autoStitch ? styles.active : ""}>On</span>
         </div>
       </div>
+      {corridor && <div className={`${styles.row} ${styles.aiLine}`}>
+        <div><b className={styles.label}>AI line</b><span id="ai-line-hint" className={styles.detail}>
+          Generate AI line now or later in the Editor.</span></div>
+        <div className={styles.choice}>
+          <span className={!generateAiLine ? styles.active : ""}>Off</span>
+          <button type="button" role="switch" aria-label="AI line" aria-checked={generateAiLine} aria-describedby="ai-line-hint"
+                  disabled={disabled} className={styles.toggle} onClick={() => onOptions({generate_ai_line: !generateAiLine})}><span /></button>
+          <span className={generateAiLine ? styles.active : ""}>On</span>
+        </div>
+      </div>}
       {corridor && <div className={styles.corridor}>
         <div className="label-row"><span>Corridor each side</span><span className="val" data-testid="build-corridor-value">±{corridor.width} m</span></div>
         <input type="range" min={WIDTH_RANGE[0]} max={WIDTH_RANGE[1]} step={WIDTH_RANGE[2]} value={corridor.width}

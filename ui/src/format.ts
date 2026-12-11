@@ -29,7 +29,7 @@ export function fmtSize(t: {area_m: [number, number] | null; length_m: number}) 
                   : `${(t.length_m / 1000).toFixed(2)} km`;
 }
 
-export function buildOptionRows(options: Partial<BuildOptions>) {
+export function buildOptionRows(options: Partial<BuildOptions>, area = false) {
   const {terrain_cell_m: grid, ground_quality: textures, parked_cars: cars, auto_stitch: stitch, tree_spacing_m: spacing} = options;
   const onOff = (value?: boolean) => value === undefined ? "—" : value ? "On" : "Off";
   return [
@@ -37,6 +37,7 @@ export function buildOptionRows(options: Partial<BuildOptions>) {
     ["Ground textures", textures?.toUpperCase() ?? "—"],
     ["Parked cars", onOff(cars)],
     ["Auto-Stitch", onOff(stitch)],
+    ...(area ? [] : [["AI line", onOff(options.generate_ai_line ?? true)]]),
     ["Tree spacing", spacing === undefined ? "—" : spacing === 0 ? "Original" : `Min. ${spacing} m`],
   ] as const;
 }

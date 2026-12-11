@@ -215,18 +215,28 @@ class CircuitBuildTest(unittest.TestCase):
             Path(kn5).write_bytes(b"kn5")
             return kn5
 
-        for made in (True, False):
+        for made in (True, False, None):
+            anchor["generate_ai_line"] = made is not None
+            lane = self.installed / generator.fastlane.FILE
+            lane.parent.mkdir(exist_ok=True)
+            lane.write_bytes(b"old AI")
+            progress = mock.Mock()
             with self.subTest(made=made), \
                     mock.patch.object(generator.farview, "build", return_value=None), \
                     mock.patch.object(generator, "where", return_value=("", "")), \
                     mock.patch.object(generator.settings, "load", return_value={"debug_app": False}), \
                     mock.patch.object(generator.make_track_folder, "make", return_value=str(self.installed)), \
                     mock.patch.object(generator.obj_to_kn5, "convert", side_effect=convert), \
-                    mock.patch.object(generator.fastlane, "regenerate", return_value=made), \
+                    mock.patch.object(generator.fastlane, "regenerate", return_value=made) as regenerate, \
                     mock.patch.object(generator.dnfparking, "install"):
                 result = generator._finish("test", "Test", self.work, anchor, np.asarray(anchor["route"]), COORDS, [],
-                                           (0, 0, 0), 0, lambda msg: None, lambda *progress: None, False, None)
-                self.assertIs(made, result["ai_line"])
+                                           (0, 0, 0), 0, lambda msg: None, progress, False, None)
+                self.assertIs(made, result.get("ai_line"))
+                if made is None:
+                    regenerate.assert_not_called()
+                    self.assertFalse(lane.exists())
+                    self.assertNotIn(mock.call("ai_line", 0, 0), progress.call_args_list)
+                    self.assertTrue((self.installed / generator.fastlane.ROUTE).is_file())
 
     def test_installed_rebuild_drops_draft_and_history(self):
         files = self.draft_files()

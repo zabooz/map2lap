@@ -298,7 +298,7 @@ export function Inspector({name, picked, surfaces, marked, view, state, onSurfac
       {buildOptions && <section className={styles.section} aria-label="Build options">
         <h3>Build options</h3>
         <dl className={styles.rows}>
-          {buildOptionRows(buildOptions).map(([label, value]) => <Row key={label} label={label}>{value}</Row>)}
+          {buildOptionRows(buildOptions, !!buildOptions.area).map(([label, value]) => <Row key={label} label={label}>{value}</Row>)}
           {buildOptions.width != null && <Row label="Corridor each side">±{buildOptions.width} m</Row>}
         </dl>
       </section>}

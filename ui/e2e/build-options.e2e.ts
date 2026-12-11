@@ -18,10 +18,50 @@ test("new builds start at 2 m tree spacing with half-metre steps from Original t
   await expect(spacing).toHaveValue("20");
 });
 
+test("AI line can be deferred at build time and calculated later in the Editor", async ({page}) => {
+  await page.goto("/");
+  const toggle = page.getByRole("switch", {name: "AI line", exact: true});
+  await expect(toggle).toHaveAccessibleDescription("Generate AI line now or later in the Editor.");
+  await expect(toggle).toBeChecked();
+  await page.getByRole("button", {name: "Area", exact: true}).click();
+  await expect(toggle).toHaveCount(0);
+  await page.getByRole("button", {name: "Circuit", exact: true}).click();
+  await expect(toggle).toBeChecked();
+  await page.getByRole("button", {name: "Route", exact: true}).click();
+  await toggle.click();
+  await page.getByLabel("Track name").fill("Deferred");
+  await clickMap(page, .3, .3);
+  await clickMap(page, .6, .6);
+  await expect(page.getByRole("textbox", {name: "Track code"})).toHaveValue(/^M2L5-/);
+  const steps = card(page).getByRole("list", {name: "Build steps"});
+  const skipped = steps.getByRole("listitem", {name: "Generating AI line, Skipped"});
+  await expect(skipped).toContainText("Skipped");
+  await expect(skipped.locator("svg")).toBeVisible();
+  await expect(steps.getByRole("listitem")).toHaveCount(8);
+  const requested = page.waitForRequest(r => r.url().endsWith("/api/build"));
+  await page.locator("#go").click();
+  expect((await requested).postDataJSON().generate_ai_line).toBe(false);
+  await expect(card(page)).toContainText("Installed in Assetto Corsa.");
+  await expect(steps.getByRole("listitem", {name: /Complete/})).toHaveCount(7);
+  await expect(skipped).toContainText("Skipped");
+  const completedTick = steps.getByRole("listitem", {name: /Complete/}).first().locator("svg");
+  await expect(skipped.locator("svg")).toHaveCSS("color", await completedTick.evaluate(el => getComputedStyle(el).color));
+  await page.getByTestId("nav-my-tracks").click();
+  await page.locator("#pane-mine").getByRole("button").filter({hasText: "Deferred"}).click();
+  await expect(toggle).not.toBeChecked();
+
+  await openEditor(page, "deferred");
+  await page.getByRole("button", {name: "Move line", exact: true}).click();
+  await expect(page.locator("#edit-ai-line-set")).toContainText("No AI line is installed");
+  await page.getByRole("button", {name: "Recalculate AI line"}).click();
+  await expect(page.getByText("AI line updated", {exact: true})).toBeVisible();
+  expect((await page.request.get("/__test/fast-lane?name=deferred")).ok()).toBe(true);
+});
+
 test("Auto-Stitch starts off, joins the track code and the build, and a rebuild keeps it", async ({page, backend}) => {
   await page.goto("/");
   const toggle = page.getByTestId("build-options").getByRole("switch", {name: "Auto-Stitch"});
-  await expect(toggle).toHaveAccessibleDescription("Experimental. Smooths bridge and tunnel joins along the route.");
+  await expect(toggle).toHaveAccessibleDescription("Experimental. Smooths bridge and tunnel joins.");
   await expect(toggle).not.toBeChecked();
   await toggle.click();
   await page.getByLabel("Track name").fill("Stitched");

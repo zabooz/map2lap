@@ -53,25 +53,26 @@ const big = (title: ReactNode, note: ReactNode) => (
   <><div className={styles.big}>{title}</div><p className="small muted">{note}</p></>
 );
 
-function OptionsSummary({options, width}: {options: Partial<BuildOptions>; width?: number}) {
+function OptionsSummary({options, width, area = false}: {options: Partial<BuildOptions>; width?: number; area?: boolean}) {
   return <dl className={styles.stats}>
     {width != null && <Stat label="Corridor" value={`±${Math.round(width)} m`} />}
-    {buildOptionRows(options).map(([label, value]) => <Stat key={label} label={label} value={value} />)}
+    {buildOptionRows(options, area).map(([label, value]) => <Stat key={label} label={label} value={value} />)}
   </dl>;
 }
 
-function BuildSteps({phases, status}: {phases: string[]; status?: BuildStatus}) {
+function BuildSteps({phases, status, generateAiLine}: {phases: string[]; status?: BuildStatus; generateAiLine?: boolean}) {
   const current = phases.indexOf(status?.progress?.phase ?? "");
   const active = status?.state;
   return <ol className={styles.steps} aria-label="Build steps">
     {phases.map((phase, i) => {
-      const skipped = active === "done" && phase === "ai_line" && status?.result?.ai_line === false;
-      const state = skipped ? "Failed" : active === "done" || i < current ? "Complete" : i !== current ? "Waiting"
+      const skipped = phase === "ai_line" && generateAiLine === false;
+      const failedLine = phase === "ai_line" && active === "done" && status?.result?.ai_line === false;
+      const state = skipped ? "Skipped" : failedLine ? "Failed" : active === "done" || i < current ? "Complete" : i !== current ? "Waiting"
         : active === "stopped" ? "Stopped" : active === "error" ? "Failed" : active === "stopping" ? "Stopping" : "Running";
       const label = PHASES[phase]?.replace(" …", "") ?? phase;
       return <li key={phase} data-state={state} title={state} aria-label={`${label}, ${state}`} aria-current={state === "Running" ? "step" : undefined}>
-        <span className={styles.marker} aria-hidden="true">{state === "Complete" && <TickIcon />}</span>
-        {label}
+        <span className={styles.marker} aria-hidden="true">{(state === "Complete" || skipped) && <TickIcon />}</span>
+        {label}{skipped && <span>Skipped</span>}
       </li>;
     })}
   </ol>;
@@ -227,7 +228,7 @@ function shownOf(a: {status: BuildStatus; showResult: boolean; tab: Tab; mode: M
           <Stat label="Area" value={`${(sel.w * sel.h / 1e6).toFixed(1)} km²`} />
           <Stat label="Tiles" value={sel.tiles} />
         </dl>
-        {!sel.ok && <OptionsSummary options={a.options} />}
+        {!sel.ok && <OptionsSummary options={a.options} area />}
       </>)};
   }
   if (sel?.kind === "msg") {
@@ -278,10 +279,10 @@ export function StatusCard(props: Parameters<typeof shownOf>[0] & {footer: React
   const job = building || (props.showResult && status.state !== "idle");
   const preview = picked ? !picked.edited && !picked.official : props.tab === "new" && selection?.ok;
   const showPlan = job ? building || status.plan || status.progress || status.result : preview;
-  const area = job ? status.progress?.steps === AREA_STEPS.length || !!status.result?.area_m || !!installed?.area
+  const area = job && status.plan ? !status.plan.phases.includes("route") : job ? status.progress?.steps === AREA_STEPS.length || !!status.result?.area_m || !!installed?.area
     : picked ? !!picked.area : props.mode === "area";
-  const phases = (job && status.plan?.phases) || (area ? AREA_STEPS : ROUTE_STEPS);
   const options = job ? status.plan?.options ?? installed : props.options;
+  const phases = (job && status.plan?.phases) || (area ? AREA_STEPS : ROUTE_STEPS);
   const corridor = job ? status.plan?.width : picked && !area ? props.width : undefined;
   return (
     <div className={styles.card} data-job={job || undefined} data-testid="status-card">
@@ -295,9 +296,9 @@ export function StatusCard(props: Parameters<typeof shownOf>[0] & {footer: React
           {showPlan && <div className={styles.plan}>
             {(job || props.tab === "new") && <>
               <h3>Build steps</h3>
-              <BuildSteps phases={phases} status={job ? status : undefined} />
+              <BuildSteps phases={phases} status={job ? status : undefined} generateAiLine={options?.generate_ai_line} />
             </>}
-            {options && <><h3>Build options</h3><OptionsSummary options={options} width={corridor} /></>}
+            {options && <><h3>Build options</h3><OptionsSummary options={options} width={corridor} area={area} /></>}
           </div>}
         </div>
         {props.footer}

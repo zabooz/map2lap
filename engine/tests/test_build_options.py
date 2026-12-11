@@ -15,6 +15,19 @@ from app import buildoptions, mytracks, trackcode
 
 
 class TrackCodeGridTest(unittest.TestCase):
+    def test_deferred_ai_line_survives_sharing_and_reaches_the_build(self):
+        normal = self.info()
+        deferred = self.info(generate_ai_line=False, auto_stitch=True)
+        self.assertEqual(trackcode.encode(normal), trackcode.encode(self.info(generate_ai_line=True)))
+        self.assertTrue(trackcode.decode(trackcode.encode(normal))["generate_ai_line"])
+        code = trackcode.encode(deferred)
+        self.assertTrue(code.startswith("M2L5-"))
+        self.assertFalse(trackcode.decode(code)["generate_ai_line"])
+        with mock.patch.dict(os.environ, buildoptions.environment(deferred)):
+            self.assertFalse(buildoptions.from_environment()["generate_ai_line"])
+        with self.assertRaises(ValueError):
+            buildoptions.checked({"generate_ai_line": "false"})
+
     def test_hd_quality_roundtrips_and_old_codes_stay_sd(self):
         hd = trackcode.encode(self.info(ground_quality='hd'))
         self.assertTrue(hd.startswith('M2L3-'), 'Old apps must refuse HD instead of silently building SD')
@@ -104,7 +117,7 @@ class BuildGridTest(unittest.TestCase):
         with mock.patch.object(server.threading, "Thread") as thread:
             status, _ = server.start_build("stitch", "Stitch", [(46, 14), (47, 15)], 100, None, auto_stitch=True)
         self.assertEqual(status, 200)
-        self.assertEqual(thread.call_args.kwargs["kwargs"], {"auto_stitch": True})
+        self.assertEqual(thread.call_args.kwargs["kwargs"], {"auto_stitch": True, "generate_ai_line": True})
         with mock.patch.object(server.threading, "Thread") as thread:
             self.assertEqual(server.start_build("stitch", "Stitch", [(46, 14), (47, 15)], 100, None, auto_stitch=1)[0], 400)
             thread.assert_not_called()
@@ -131,7 +144,7 @@ class BuildGridTest(unittest.TestCase):
         self.assertIsNone(server.job["progress"])
         self.assertEqual(server.job["plan"], {"title": "Grid", "phases": server.generator.AREA_PHASES,
                          "options": {"terrain_cell_m": 1, "ground_quality": "hd", "tree_spacing_m": 0,
-                                     "auto_stitch": False, "parked_cars": True}})
+                                     "auto_stitch": False, "parked_cars": True, "generate_ai_line": True}})
 
     def test_car_and_tree_options_are_captured_per_build_and_shared_in_codes(self):
         with mock.patch.object(server.threading, "Thread") as thread:

@@ -56,4 +56,4 @@ stretch fast, and `--holes` on `measure.py` sorts the gaps in the ground by whet
 A track code holds the title, track version, pins and corridor width or Area bounds, and terrain and scenery options.
 Circuit codes mark the pins as a closed lap. Importing a code routes the pins on the current map.
 `app/trackcode.py` writes `M2L1-` for default options, `M2L2-` for non-default grid, parked-car or tree-spacing choices,
-and `M2L3-` for HD ground. The installed track also records its map-data versions in `data/map2lap.json`.
+`M2L3-` for HD ground, `M2L4-` for Auto-Stitch and `M2L5-` for deferred AI line generation. The installed track also records its map-data versions in `data/map2lap.json`.

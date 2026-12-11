@@ -786,6 +786,8 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
     lat0, lon0, width, length, points = anc["lat"], anc["lon"], anc["width"], anc["length_m"], anc["points"]
     area = anc.get("area")
     circuit = anc.get("kind") == "circuit"
+    options = buildoptions.checked(anc)
+    generate_ai_line = not area and options["generate_ai_line"]
     n_obj, n_verts, tris = figures
     size = None
     if area:
@@ -832,7 +834,7 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
         model = os.path.join(root, name + ".kn5")
         dnfparking.remove(model)
         route_race.remove_generated_files(model)
-        if not area:
+        if generate_ai_line:
             previous_lane = ailinestate.previous_build_lane(Path(root))
         (Path(root) / fastlane.FILE).unlink(missing_ok=True)
         (Path(root) / ailinestate.FILE).unlink(missing_ok=True)
@@ -873,18 +875,19 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
         # The debug rebuild places gates on the rebuilt road using the original approach and finish target.
         info["stage_timing"] = {key: anc["timing"][key] for key in
                                 ("approach", "gate_approach_count", "start_m", "finish_m") if key in anc["timing"]}
-    info.update(buildoptions.checked(anc))
+    info.update(options)
     info["code"] = trackcode.encode(info)
     # The route anchors travel with the rebuilt copy, whose new meshes become its Editor source.
     ai = {key: anc[key] for key in ("aiCorrections", "aiMargins") if anc.get(key)}
     if ai:
         info["edits"] = ai
     mytracks.save(root, info)
-    ai_line = None                  # (an area has none)
-    if not area:
+    ai_line = None
+    if generate_ai_line:
         progress("ai_line", 0, 0)
         # False when it was skipped (the reason is in the log): the track stays installed, the page marks the step
         ai_line = bool(fastlane.regenerate(kn5_path, circuit=circuit, log=log, previous=previous_lane))
+    if not area:
         dnfparking.install(Path(kn5_path))
     progress("clean", 0, 0)
     if cache_gb is not None:

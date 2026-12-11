@@ -32,7 +32,8 @@
             color: var(--muted); font-size: 13px; }
 .marker { flex: 0 0 14px; height: 14px; display: grid; place-items: center; }
 .marker:empty::before { content: ""; width: 7px; height: 7px; border: 1px solid currentColor; border-radius: 50%; }
-.steps [data-state=Complete] .marker { color: var(--ok); }
+.steps :is([data-state=Complete], [data-state=Skipped]) .marker { color: var(--ok); }
+.steps [data-state=Skipped] > :last-child { margin-left: auto; }
 .steps [aria-current=step] { background: var(--accent-soft); color: var(--accent); font-weight: 650; }
 .steps [aria-current=step] .marker::before { width: 10px; height: 10px; border-width: 2px; border-right-color: transparent; }
 @media (prefers-reduced-motion: no-preference) {

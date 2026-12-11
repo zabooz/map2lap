@@ -265,7 +265,9 @@ and bridges, keeping fences off the carriageway wherever it is exposed.
 
 ## AI line
 
-Route and Circuit builds attempt to generate `ai/fast_lane.ai` on the finished track. A failed line calculation is
+Route and Circuit builds generate `ai/fast_lane.ai` by default. With **AI line** off in Build options, a rebuild
+clears the previous spline and keeps the route and timing markers. **Recalculate AI line** in the Editor can
+generate the first line from that finished track. A failed line calculation is
 logged and the track can still be driven solo. Editor Save carries the installed line for display
 and updates it in the background when its inputs change. A Race with opponents requires a current or explicitly accepted manual line. Practice,
 Hotlap and solo Race skip this step. The Editor can explicitly recalculate the saved track's line.

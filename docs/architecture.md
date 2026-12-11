@@ -14,7 +14,7 @@ server.py (generator page) ─► generator.py (its own process per build)
    → make_track_folder.py: surfaces.ini, ext_config.ini (+ water animation), map.png with the route, ui
    → obj_to_kn5.py: part OBJs → mesh nodes → .kn5 straight into the track folder
    → data/map2lap.json (settings for "Rebuild")
-   → on Routes and Circuits: generate the AI line on the finished collision road and look for off-road DNF parking
+   → on Routes and Circuits: generate the optional AI line on the finished collision road and look for off-road DNF parking
    → tidy the map data cache (mapcache.py), delete the work folder
      out/tracks/<name> unless "Keep build files" is on (the page's default)
 ```
@@ -176,15 +176,17 @@ releases, the build stops before installing the track. Converting kept OBJ parts
 ### Terrain and scenery build options
 
 `app/buildoptions.py` validates the per-track choices: terrain spacing (2 m by default, optionally 1 m), parked cars
-(on by default), minimum tree spacing, ground texture quality (SD by default) and Auto-Stitch (off by default). The new-track form starts tree spacing at 2 m. Its slider runs from
+(on by default), minimum tree spacing, ground texture quality (SD by default) and Auto-Stitch (off by default).
+Routes and Circuits also generate an AI line by default. Set `M2L_GENERATE_AI_LINE=0` to defer it to the Editor.
+The new-track form starts tree spacing at 2 m. Its slider runs from
 Original (0 m) to 20 m in 0.5 m steps. The data reader still accepts saved spacings up to 100 m; missing values in old
 tracks and codes mean Original. The generator page captures the choices
 when starting each build and passes an isolated child environment. They are saved in the anchor and track settings;
 Rebuild, Build as copy and track codes retain them. Route rebuilds and copies also accept a changed corridor width,
 falling back to the track's saved width when none is supplied. Circuit rebuilds and copies reuse the installed lap
 from `data/map2lap_route.txt` and place the timing lines and grid on the rebuilt road. If the saved line is missing,
-the generator routes the pins again. A malformed saved line stops the rebuild. Choices beyond the legacy defaults use `M2L2-`
-codes so older applications refuse them rather than silently ignoring them; HD uses `M2L3-` and Auto-Stitch `M2L4-`. SD with 2 m terrain, cars on, Original trees and no Auto-Stitch retains `M2L1-`.
+the generator routes the pins again. A malformed saved line stops the rebuild.
+The code prefix identifies the options needed to reproduce a build. See [Sharing a track](ac-reports.md#sharing-a-track).
 
 ### Auto-Stitch
 
