@@ -34,6 +34,15 @@ float4 main(PS_IN pin) {
 }
 ]]
 
+-- The track owns a single translucent KN5 containing only the selected bales' upper faces.
+local hasBales = __HAS_BALES__
+local baleHolder, baleModel
+function script.update()
+  if not hasBales or baleHolder then return end
+  baleHolder = ac.findNodes('luaRoot:yes'):createNode('M2L_BALE_SNOW', false)
+  baleModel = baleHolder:loadKN5('map2lap_bale_snow.kn5')
+end
+
 local batches
 local function texture(mesh, slot)
   local filename = mesh:getTextureSlotFilename(1, slot)

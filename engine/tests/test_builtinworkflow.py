@@ -14,6 +14,123 @@ from track import kn5, objectlist
 
 
 class WorkflowTest(Base):
+    def test_winter_parking_preserves_geometry_and_chooses_cars_by_spot(self):
+        from app import parkedmodels, seasons
+        part = Path(self.ac, "t_2_1.obj")
+        tile = objectlist.TileList()
+        tile.parked = [{"at": [x, 1, -6], "basis": np.eye(3).ravel().tolist(), "key": "p1_zenvo_a"}
+                       for x in range(-20, 20, 3)]
+        tile.save(part)
+        parkedmodels.finish_build(self.kn5, [part])
+        folder = Path(self.kn5).parent
+        script = folder / "extension" / parkedmodels.SCRIPT
+        stock = script.read_bytes()
+        seasons.install(folder, "winter")
+        winter = script.read_text()
+        rows = [line.split() for line in winter.split("[[\n")[1].split("\n]]")[0].splitlines()]
+        self.assertEqual({14}, {len(row) for row in rows})
+        self.assertEqual({"0", "1"}, {row[-1] for row in rows})
+        self.assertEqual([int(parkedmodels.snowy_spot(float(row[10]), float(row[12]))) for row in rows],
+                         [int(row[13]) for row in rows])
+        self.assertIn("v[14]", winter)
+        bank = folder / parkedmodels.FOLDER
+        snowy, = bank.glob("winter*.kn5")
+        source, covered = (kn5.read(file) for file in (bank / "models.kn5", snowy))
+        snow = next(i for i, mat in enumerate(covered["materials"]) if mat.name == "m2l_parked_snow")
+        surfaces = covered["root"].children
+        self.assertTrue(any(mesh.material == snow for mesh in surfaces))
+        self.assertTrue(any(mesh.material != snow for mesh in surfaces))
+        for mesh in surfaces:
+            faces = mesh.indices.reshape(-1, 3)
+            normals = mesh.vertices["normal"][faces].mean(axis=1)
+            if mesh.material == snow:
+                self.assertTrue((normals[:, 1] > .60).all())
+        self.assertEqual(sum(m.indices.size for m in source["root"].children), sum(m.indices.size for m in surfaces))
+        stamp = snowy.stat().st_mtime_ns
+        seasons.install(folder, "summer")
+        self.assertEqual(stock, script.read_bytes())
+        seasons.install(folder, "winter")
+        self.assertEqual(winter, script.read_text())
+        self.assertEqual(stamp, snowy.stat().st_mtime_ns)
+
+    def test_winter_spot_covers_three_fifths_of_positions(self):
+        from app.parkedmodels import snowy_spot
+        covered = sum(snowy_spot(x, z) for x in range(-125, 126) for z in range(-125, 126))
+        self.assertAlmostEqual(covered / 251**2, 0.60, delta=.002)
+
+    def test_winter_hay_caps_follow_saved_bales_and_preserve_the_clear_neighbour(self):
+        from io import BytesIO
+        from PIL import Image
+        from app import balesnow, seasons, trackmodels
+        models = []
+        for n, key in enumerate(builtinobjects.HAY_BALES):
+            for x in (3, 5):  # At z=0 the position draw is 148 (snow) or 235 (clear).
+                models.append({**self.add(key), "at": [x + 251 * n, 0, 0]})
+        self.keep(models)
+        trackcopy.save(self.ac, self.name, "hay", "Hay")
+        folder = Path(self.root).parent / "hay"
+        ext = folder / "extension"
+        bank = ext / balesnow.FILE
+        original = bank.read_bytes()
+        bank.unlink()  # An earlier saved track has its portable models, but no winter caps yet.
+        # A missing Editor snapshot for a different object must not prevent the saved KN5 from being driven.
+        unrelated = folder / trackmodels.BUNDLE / "assets" / "incomplete" / "asset.json"
+        unrelated.parent.mkdir()
+        unrelated.write_bytes(b"")
+        seasons.install(folder, "winter")
+        self.assertEqual(bank.read_bytes(), original)
+        self.assertIn("local hasBales = true", (ext / "map2lap_snow_cover.lua").read_text())
+        winter = kn5.read(bank)
+        self.assertEqual(winter["materials"][0].blend, 1)
+        with Image.open(BytesIO(winter["textures"][0][2])) as dust:
+            self.assertEqual(dust.getpixel((0, 0))[3], 0)
+            self.assertAlmostEqual(dust.getpixel((dust.width - 1, 0))[3] / 255, .45, delta=.01)
+        meshes = winter["root"].children
+        self.assertTrue(all(m.visible and m.transparent and m.name.startswith("nocol_") for m in meshes))
+        original_meshes = kn5.read(folder / "hay.kn5")["root"].children
+        originals = [m for m in original_meshes if m.cls == 2]
+        objects = trackview.list_of(folder / "hay.kn5")
+        expected = []
+        for model in models[::2]:
+            for index, first, count in objects[model["id"]]["faces"][0]:
+                mesh = originals[index]
+                if not mesh.renderable or not mesh.visible:
+                    continue
+                faces = mesh.indices.reshape(-1, 3)[first:first + count]
+                top = mesh.vertices["normal"][faces, 1].max(axis=1) > .55
+                expected.extend(mesh.vertices["pos"][faces[top]].reshape(-1, 3))
+        points = np.concatenate([m.vertices["pos"][m.indices] for m in meshes])
+        expected = np.asarray(expected)
+        self.assertEqual(len(expected), len(points))
+        def sorted_points(p):
+            return p[np.lexsort((p[:, 1], p[:, 2], p[:, 0]))]
+        np.testing.assert_allclose(sorted_points(points), sorted_points(expected) + [0, .004, 0], atol=1e-6)
+        for group in range(len(builtinobjects.HAY_BALES)):
+            self.assertTrue(np.any(abs(points[:, 0] - (3 + 251 * group)) < 1))
+        seasons.install(folder, "summer")
+        self.assertIn("ACTIVE=0", (ext / "map2lap_seasons.ini").read_text())
+
+
+    def test_only_the_two_delineator_lenses_return_headlight_illumination_on_save(self):
+        from app import trackvariation
+        models = [self.add(key) for key in ("at-delineator", "at-snow-delineator")]
+        self.keep(models)
+        trackcopy.save(self.ac, self.name, "reflectors", "Reflectors")
+        folder = Path(self.ac, "content/tracks/reflectors")
+        data = kn5.read(folder / "reflectors.kn5")
+        lenses = [i for i, mat in enumerate(data["materials"]) if any(p[0] == "m2lRetroreflective" and p[1] == 1 for p in mat.props)]
+        self.assertEqual(len(lenses), 2)
+        meshes = list(kn5.walk_meshes(data["root"]))
+        for i in lenses:
+            triangles = sum(len(mesh.indices) // 3 for mesh in meshes if mesh.material == i)
+            self.assertEqual(triangles, 12)  # six existing faces per painted lens, no extra glow geometry
+        config = (folder / "extension" / trackvariation.FILE).read_text()
+        names = {data["materials"][i].name for i in lenses}
+        line = next(line for line in config.splitlines() if line.startswith("MATERIALS = "))
+        self.assertEqual(set(line.removeprefix("MATERIALS = ").split(", ")), names)
+        self.assertIn("SHADER = ksPerPixelReflection", config)
+        self.assertIn("extBounceBack, 20", config)
+
     def setUp(self):
         super().setUp()
         patch = mock.patch.object(objectlibrary, "ROOT", self.ac)

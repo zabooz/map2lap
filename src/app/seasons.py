@@ -2,6 +2,7 @@
 from collections import Counter
 from functools import cache
 import hashlib
+import math
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -17,6 +18,13 @@ GROUND_MESHES = '1ROAD_ground_?, 1GRASS_ground_?, 1GRAVEL_ground_?, nocol_ground
 # Dedicated roof texture families only; office glass and concrete walls must not receive roof snow.
 # Keep the Editor's isRoofMaterial selector in scene/seasons.ts in step with this list.
 ROOF_KINDS = ('rsl', 'rsh', 'rme', 'rfl', 'fbc', 'veg', 'pol', 'sol', 'tha', 'rgl', 'grv', 'bit', 'rtl', 'cop')
+
+
+def snowy_spot(x, z):
+    """Select about three in five metre-rounded AC positions for winter cover. Mirrors the Editor shader. Pure."""
+    east, south = math.floor(x + .5) % 251, math.floor(z + .5) % 251
+    mixed = (31 * east + 53 * south) % 251
+    return (mixed * mixed + 17 * south + 11 * east) % 251 < 151
 
 
 def resolve(options):
@@ -98,13 +106,20 @@ def install(track, season='summer'):
         raw = runtime_list(listing.parent, listing.read_text(encoding='utf-8-sig'), aliases).encode('utf-8')
         _write(ext / 'trees/trees_seasonal.txt', raw)
     if bright_snow:
+        from app import balesnow
+        bales = balesnow.prepare(ext.parent)
         cover = (Path(ROOT) / 'assets/weather/snow_cover.lua').read_bytes()
+        cover = cover.replace(b'__HAS_BALES__', b'true' if bales else b'false')
         cover = cover.replace(b'__ROOF_KINDS__', ' '.join(ROOF_KINDS).encode())
         paved = _paved_regions(Path(track))
         paved_file = ext / 'map2lap_snow_paved.txt'
         if paved or paved_file.exists():
             _write(paved_file, paved)
         _write(ext / 'map2lap_snow_cover.lua', cover.replace(b'__SNOW_WHITE_GAIN__', str(treefx.SNOW_WHITE_GAIN).encode()))
+    from app import parkedmodels
+    cars = parkedmodels.seasonal_script(ext.parent, season == 'winter')
+    if cars is not None:
+        _write(ext / parkedmodels.SCRIPT, cars)
     _write(ext / 'map2lap_seasons.ini', config(season, listing.is_file(), bright_snow=bright_snow))
 
 

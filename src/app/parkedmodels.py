@@ -1,14 +1,17 @@
 """One CSP model bank for every visible parked-car variant, shared by generated and edited placements."""
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
 import shutil
+from tempfile import NamedTemporaryFile
 
 import numpy as np
 
+from app.seasons import snowy_spot
 from app import builtinobjects, modeldata, modelmesh, trackmodels
 from scenery import parkedcars
-from track import kn5, objectlist, obj_to_kn5
+from track import kn5, objectlist, obj_to_kn5, textures
 
 FOLDER = Path("extension/map2lap_cars")
 CONFIG = "\n; Map2Lap parked cars\n[SCRIPT_...]\nSCRIPT = map2lap_parked_cars.lua\n"
@@ -41,6 +44,88 @@ function script.update(dt)
   ac.log('Map2Lap parked cars loaded: ' .. #models)
 end
 """
+
+
+def _winter_bank(bank, target):
+    """Partition existing car faces between the original finishes and one shared matte snow material."""
+    source = kn5.read(bank)
+    root = source["root"]
+    materials = source["materials"]
+    texture = "m2l_parked_snow.dds"
+    snow = len(materials)
+    light = trackmodels.light("vehicle")
+    props = [(key, value, (0., 0.), (0., 0., 0.), (0., 0., 0., 0.)) for key, value in light.items()]
+    materials.append(kn5.Material("m2l_parked_snow", "ksPerPixel", 0, 0, 0, props, [("txDiffuse", 0, texture)]))
+    images = [(name, raw) for name, _, raw in source["textures"]]
+    pixels = np.full((4, 4, 4), (222, 231, 236, 255), dtype=np.uint8)
+    images.append((texture, textures.dds_colour(pixels, "OPAQUE")))
+    meshes = []
+    caps = {}
+    for mesh in root.children:
+        faces = mesh.indices.reshape(-1, 3)
+        # Snow rests on bonnets and roofs. Lower wheel and bumper faces stay clear below hub height.
+        mask = ((mesh.vertices["normal"][faces, 1].mean(axis=1) > .60) &
+                (mesh.vertices["pos"][faces, 1].mean(axis=1) > .45))
+        if not mask.all():
+            used, inverse = np.unique(faces[~mask].ravel(), return_inverse=True)
+            meshes.append(replace(mesh, vertices=mesh.vertices[used], indices=inverse.ravel()))
+        if mask.any():
+            prefix = mesh.name.rsplit("_", 1)[0]
+            used, inverse = np.unique(faces[mask].ravel(), return_inverse=True)
+            caps.setdefault(prefix, []).append((mesh, mesh.vertices[used], inverse.reshape(-1, 3)))
+    for prefix, parts in caps.items():
+        vertices = np.concatenate([v for _, v, _ in parts])
+        offsets = np.cumsum([0, *[len(v) for _, v, _ in parts[:-1]]])
+        faces = np.concatenate([f + offset for (_, _, f), offset in zip(parts, offsets)])
+        for i, (v, f) in enumerate(modelmesh.pieces(vertices, faces)):
+            pos = v["pos"]
+            center = (pos.min(0) + pos.max(0)) / 2
+            radius = float(np.linalg.norm(pos - center, axis=1).max())
+            meshes.append(replace(parts[0][0], name=f"{prefix}_snow{i}", vertices=v, indices=f.ravel(),
+                                  material=snow, bs_center=tuple(center), bs_radius=radius,
+                                  lod_out=obj_to_kn5.view("1WALL_cars")[0] + radius))
+    root.children = meshes
+    with NamedTemporaryFile(dir=target.parent, delete=False) as out:
+        temporary = Path(out.name)
+    try:
+        kn5.write(temporary, images, materials, root)
+        temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def seasonal_script(track, winter):
+    """Resolve the generated parking list for this session, including previously saved 13-column lists."""
+    folder = Path(track) / FOLDER
+    script = folder.parent / SCRIPT
+    bank = folder / "models.kn5"
+    if not bank.is_file() or not script.is_file():
+        return None
+    original = script.read_text(encoding="utf-8")
+    if not winter and "v[14]" not in original:
+        return None
+    prefix = "local placements = [[\n"
+    body, separator, previous = original.removeprefix(prefix).partition("\n]]\n")
+    if not original.startswith(prefix) or not separator or "nocol_m2lcar_" not in previous:
+        return None
+    rows, flags = [], []
+    for line in body.splitlines():
+        fields = line.split()
+        if len(fields) not in (13, 14):
+            return None
+        rows.append(" ".join(fields[:13]))
+        if winter:
+            flags.append(snowy_spot(float(fields[10]), float(fields[12])))
+    loader = LOADER
+    if any(flags):
+        digest = trackmodels._file_hash(bank)
+        target = folder / f"winter1-{digest}.kn5"
+        if not target.is_file():
+            _winter_bank(bank, target)
+        rows = [f"{row} {int(flag)}" for row, flag in zip(rows, flags)]
+        loader = LOADER.replace("'map2lap_cars/models.kn5'",
+                                f"(v[14] == 1 and 'map2lap_cars/{target.name}' or 'map2lap_cars/models.kn5')")
+    return (prefix + "\n".join(rows) + separator + loader).encode()
 
 
 def write_bank(folder, assets):
@@ -79,7 +164,11 @@ def write_bank(folder, assets):
                     bs_radius=radius, lod_out=distance + radius, material=offset + part["material"]))
     kn5.write(file.with_suffix(".tmp"), images.items(), materials, root)
     file.with_suffix(".tmp").replace(file)
-    receipt.write_text(json.dumps({"inputs": signature, "sha256": trackmodels._file_hash(file)}), encoding="utf-8")
+    digest = trackmodels._file_hash(file)
+    receipt.write_text(json.dumps({"inputs": signature, "sha256": digest}), encoding="utf-8")
+    for previous in bank.glob("winter1-*.kn5"):
+        if previous.name != f"winter1-{digest}.kn5":
+            previous.unlink()
 
 
 def export(target, scan, edits):
@@ -112,6 +201,8 @@ def export(target, scan, edits):
         kept += block
     else:
         script.unlink(missing_ok=True)
+        for covered in (target / FOLDER).glob("winter1-*.kn5"):
+            covered.unlink()
         for filename in ("models.kn5", "models.json"):
             (target / FOLDER / filename).unlink(missing_ok=True)
     if kept != original:
