@@ -561,8 +561,7 @@ def bld_texture(kind, color, shutters, px):
 # tones in FACADE_LEVELS brightness levels.
 WALL_SOURCE = {"bne_tunnel_stone": "stn", "bne_tunnel_stone_in": "sti", "bne_tunnel_inner": "tub",
                "bne_bridge_concrete": "con"}
-CONCRETE_TONES = [(0.60, 0.59, 0.57), (0.54, 0.54, 0.53), (0.57, 0.54, 0.49), (0.50, 0.52, 0.54), (0.47, 0.46, 0.44),
-                  (0.56, 0.55, 0.50)]     # (texture mean: lighter, neutral, warmer, cooler, weathered concrete)
+CONCRETE_TONES = facades.CONCRETE_TONES
 STONE_TONES = [(0.48, 0.48, 0.47), (0.58, 0.50, 0.38), (0.50, 0.45, 0.39), (0.52, 0.43, 0.38), (0.40, 0.38, 0.35),
                (0.60, 0.57, 0.52)]        # (granite, sandstone, warm, reddish, dark, limestone)
 WALL_TONES = 6

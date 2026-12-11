@@ -15,6 +15,14 @@ from track.objectlist import TileList
 
 
 class CablewayTest(unittest.TestCase):
+    def test_library_exposes_the_generator_models_under_seilbahn(self):
+        from app import objectlibrary
+        records = {r["builtin"]["name"]: r for r in objectlibrary.listing(query="Seilbahn")["items"]}
+        for key, collision in (("rossbach-tower", "mesh"), ("rossbach-upper-terminal", "mesh"), ("rossbach-cabin", "none")):
+            item = records[key]
+            self.assertEqual(item["collision"], collision)
+            self.assertEqual(objectlibrary.original(item["id"]), (cableways.PACK / (key + ".glb")).read_bytes())
+
     def test_country_selects_cabin_and_tower_as_one_variant(self):
         default = cableways.variant("AT")
         self.assertEqual(default.cabin, "rossbach-cabin")

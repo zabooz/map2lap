@@ -7,9 +7,10 @@ import functools
 import math
 
 import numpy as np
+from PIL import Image
 
 import powerlines
-from scenery import cars, leisure, propsmesh
+from scenery import bridgerails, cars, leisure, propsmesh
 
 CAR_SHAPES = ("saloon", "hatchback", "suv", "van")
 CAR_COLOURS = ("white", "black", "grey", "silver", "blue", "red", "green", "beige", "burgundy", "yellow", "orange", "light_blue")
@@ -61,11 +62,13 @@ LEISURE = {
 
 def names():
     """The additional generator templates, in family order. Pure."""
-    return [*CARS, *UTILITY, *LEISURE, *FUEL]
+    return [*CARS, *UTILITY, *LEISURE, *FUEL, *bridgerails.TITLES]
 
 
 def description(name):
     """(title, scenery source module) of one additional template. Pure."""
+    if name in bridgerails.TITLES:
+        return bridgerails.TITLES[name], "bridgerails"
     if name in CARS:
         return CARS[name][2], "cars"
     if name in LEISURE:
@@ -78,8 +81,20 @@ def texture(family):
     return {"cars": cars.atlas, "propsmesh": propsmesh.atlas, "leisure": leisure.atlas}[family]()
 
 
+def railing_texture(style, tone=0):
+    """The finish shared by the Library sample and a fitted bridge railing."""
+    if style == "bridge_concrete":
+        return bridgerails.concrete_texture(tone)
+    if style == "bridge_steel_red":
+        return Image.new("RGB", (4, 4), (154, 78, 70))
+    return texture("propsmesh")
+
+
 def build(name):
     """(title, category, collision, source module, [(generator mesh, material)], atlas) of template name. Pure."""
+    if name in bridgerails.TITLES:
+        mesh = bridgerails.build(name, bridgerails.SAMPLE)
+        return bridgerails.TITLES[name], "prop", "mesh", "bridgerails", [(mesh, bridgerails.material(name))], railing_texture(name)
     if name in CARS:
         shape, colour, title = CARS[name]
         return title, "vehicle", "mesh", "cars", [(cars._model(shape, colour), {"name": "cars"})], texture("cars")

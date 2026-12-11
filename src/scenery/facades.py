@@ -64,6 +64,10 @@ def plaster(base_rgb_img, color):
     return Image.fromarray(np.clip(g[..., None] * np.asarray(color) * 235, 0, 255).astype(np.uint8))
 
 
+CONCRETE_TONES = [(0.60, 0.59, 0.57), (0.54, 0.54, 0.53), (0.57, 0.54, 0.49), (0.50, 0.52, 0.54), (0.47, 0.46, 0.44),
+                  (0.56, 0.55, 0.50)]     # (texture mean: lighter, neutral, warmer, cooler, weathered concrete)
+
+
 def tinted(base_rgb_img, color, contrast=1.0, px=PX):
     """Tinted wall (concrete, stone, make_obj.WALL_KINDS): the template's structure (each channel divided by its mean,
     the deviations times contrast), on average the colour (RGB 0..1)."""

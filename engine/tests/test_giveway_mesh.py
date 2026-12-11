@@ -34,6 +34,20 @@ class GiveWayTest(unittest.TestCase):
             for country in ("AT", "FR", None):
                 self.assertEqual(trafficsigns.asset("giveway", country).name, "at-giveway.glb")
 
+    def test_library_has_a_triangular_plate_above_the_post(self):
+        raw, _, _ = builtinobjects._source("giveway")
+        self.assertEqual(raw, (ROOT / "assets/traffic-signs/at-giveway.glb").read_bytes())
+        model = modeldata.load(raw)
+        parts = {model.materials[part.material]["name"]: part for part in model.primitives}
+        post, plate = parts["props_solid"], parts["props"]
+        self.assertAlmostEqual(plate.positions[:, 1].max(), 2.0)
+        self.assertEqual(len(post.indices), 10)
+        outline = np.unique(plate.positions[:, :2], axis=0)
+        self.assertEqual(len(outline), 3)
+        np.testing.assert_allclose(np.ptp(outline, axis=0), [.72, .72 * math.sqrt(3) / 2], atol=1e-6)
+        self.assertEqual(outline[:, 1].argmin(), 1)
+        self.assertLess(post.positions[:, 2].max(), plate.positions[:, 2].max())
+
     def test_painted_face_toward_arriving_traffic_for_either_kerb(self):
         for country, left_hand in (("AT", False), ("US", False), ("GB", True), (None, False)):
             with self.subTest(country=country):

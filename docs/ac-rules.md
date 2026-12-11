@@ -78,6 +78,9 @@ retains the resulting knots; a coarse two-metre sampling lattice alone would sho
 smooths horizontal survey chords, not the elevation profile or the terrain grid. Sparse sharp bends and corners
 at feature endpoints still require better map geometry; smoothing does not infer a new junction layout.
 
+The generator places wooden utility poles at intervals along eligible roads (`engine/furniture.py`).
+High-voltage pylons follow mapped overhead power lines (`engine/powerlines.py`). Each pole contributes geometry
+to its tile's KN5 meshes. The object list maps those faces back to individual poles and links the wires to their ends.
 Utility-pole and pylon meshes share their cable attachment dimensions with the wire layouts (`engine/poleprofile.py`).
 Their model heights are estimates where map heights are unavailable. Wooden poles carry two outer insulators on the
 cross-arm and the middle one on the pole head, keeping the middle wire clear of the wood. Each ceramic body uses

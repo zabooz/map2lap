@@ -17,14 +17,39 @@ import numpy as np
 from PIL import ImageFilter
 
 from app import modeldata, modelimport, version
-from scenery import informationsigns, parkedcars, propsmesh, rocks, seating, treefx
+from scenery import informationsigns, parkedcars, propsmesh, rocks, seating, trafficsigns, treefx
 
-ROADSIDE_TITLES = {**seating.TITLES, **informationsigns.TITLES}
+ROAD_MARKERS = {"at-delineator": "Austrian delineator post",
+                "at-snow-delineator": "Austrian delineator with snow pole",
+                "at-glockner-stone": "Grossglockner roadside stone",
+                "at-glockner-stone-moss": "Grossglockner roadside stone — Weathered with moss"}
+CHAMOIS = "at-tyrolean-chamois"
+TOWN_SIGN = "at-town-sign"
+HAY_BALES = {"at-round-hay-bale": "Round Hay Bale",
+             "at-round-hay-bale-tarp": "Round Hay Bale with Tarp",
+             "at-square-hay-bale": "Square Hay Bale",
+             "at-square-hay-bale-stack": "Square Hay Bales – Stack of Two"}
+CABLEWAYS = {"rossbach-cabin": "Four-seat Gondola Cabin", "rossbach-tower": "Gondola Support Tower",
+             "rossbach-upper-terminal": "Rossbach Gondola Station"}
+ROADSIDE_TITLES = {**seating.TITLES, **informationsigns.TITLES, **ROAD_MARKERS, **CABLEWAYS,
+                   CHAMOIS: "Tyrolean Chamois – Wooden Statue", TOWN_SIGN: "Austrian Town Sign", **HAY_BALES}
+PROP_FOLDERS = {**dict.fromkeys(ROAD_MARKERS, "road-markers"), **dict.fromkeys(HAY_BALES, "hay-bales"),
+                **dict.fromkeys(CABLEWAYS, "cableways"),
+                CHAMOIS: "statues", TOWN_SIGN: "traffic-signs"}
+SOLID_PROPS = {"at-glockner-stone", "at-glockner-stone-moss", CHAMOIS, TOWN_SIGN, *HAY_BALES,
+               "rossbach-tower", "rossbach-upper-terminal"}
+
+
+def _roadside_path(name):
+    """Project-relative GLB path of the named roadside Library item. Pure."""
+    if name in PROP_FOLDERS:
+        return f"assets/{PROP_FOLDERS[name]}/{name}.glb"
+    return seating.source_path(name)
 
 _gate = threading.RLock()
 PROPS = {"streetlight": ("Street lamp", 9), "polelamp": ("Mast-mounted lamp", 3), "pole": ("Utility pole", 9),
          "bench": ("Bench", 1), "bin": ("Litter bin", .85), "hydrant": ("Fire hydrant", .8),
-         "stop": ("Stop sign", 2.5), "giveway": ("Give way sign", 2.5), "signal": ("Traffic light", 4),
+         "stop": ("Stop sign", 2.5), "giveway": ("Give way sign", 2.0), "signal": ("Traffic light", 4),
          **{f"speedk{n}": (f"Speed limit {n}", 2.5) for n in (50, 60, 80, 100)},
          **{g + suffix: (title + (" — Europe" if suffix else " — America"), 3)
             for g, title in (("rrcross", "Railway crossing sign"), ("rrflash", "Railway crossing lights"),
@@ -75,10 +100,11 @@ def _glb(parts, texture, extras=None):
                            "indices": accessor(np.arange(len(p)), "SCALAR"), "material": len(materials)})
         materials.append({"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0, "roughnessFactor": 1},
                           **material})
-    image = view(_png(texture))
+    images = [{"bufferView": view(_png(img)), "mimeType": "image/png"}
+              for img in (texture if isinstance(texture, list) else [texture])]
     document = {"asset": {"version": "2.0", "generator": "Map2Lap", "extras": extras or {}}, "scene": 0, "scenes": [{"nodes": [0]}],
                 "nodes": [{"mesh": 0}], "meshes": [{"primitives": primitives}], "materials": materials,
-                "images": [{"bufferView": image, "mimeType": "image/png"}], "textures": [{"source": 0, "sampler": 0}],
+                "images": images, "textures": [{"source": k, "sampler": 0} for k in range(len(images))],
                 "samplers": [{"wrapS": 10497, "wrapT": 10497, "magFilter": 9729, "minFilter": 9987}],
                 "buffers": [{"byteLength": len(binary)}], "bufferViews": views, "accessors": accessors}
     description = json.dumps(document, separators=(",", ":"), allow_nan=False).encode()
@@ -96,14 +122,19 @@ def _enu(part):
 
 def _source(name):
     """A library entry's GLB, category and collision choice, from the same builders the generator uses. Pure."""
+    if name in trafficsigns.MODELS:
+        return trafficsigns.asset(name).read_bytes(), "prop", "mesh"
     if name in ROADSIDE_TITLES:
-        return seating.raw(name), "prop", "none"
+        path = Path(__file__).resolve().parents[2] / _roadside_path(name)
+        return path.read_bytes(), "prop", "mesh" if name in SOLID_PROPS else "none"
+    if name in treefx.LIBRARY_TREES:
+        return (treefx.LIBRARY_TREE_DIR / (name + ".glb")).read_bytes(), "tree", "none"
     if name in treefx.MODELS:
         texture, lods = treefx.model(name)
         m = lods[0]
         return _glb([(m.p, m.uv, m.t, {"name": name, "alphaMode": "MASK", "alphaCutoff": .5, "doubleSided": True}, m.n)], texture,
                     {"treefx_sha256": hashlib.sha256(_tree_bin(name)).hexdigest()}), (
-            "bush" if name in ("shrub", "shrub_flowers", "dry_shrub", "jungle_bush") else "tree"), "none"
+            "bush" if name in treefx.BUSHES else "tree"), "none"
     if name.startswith("rock_"):
         from scenery import groundcover
         shapes, triangles = rocks._variants()
@@ -115,7 +146,12 @@ def _source(name):
         _title, category, collision, _module, meshes, texture = catalogue.build(name)
         return _glb([(*_enu(m), material) for m, material in meshes], texture), category, collision
     # A pole-mounted head is authored below its attachment point; put its underside at the library's ground anchor.
-    solid, deco, glass, _ = propsmesh.build([name], [[0, 0, 0, .3 if name == "polelamp" else 0, 0, 1, PROPS[name][1], .5]])
+    if name == "legacy_giveway":
+        post, plate = propsmesh.Builder(), propsmesh.Builder()
+        propsmesh.square_sign(post, plate, 0, 0, 0, 0., 2.5, propsmesh.GIVEWAY)
+        solid, deco, glass = post.mesh(), plate.mesh(), None
+    else:
+        solid, deco, glass, _ = propsmesh.build([name], [[0, 0, 0, .3 if name == "polelamp" else 0, 0, 1, PROPS[name][1], .5]])
     parts = [(*_enu(part), {"name": label, "extras": {"map2lapCollision": collide, "map2lapLamp": label == "lamp_glass"}})
              for part, label, collide in ((solid, "props_solid", True), (deco, "props", False), (glass, "lamp_glass", False))
              if part is not None and len(part[2])]
@@ -141,17 +177,20 @@ def _packages():
     from scenery import catalogue
     out = {}
     extras = set(catalogue.names())
-    for name in (*treefx.MODELS, *(f"rock_{n}" for n in range(rocks.VARIANTS)), *PROPS, *catalogue.names(), *ROADSIDE_TITLES):
+    for name in (*treefx.OWNED_SPECIES, *(f"rock_{n}" for n in range(rocks.VARIANTS)), *PROPS, *catalogue.names(), *ROADSIDE_TITLES, "legacy_giveway"):
         raw, category, collision = _source(name)
         model, digest = modeldata.load(raw), hashlib.sha256(raw).hexdigest()
-        if name in ROADSIDE_TITLES:
-            title, source = ROADSIDE_TITLES[name], seating.source_path(name)
+        if name in treefx.LIBRARY_TREES:
+            title, source = treefx.LIBRARY_TREES[name], f"assets/deciduous-trees/{name}.glb"
+        elif name in ROADSIDE_TITLES:
+            title, source = ROADSIDE_TITLES[name], _roadside_path(name)
         else:
             title = catalogue.description(name)[0] if name in extras else PROPS[name][0] if name in PROPS else (
                 f"Rock {int(name[5:]) + 1}" if name.startswith("rock_") else name.replace("_", " ").title())
             source = catalogue.description(name)[1] if name in extras else "treefx" if name in treefx.MODELS else "rocks" if name.startswith("rock_") else "propsmesh"
-            source = f"src/scenery/{source}.py"
-        meta = {"name": title,
+            source = (f"assets/traffic-signs/{trafficsigns.asset(name).name}" if name in trafficsigns.MODELS
+                      else f"src/scenery/{source}.py")
+        meta = {"name": PROPS["giveway"][0] if name == "legacy_giveway" else title,
                 "category": category, "metres_per_unit": 1, "anchor": [0, 0, 0], "collision": collision}
         id = objectlibrary.identity(digest, meta)
         record = {"schema": objectlibrary.SCHEMA, "kind": "model", "id": id, **meta, "creator": "Map2Lap (zabooz)",
@@ -160,7 +199,23 @@ def _packages():
                   "tags": ["Map2Lap", "painted", category], "geometry": objectlibrary._summary(model), "material_lighting": "matte",
                   "builtin": {"name": name, "source": source},
                   "model": {"file": "original/model.glb", "filename": name + ".glb", "sha256": digest, "bytes": len(raw)}}
-        if name in treefx.MODELS:
+        if name in catalogue.bridgerails.TITLES:
+            record["tags"].extend(["bridge railing", "Brückengeländer", "Geländer", {"bridge_wood": "Holz", "bridge_steel": "Leitplanke", "bridge_steel_red": "Leitplanke rot", "bridge_concrete": "Beton"}[name]])
+        if name in CABLEWAYS:
+            record["tags"].extend(["Seilbahn", "Gondelbahn", "Heiligenblut", "Österreich",
+                                   {"rossbach-cabin": "Kabine", "rossbach-tower": "Stütze",
+                                    "rossbach-upper-terminal": "Bergstation"}[name]])
+        if name in ROAD_MARKERS:
+            record["tags"].extend(["road marker", "Straßenpfosten", "Österreich"])
+        if name == TOWN_SIGN:
+            record["tags"].extend(["Ortstafel", "Ortsschild", "Ortsende", "Österreich", "Heiligenblut"])
+        if name == "alpenrose_shrub":
+            record["tags"].extend(["Alpenrose", "Almrausch", "evergreen", "winter", "Österreich"])
+        if name == CHAMOIS:
+            record["tags"].extend(["Gams", "Holzstatue", "Kreisverkehr", "Kitzbühel", "Tirol", "Österreich", "Alpen", "roundabout"])
+        if name in HAY_BALES:
+            record["tags"].extend(["Heuballen", "Landwirtschaft", "farm"])
+        if name in treefx.OWNED_SPECIES:
             native = _tree_bin(name)
             record["native_tree"] = {"file": "native/model.bin", "model": name, "sha256": hashlib.sha256(native).hexdigest(), "bytes": len(native)}
         out[id] = record, raw
@@ -202,20 +257,30 @@ def catalogue(root):
         return []
     if json.loads(manifest.read_text(encoding="utf-8")).get("version") != 1:
         raise ValueError("Unknown built-in object catalogue")
-    return [r for r, _ in _packages().values() if r["category"] != "vehicle"] + [vehicle(key)[0] for key in parkedcars.KEYS]
+    return [r for r, _ in _packages().values() if r["category"] != "vehicle" and r["builtin"]["name"] != "legacy_giveway"
+            ] + [vehicle(key)[0] for key in parkedcars.KEYS]
 
 
 def folder(root, id):
     """The immutable built-in package id, prepared atomically from our builders; None for another asset."""
     asset = next((a for a in catalogue(root) if a["id"] == id), None)
     if asset is None:
-        # Legacy Library groups can still reference the immutable ids of procedural vehicles.
+        # Groups can retain the immutable ids of earlier procedural models.
         if not Path(root, "assets/builtin-objects.json").is_file() or id not in _packages():
             return None
         asset = _packages()[id][0]
     target = Path(root, "cache/builtin-objects", id)
+    description = target / "asset.json"
+    metadata = json.dumps(asset, sort_keys=True)
     with _gate:
-        if not (target / "asset.json").is_file():
+        if description.is_file():
+            # Names and search tags can change while the model keeps its immutable id.
+            if description.read_text(encoding="utf-8") != metadata:
+                with tempfile.TemporaryDirectory(dir=target.parent) as temporary:
+                    updated = Path(temporary, "asset.json")
+                    updated.write_text(metadata, encoding="utf-8")
+                    updated.replace(description)
+        else:
             target.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(prefix=".builtin_", dir=target.parent) as temporary:
                 ready = Path(temporary, "ready")
@@ -231,6 +296,6 @@ def folder(root, id):
                 if "native_tree" in asset:
                     (ready / "native").mkdir()
                     (ready / asset["native_tree"]["file"]).write_bytes(_tree_bin(asset["native_tree"]["model"]))
-                (ready / "asset.json").write_text(json.dumps(asset, sort_keys=True), encoding="utf-8")
+                (ready / "asset.json").write_text(metadata, encoding="utf-8")
                 ready.rename(target)
     return target

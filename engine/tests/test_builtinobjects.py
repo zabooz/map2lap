@@ -37,6 +37,72 @@ class BuiltinTest(unittest.TestCase):
             expected = ("ProbablyNotG", "CC BY 4.0") if item["category"] == "vehicle" else ("Map2Lap (zabooz)", "MIT")
             self.assertEqual(expected, (item["creator"], item["license"]))
 
+    def test_bridge_railings_are_placeable_with_collision(self):
+        items = objectlibrary.listing(query="Brückengeländer")["items"]
+        self.assertEqual({"Concrete parapet", "Steel guardrail", "Red steel guardrail", "Wooden railing"}, {m["name"] for m in items})
+        for item in items:
+            self.assertEqual("mesh", item["collision"])
+            bounds = modeldata.load(objectlibrary.original(item["id"])).bounds
+            self.assertGreater(bounds[1][0] - bounds[0][0], 2.9)
+
+    def test_austrian_road_markers_have_ground_anchors_and_distinct_collision_defaults(self):
+        self.assertEqual(objectlibrary.listing(query="Straßenpfosten")["total"], 4)
+        catalogue = {item["builtin"]["name"]: item for item in builtinobjects.catalogue(self.root)}
+        for key, height, collision in (("at-delineator", 1., "none"), ("at-snow-delineator", 2., "none"),
+                                       ("at-glockner-stone", .5, "mesh"),
+                                       ("at-glockner-stone-moss", .48, "mesh")):
+            with self.subTest(key=key):
+                item = catalogue[key]
+                self.assertEqual((item["category"], item["collision"], item["anchor"]), ("prop", collision, [0, 0, 0]))
+                model = modeldata.load(objectlibrary.original(item["id"]))
+                self.assertAlmostEqual(model.bounds[0][1], 0.)
+                self.assertAlmostEqual(model.bounds[1][1], height, places=2)
+                if key.startswith("at-glockner-stone"):
+                    for material in model.materials:
+                        pbr = material["pbrMetallicRoughness"]
+                        self.assertEqual(pbr.get("roughnessFactor", 1), 1)
+                        self.assertEqual(pbr["metallicFactor"], 0)
+
+    def test_tyrolean_statue_is_placeable_from_the_german_library_search(self):
+        hits = objectlibrary.listing(query="Gams", category="prop")["items"]
+        statue = next((item for item in hits if "Kreisverkehr" in item["tags"]), None)
+        self.assertIsNotNone(statue)
+        self.assertEqual(statue["name"], "Tyrolean Chamois – Wooden Statue")
+        self.assertEqual(statue["collision"], "mesh")
+        self.assertEqual(statue["anchor"], [0, 0, 0])
+        model = modeldata.load(objectlibrary.original(statue["id"]))
+        self.assertAlmostEqual(model.bounds[0][1], 0, places=3)
+
+    def test_hay_bales_offer_grounded_round_tarp_and_square_stack_variants(self):
+        hits = objectlibrary.listing(query="Heuballen", category="prop")["items"]
+        by_key = {item["builtin"]["name"]: item for item in hits}
+        self.assertEqual({key: item["name"] for key, item in by_key.items()},
+                         {"at-round-hay-bale": "Round Hay Bale", "at-round-hay-bale-tarp": "Round Hay Bale with Tarp",
+                          "at-square-hay-bale": "Square Hay Bale", "at-square-hay-bale-stack": "Square Hay Bales – Stack of Two"})
+        heights = {}
+        for key, item in by_key.items():
+            self.assertEqual(item["collision"], "mesh")
+            model = modeldata.load(objectlibrary.original(item["id"]))
+            self.assertAlmostEqual(model.bounds[0][1], 0, places=3)
+            heights[key] = model.bounds[1][1]
+        self.assertGreater(heights["at-square-hay-bale-stack"], heights["at-square-hay-bale"])
+
+    def test_cached_builtin_details_follow_the_catalogue_title(self):
+        item = objectlibrary.listing(query="Gams")["items"][0]
+        path = builtinobjects.folder(self.root, item["id"]) / "asset.json"
+        previous = json.loads(path.read_text(encoding="utf-8"))
+        previous.update(name="Tiroler Gams – Holzstatue", tags=["Tirol"])
+        path.write_text(json.dumps(previous), encoding="utf-8")
+        current = objectlibrary.get(item["id"])
+        self.assertEqual((current["name"], current["tags"]), (item["name"], item["tags"]))
+
+    def test_older_groups_can_still_place_the_original_giveway_package(self):
+        packages = builtinobjects._packages()
+        old_id = next(key for key, (meta, _) in packages.items() if meta["builtin"]["name"] == "legacy_giveway")
+        self.assertNotIn(old_id, {item["id"] for item in builtinobjects.catalogue(self.root)})
+        old = modeldata.load(objectlibrary.original(old_id))
+        self.assertEqual(sum(len(part.indices) for part in old.primitives), 14)
+
     def test_each_entry_has_valid_geometry_a_preview_and_an_immutable_identity(self):
         for asset in builtinobjects.catalogue(self.root):
             with self.subTest(name=asset["name"]):

@@ -50,6 +50,52 @@ class WorkflowTest(Base):
         self.assertFalse(any("m2l_model" in m["name"] for m in view["meshes"]))
         self.assertEqual({"trees": {}, "gone": [instance["id"] + "#0"]}, self.keep([])["treefx"])
 
+    def test_three_authored_deciduous_models_place_save_and_shed_leaves(self):
+        import io
+        from PIL import Image
+        from app import seasons
+        from scenery import trees
+
+        expected = {"broadleaf_1": ("Broadleaf 1", (556, 299, 136)),
+                    "broadleaf_2": ("Broadleaf 2", (483, 267, 131)),
+                    "littleleaf_linden": ("Littleleaf Linden", (556, 299, 136))}
+        catalogue = {item["builtin"]["name"]: item for item in builtinobjects.catalogue(self.ac)}
+        self.assertTrue(expected.keys() <= catalogue.keys(), "The three authored trees must appear alongside Broadleaf")
+        self.assertEqual("broadleaf", treefx.model_of("linden"))
+        choices = trees.placements([("deciduous", rank, 0, 1700, 0, 12, rank / 1000) for rank in range(1000)],
+                                   zone="temperate", country="AT")
+        self.assertEqual({"broadleaf", "birch"}, {t["model"] for t in choices})
+        bindings = []
+        for key, (title, tris) in expected.items():
+            entry = catalogue[key]
+            self.assertEqual((title, "tree", "none", key), (entry["name"], entry["category"], entry["collision"],
+                                                            entry["native_tree"]["model"]))
+            self.assertLess(entry["model"]["bytes"], 69428)
+            binding = self.add(key)
+            bindings.append(binding)
+            self.keep(bindings)
+            viewed = trackview.treefx_model(self.ac, self.name, modeltrees.named(binding["asset"]))
+            self.assertTrue(viewed["seasonal"]["deciduous"])
+            self.assertEqual(tris, tuple(len(lod["parts"][0]["indices"]) // 3 for lod in viewed["lods"]))
+        trackcopy.save(self.ac, self.name, "deciduous", "Deciduous")
+        track = Path(self.ac, "content/tracks/deciduous")
+        seasons.install(track, "winter")
+        folder = track / "extension/trees"
+        lines = (folder / "trees_seasonal.txt").read_text().splitlines()
+        placements = [row for line in lines if (row := treefx.parse(line))]
+        self.assertEqual(3, len(placements))
+        for row in placements:
+            tree = treefx.read_bin(folder / (row["model"] + ".bin"))
+            self.assertEqual("winter", tree["seasonal"]["season"])
+            self.assertIn(tree["seasonal"]["species"], expected)
+            for lod in tree["lods"]:
+                part = lod["parts"][0]
+                atlas = np.asarray(Image.open(io.BytesIO(tree["textures"][part["diffuse"]])).convert("RGBA"))
+                wood = (part["uv"] > .5).all(axis=1)
+                self.assertGreater(np.ptp(part["pos"][wood, 1]), 6)
+                self.assertTrue((atlas[256:, 256:, 3] == 255).all())
+                self.assertFalse(atlas[:256, :, 3].any() or atlas[256:, :256, 3].any())
+
     def test_library_tree_spacing_restores_native_instances_after_save(self):
         first, second = self.add('spruce'), self.add('spruce')
         self.keep([first, second])

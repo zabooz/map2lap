@@ -23,7 +23,11 @@ def model_config(materials):
     from scenery import lamps
     light_names = [m.name for m, values in zip(materials, props) if values.get("m2lLamp") == 1]
     both = "\n".join(["[SHADER_REPLACEMENT_...]", "MATERIALS = " + ", ".join(names), "CULL_MODE = NONE"]) + "\n" if names else ""
-    return both + lamps.config(light_names)
+    lenses = [m.name for m, values in zip(materials, props) if values.get("m2lRetroreflective") == 1]
+    # CSP's headlight return uses a reflection-capable shader. Its standard BounceBack mixin uses intensity 20.
+    reflector = ("[SHADER_REPLACEMENT_...]\nMATERIALS = " + ", ".join(lenses) + "\nSHADER = ksPerPixelReflection\n"
+                 "PROP_0 = extBounceBack, 20\nPROP_1 = fresnelMaxLevel, 0\n") if lenses else ""
+    return both + lamps.config(light_names) + reflector
 
 
 def write(folder, materials, extra=""):
