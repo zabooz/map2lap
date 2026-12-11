@@ -2,23 +2,8 @@
 
 ## Intent
 
-Before the shared stream, the Multiplayer tab reached the site through the local server. Each grid poll (3.5 s),
-lobby detail poll (3.5 s), lobby overview poll (2–10 s) and hosting check (2–10 s) opened its own HTTPS connection.
-Join and Drive also opened a connection just before launching AC.
-
-Found on 2026-12-10:
-
-- A new connection now and then hangs (on the user's PC and laptop, ~3 per hour, 12 s; the site never saw the
-  request). The page then shows "Race service unavailable. Reconnecting…" and blocks its buttons; a Join click hangs
-  12 s and fails, and a second click is needed.
-- Where it hangs (measured on the user's PC, a DS-Lite line): DNS always answered in ~1 ms; the **TCP connect**
-  failed in 18 of 1200 tries (12 s timeout) and took 7–11 s in others. A capture on the VPS at the same time showed
-  the SYN and its retries **held back on the way and arriving together ~11 s late**; the VPS answered every SYN that
-  reached it at once (314 of 314). Connections arrived from small NAT port blocks (16000–16200, 61200–61400), the
-  sign of the provider's carrier-grade NAT (DS-Lite AFTR) or the router. Open connections (the browser's, a running
-  race) were not affected. So the app has to live with a line where **new** connections sometimes stall: fewer new
-  connections, short connect timeouts and a fresh connection on retry (a new NAT entry) are what helps.
-- The site is planned for ~1000 players; polling costs it a TLS handshake and a full view per poll.
+Opening a separate HTTPS connection for each poll or race launch adds a TLS handshake and can delay joining
+when a new connection stalls. Reusing an established stream keeps the latest race and lobby state available locally.
 
 The app holds one authenticated connection per installation. The standard subscription carries the grid, lobby
 list and private lobby views. Visible official race maps request positions through that same stream with
@@ -162,5 +147,5 @@ once more on a new connection; `Refused` as today when both fail.
 - Page: `offline` only after 10 s silence (a small pure function with a unit test).
 - Integration: two visible maps on one installation receive the same upstream sampling cadence. After both close,
   upstream sampling stops and the official grid stays fresh.
-- By hand: the user's PC with `tc qdisc add dev eno1 root netem loss 5%` for some minutes: no notice, Join and Drive
-  on the first click, a hosted lobby stays listed.
+- With intermittent packet loss, verify that a brief interruption leaves the lobby listed and a fresh join ticket
+  still launches AC on the first click.
