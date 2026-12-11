@@ -1444,7 +1444,8 @@ export class TrackView {
       this.dirty = false;
       for (const m of this.meshes) {  // AC's distances for objects; ground stays closed when viewing the track from high above
         const d = this.camera.position.distanceTo(m.geometry.boundingSphere!.center);
-        m.visible = d >= m.userData.lodIn && (GROUND.test(m.name) || d < m.userData.lodOut);
+        // Zero is an open-ended KN5 draw range, used by the painted starting boxes.
+        m.visible = d >= m.userData.lodIn && (m.userData.lodOut === 0 || GROUND.test(m.name) || d < m.userData.lodOut);
       }
       this.kerbHighlight.follow();
       this.cullModels();
