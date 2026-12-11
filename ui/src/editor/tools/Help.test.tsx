@@ -3,8 +3,8 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {Help} from "./Help";
 import {TOOL_DEFS, TOOLS, toolTitle} from "./toolDefs";
 
-test("Transform, Smooth road and Insert use T, R and E consistently without duplicate tool keys", () => {
-  for (const [tool, key] of [["move", "T"], ["smooth", "R"], ["model", "E"]]) {
+test("Transform, Smooth road and Insert use T, R and Q consistently without duplicate tool keys", () => {
+  for (const [tool, key] of [["move", "T"], ["smooth", "R"], ["model", "Q"]]) {
     const entry = TOOLS.find(t => t.tool === tool)!;
     expect(entry.key).toBe(key); expect(entry.hint).toContain(`(${key}`);
   }

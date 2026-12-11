@@ -2,13 +2,13 @@
 import {useEffect, useEffectEvent, useState} from "react";
 import {post} from "../../api";
 import type {CopyTemplate, ObjectCopy} from "./copying";
-import type {ModelInstance, TrackEdits} from "../state/edits";
+import type {HouseEdit, ModelInstance, TrackEdits} from "../state/edits";
 import {nudged, unplaced, type Placement} from "./placing";
 import {thenView, ToolAction, ToolNumber, ToolOptions} from "./ToolOptions";
 import type {AddedTree, Picked, WheelKeys} from "../types";
 import type {TrackView} from "../scene/view";
 
-interface Ready {template: CopyTemplate; at: number[]; kind: string; source: string}
+interface Ready {house?: HouseEdit; template: CopyTemplate; at: number[]; kind: string; source: string}
 
 /** The active Copy tool, mounted anew each time it is taken up; its source stays ready after each placement. */
 export function CopyTool({name, edits, view, picked, onWheel, onFailed}: {name: string; edits: TrackEdits; view: TrackView; picked: Picked | null;
@@ -23,7 +23,7 @@ export function CopyTool({name, edits, view, picked, onWheel, onFailed}: {name: 
   }, [onWheel]);
   const source = picked?.id ?? null;
   useEffect(() => {
-    if (ready || !source || !view.mover.canMove(source)) return;
+    if (ready || !source || !view.mover.canCopy(source)) return;
     let current = true;
     void edits.inTurn(async () => {
       edits.saveNow();
@@ -34,7 +34,7 @@ export function CopyTool({name, edits, view, picked, onWheel, onFailed}: {name: 
       if (!current) return;
       if (r.error || !r.template || !r.at || !r.kind) setFault(r.error ?? "Could not copy this object");
       else {
-        setReady({template: r.template, at: r.at, kind: r.kind, source});
+        setReady({template: r.template, at: r.at, kind: r.kind, source, house: edits.state().houses.find(h => h.id === source)});
         setFault(null);
         view.selection.unpick();     // The source is now a template; X should take up Delete instead of deleting the original.
       }
@@ -59,7 +59,7 @@ export function CopyTool({name, edits, view, picked, onWheel, onFailed}: {name: 
         if (r.error || (!r.copy && !r.model && !r.tree)) throw new Error(r.error ?? "Could not place the copy");
         created = (r.model ?? r.copy ?? r.tree)!.id;
         if (shown !== null) view.ghost.confirmPending(shown, created, revision);
-        if (r.model) edits.addModel(r.model, r.placed); else if (r.tree) edits.addTree(r.tree); else edits.addCopy(r.copy!);
+        if (r.model) edits.addModel(r.model, r.placed); else if (r.tree) edits.addTree(r.tree); else edits.addCopy(r.copy!, ready.house);
         edits.saveNow();
         if (await edits.saved() === null) throw new Error(edits.state().error ?? "Could not keep the copy");
         shown = null;
@@ -80,7 +80,7 @@ export function CopyTool({name, edits, view, picked, onWheel, onFailed}: {name: 
   useEffect(() => { view.ghost.setPose(pose); }, [view, pose, ready]);
 
   const note = fault ?? (ready ? `Click to place ${ready.kind}; keep clicking for more copies. Esc ends Copy.`
-    : source && !view.mover.canMove(source) ? "A power line goes with its poles; pick an object to copy."
+    : source && !view.mover.canCopy(source) ? "Pick a freestanding object to copy."
     : source ? "Preparing the copy …" : "Click an object to copy it, then click where to place it. Esc ends Copy.");
   return <ToolOptions id="edit-copy-set" title="Copy" note={note}
     options={[

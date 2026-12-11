@@ -82,6 +82,9 @@ export interface MeshInfo {
   model?: {instance: string; asset: string; primitive: number; material: number | null; at: number[]; scale: number};
   copy?: boolean;
   kerb_id?: string;
+  stitch_surface?: string;
+  approach_strip?: boolean;
+  verge_source?: {mesh: string; faces: [number, number][]};
   i: number;
   name: string;
   material: number;
@@ -120,6 +123,7 @@ export interface TrackIndex {
   paint_errors?: string[];
   paints?: string[];
   surface_tiles?: string[];
+  road_joints?: {mesh: string; faces: [number, number][]}[][];
   source_ownership?: Record<string, [string | null, number][]>;
   surface_unprepared?: number;     // (tiles whose sections a first opening computes)
   draft?: number;

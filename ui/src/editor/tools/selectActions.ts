@@ -8,7 +8,7 @@ export type SelectAction = "texture" | "replace" | "move" | "copy" | "delete" | 
 
 /** Each action's button: its label, the tool whose key it shares, its tooltip. */
 export const ACTIONS: Record<SelectAction, {label: string; tool?: Tool; hint: string}> = {
-  texture: {label: "Change texture…", hint: "Choose a texture for the selected ground (Alt)"},
+  texture: {label: "Change texture…", hint: "Choose a texture for the selected surface (Alt)"},
   replace: {label: "Replace…", hint: "Replace the picked trees and bushes with a model from the library (Alt)"},
   move: {label: "Transform", tool: "move", hint: "Move, turn, raise and size what is picked"},
   copy: {label: "Copy", tool: "copy", hint: "Click to place copies of what is picked"},
@@ -21,7 +21,8 @@ export function selectActions(picked: Pick<Picked, "id" | "road" | "surface" | "
   if (!picked) return [];
   if (picked.kerbId) return ["kerb", "delete"];
   if (picked.id) return ["replace", "move", "copy", "delete"];
-  // (a material area of a separate mesh, the road verge, has no texture to change yet; it goes by its triangles)
+  if (picked.surface?.roadTop) return ["texture"];
+  if (picked.surface?.verge) return ["texture", "delete"];
   return !picked.surface ? [] : picked.surface.face === undefined ? ["texture"] : ["delete"];
 }
 

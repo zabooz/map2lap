@@ -52,9 +52,9 @@ export function useSelection({name, view, edits, editable, kerbs, onKerbRemoved,
   const pickSection = (p: Picked, kind: SectionKind, deleteNow: boolean) => {
     const token = requests.next(), text = SECTION_TEXT[kind];
     setSurfacePicks([]); setSection(null); void view.setSurface(null);
-    onNote(text.selecting);
+    if (!p.inspection?.hovered.object.startsWith("1WALL_deck_con_")) onNote(text.selecting);
     const received = async (found: Awaited<ReturnType<typeof findSection>>) => {
-      if (!deleteNow && !requests.current(token)) return;
+      if (!found || !deleteNow && !requests.current(token)) return;
       if ("error" in found) { onNote(found.error); return; }
       if (deleteNow) {
         onNote(edits.removeSurfaceSection(found.cuts, found.objects) ? text.deleted : text.already);

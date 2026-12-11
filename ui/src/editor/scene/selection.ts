@@ -3,6 +3,7 @@
 import * as THREE from "three";
 import type {Hovered, Marked, MeshInfo, Picked, TrackIndex} from "../types";
 import {LEFT_BUTTON} from "./pointer";
+import {isVerge, isRoadTop} from "./surfaceCuts";
 import {groundTile, type SurfacePoint} from "./surfaces";
 import {idsOfSorts, kindName, sortOf} from "./inspect";
 import type {TrackObjects} from "./trackObjects";
@@ -98,7 +99,12 @@ export class Selection {
     let surface: SurfacePoint | undefined;
     if (info && hit?.uv && !id && !info.kerb_id && (groundTile(hovered.object) || this.host.materialArea(info.i))) {
       surface = {mesh: info.i, u: hit.uv.x, v: hit.uv.y, revision: data.revision, whole: !!whole};
-      if (!groundTile(hovered.object)) { surface.face = hit.faceIndex ?? 0; surface.object = null; }
+      if (info.approach_strip || !groundTile(hovered.object)) {
+        surface.face = hit.faceIndex ?? 0; surface.object = null;
+        if (isVerge(info.name)) surface.verge = true;
+        if (info.approach_strip || isRoadTop(info.name)) surface.roadTop = true;
+        if (info.stitch_surface) surface.stitchId = info.stitch_surface;
+      }
     }
     if (adding && !id && !surface) return null;
     if (adding && id && this.picks.has(id)) return this.drop(id, true);

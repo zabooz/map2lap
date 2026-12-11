@@ -1,6 +1,7 @@
 import {expect, test} from "bun:test";
 import * as THREE from "three";
 import {fakeTextures} from "./trackTextures.fixture";
+import type {TrackIndex} from "../types";
 import {materialImages, type ColourSplat} from "./colourBlend";
 
 function dds() {
@@ -105,6 +106,32 @@ test("normal Apply binds full-resolution colour and raw mask separately; Undo fr
     textures.refreshPaints([{i: 0, size: 136, version: "", materials: [0]}], []);
     await textures.ready();
   } finally { globalThis.fetch = before; base.dispose(); mesh.geometry.dispose(); for (const m of inside.materials) m.dispose(); }
+});
+
+test("painting again updates visible ground after a generated layout refresh", async () => {
+  const {textures, view, mesh, layer} = setup(), fetchBefore = globalThis.fetch;
+  const data = view.data as TrackIndex, source = data.materials[0];
+  const adjacent = mesh.clone();
+  view.meshes.push(adjacent);
+  globalThis.fetch = (async input => new Response(dds(), {status: String(input).startsWith("/") ? 200 : 404})) as typeof fetch;
+  try {
+    const first = {i: 0, size: 136, version: "first", materials: [0], layers: layer};
+    textures.refreshPaints([first], ["first"]);
+    await textures.ready();
+    const firstMaterial = mesh.material;
+    // The full index includes the original material alongside the saved paint.
+    const after = {...data, materials: [{...data.materials[0], source}]};
+    textures.reconcile(data, after);
+    view.data = after;
+    textures.refreshPaints([{...first, version: "next", layers: {...layer, mask: {...layer.mask, key: "next", url: "/next"}}}], ["first", "next"]);
+    await textures.ready();
+    expect(textures.version(0)).toBe("next");
+    expect(mesh.material).not.toBe(firstMaterial);
+    expect(adjacent.material).toBe(mesh.material);
+  } finally {
+    textures.refreshPaints([{i: 0, size: 136, version: "", materials: [0]}], []);
+    globalThis.fetch = fetchBefore;
+  }
 });
 
 test("a late mask cannot replace a newer material and obsolete allocations are released", async () => {

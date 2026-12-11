@@ -210,6 +210,18 @@ stay out of `/index` and `/copies`. `/thumbnail` returns bounded cached PNGs and
 Selection changes cancel requests and discard late results. Appearance resolves the retained texture at the clicked point;
 unrelated loading must not remount the controls. Build parameters describe the source, with current edits kept separately.
 
+## Edit houses and surfaces
+
+**Objects → Edit (E)** opens the selected generated house or the texture library for an editable road or ground surface.
+With no selection, activate Edit and click the target. Right-clicking and choosing **Edit…** opens the same controls.
+**Insert (Q)** opens the object library.
+
+The house dialog shows the selected building and its attached doors and signs. Drag to turn it and use the wheel to zoom.
+Roof shape, roof colour, facade material, facade colour, windows and door can be changed independently. Choices come
+from the generator. A field without a matching part is disabled. Roof shapes use the recorded footprint and eave,
+and the material controls affect only the faces owned by the house. **Original** restores a field to its source.
+**Apply** records the choices as one Undo step. **Save** writes the displayed geometry and textures to the track.
+
 ## Delete, Transform and Copy
 
 Delete (X) has One and Brush modes; Shift pressed and released alone toggles them. A brush stroke tests the line between
@@ -401,7 +413,10 @@ a portal is split. Bridge spans protect the lower ground, and the built tunnel v
 cover. A mapped tunnel without a confirmed vault keeps high terrain. Previously saved stitches replay their original terrain cut
 until a new stitch replaces them. Source asphalt and markings near the new surface are cut to its edge. Where the stitch cuts a neighbouring
 bridge deck, it also cuts the attached slab side at the strip edge and preserves the height of the part outside. Markings seen just outside the
-ends continue across the new surface. The draft stores the stitch rows, heights and markings; preview and Save regenerate
+ends continue across the new surface. On open spans the surface uses the ground material of each crossed tile, with
+the same world-to-texture coordinates as the surrounding road. Structure spans keep deck asphalt. The cut follows the
+actual row edges in world space. At a tight bend the inside offset can cross itself; its folded section is trimmed
+before the surface, cut, skirt and markings are drawn. The draft stores the stitch rows, heights and markings; preview and Save regenerate
 its meshes from the retained source. This is a prototype: inspect the proposed cut and drive the saved result in AC before
 relying on a difficult crossing.
 
@@ -484,15 +499,29 @@ Parking spaces without a vehicle and older car meshes without individual ownersh
 Discard, Save, copies and reopening retain the layer. Returning to 100% restores density-hidden cars from the retained
 source; manual deletions stay. Moving/adding cars does not silently resample. Both controls use `SceneryControls.tsx`.
 
+## Bridge railings and road surface colours
+
+Select a concrete bridge railing and use **Railing style** in the Inspector to fit a concrete parapet, steel guardrail
+(silver or red) or wooden railing to that section. The same items are available as freestanding models in the object Library.
+The Editor identifies the generated Jersey cross-section inside the shared deck mesh, including its end caps and
+reversed collision faces. A replacement keeps the section’s station positions, direction and elevation. Its model
+and the hidden source triangles share one Undo entry. The saved track carries the fitted model and its mesh collision.
+
+On a bridge, tunnel or Stitch road, **Change texture…** applies the selected Library colour and its repeat in
+metres. A click on a 50 cm asphalt approach strip selects the adjoining structure’s driving surface. The two share
+world-space texture coordinates and the original asphalt light values. The Editor identifies strip faces by their
+source material and their distance to the deck edge at the same elevation, including in retained tracks. Existing
+deck colours extend to those faces on the next Save. Ground painting can additionally apply normal and roughness maps. A source road retains its triangle positions and physics prefix. A draft Stitch stores the colour on its
+descriptor so all pavement chunks use it, including across tile boundaries. Separate marking meshes keep their material.
+
 ## Generated walls
 
 Retaining walls and parapets have separate object ownership through CDAE remapping, material splits and reversed KN5
-faces. Older tracks without that ownership require rebuilding. Transform offers library colour/repeat and a cap offset
-(`app/trackwalls.py`). Both feet stay fixed; a top cannot approach either foot within 1 cm. Bounds use all actual source
+faces. Older tracks without that ownership require rebuilding. Transform moves, turns, raises and scales a selected wall section with its collision. Options also offers a library colour/repeat and a cap offset
+(`app/trackwalls.py`). Adjusting the cap offset keeps both feet fixed in the wall’s local frame. The top must clear either foot by 1 cm. Bounds use all actual source
 pieces, including mesh splits. Overlapping tile pieces receive the same edit.
 
-Translation/rotation are unavailable because a wall meets a fixed terrain cut or road edge. Reset restores built geometry
-and material. Edits participate in draft, Undo and recipe; only edited walls leave shared meshes. Retained materials travel
+Transform’s Reset restores the section’s pose. Reset wall restores its source cap and material. Edits participate in draft, Undo and recipe; only edited walls leave shared meshes. Retained materials travel
 with saved tracks. Masonry covers the entire cap, including a retaining wall's broad back strip.
 
 ## TreeFX
@@ -506,4 +535,5 @@ and `trees.txt` on Save. Model files remain available for restoration; copies re
 `scene/treeFx.ts` instances each model per 256 m cell, using its distance LODs and retaining the coarsest to 3600 m in the
 Editor. Hidden trees keep zero-sized slots; moves within a cell update slots, crossing cells rebuilds only affected batches.
 Picking respects leaf alpha. Draft replies send changed trees only; older replies cannot overwrite a pending move.
-Library trees retain model bindings but use this same TreeFX renderer/export path; see [editor-library.md](editor-library.md).
+Library trees labelled **TreeFX** retain model bindings and use this renderer and export path.
+The [object storage labels](editor-library.md#how-objects-are-stored-in-a-track) also cover imported tree meshes.

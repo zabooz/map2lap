@@ -1,0 +1,4 @@
+.fields { display: grid; gap: 8px; justify-items: start; }
+.field { display: grid; grid-template-columns: 88px minmax(0, 1fr); align-items: center; gap: 8px; width: 100%; }
+.field span { color: var(--muted); }
+.field select { width: 100%; min-width: 0; height: 28px; padding: 0 6px; border-radius: 6px; }

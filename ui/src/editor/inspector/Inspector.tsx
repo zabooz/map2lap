@@ -1,6 +1,8 @@
 import {Seg} from "../../components/Seg";
 import {memo, useEffect, useState, type ReactNode} from "react";
-import type {EditState} from "../state/edits";
+import type {EditState, TrackEdits} from "../state/edits";
+import {RailingFields} from "./RailingFields";
+import {TownName} from "./TownName";
 import {HoverBox} from "./HoverBox";
 import {sortName} from "../scene/inspect";
 import {SurfaceInfo} from "./SurfaceInfo";
@@ -30,7 +32,7 @@ interface ObjectInfo {
   companions: string[];
   triangles: number;
   meshes: {name: string; visible: boolean; triangles: number; material: {name: string; shader: string; texture: string | null}}[];
-  details: {asset?: string; footprint?: number[][]; parameters?: Record<string, unknown> | unknown[]; source_index?: number};
+  details: {asset?: string; town_name?: string; railing?: string; footprint?: number[][]; parameters?: Record<string, unknown> | unknown[]; source_index?: number};
 }
 
 const metres = (values: number[]) => `${values.map(v => v.toFixed(2)).join(" × ")} m`;
@@ -38,21 +40,26 @@ const parameterName: Record<string, string> = {cls: "Building type", floors: "Fl
   height: "Built height (m)", roof: "Roof", roof_mat: "Roof material", facade: "Facade", pitch: "Roof pitch", min_h: "Base height (m)", seed: "Variation seed"};
 
 /** Build parameters arrive only for the selected listed id; changing selection cancels both request and stale results. */
-const ObjectDetails = memo(function ObjectDetails({name, picked, view, state}: {name: string; picked: Picked; view: TrackView; state: EditState}) {
-  const [info, setInfo] = useState<ObjectInfo | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const source = picked.inspection!;
+function useObjectInfo(name: string, id: string | null, revision: string | null, asset?: string) {
+  const [result, setResult] = useState<{key: string; info?: ObjectInfo; error?: string} | null>(null);
+  const key = JSON.stringify([name, id, revision, asset]);
   useEffect(() => {
-    if (!source.listed || !picked.id) return;
+    if (!id || !revision) return;
     const controller = new AbortController();
-    const query = new URLSearchParams({id: picked.id, r: source.revision});
+    const query = new URLSearchParams({id, r: revision});
     void fetch(`/api/editor/${encodeURIComponent(name)}/inspect?${query}`, {signal: controller.signal}).then(async response => {
-      const result = await response.json() as ObjectInfo & {error?: string};
-      if (!response.ok) throw new Error(result.error ?? "Could not read object details");
-      if (!controller.signal.aborted) setInfo(result);
-    }).catch((e: Error) => { if (!controller.signal.aborted) setError(e.message); });
+      const info = await response.json() as ObjectInfo & {error?: string};
+      if (!response.ok) throw new Error(info.error ?? "Could not read object details");
+      if (!controller.signal.aborted) setResult({key, info});
+    }).catch((e: Error) => { if (!controller.signal.aborted) setResult({key, error: e.message}); });
     return () => controller.abort();
-  }, [name, picked.id, source.listed, source.revision]);
+  }, [name, id, revision, key]);
+  return result?.key === key ? result : null;
+}
+
+const ObjectDetails = memo(function ObjectDetails({picked, view, state, info, error}: {picked: Picked; view: TrackView; state: EditState;
+  info?: ObjectInfo; error?: string}) {
+  const source = picked.inspection!;
   const placement = state.placed.find(p => p.id === picked.id);
   const size = picked.id ? view.dimensionsOf(picked.id) : null;
   return <details className={styles.details}>
@@ -220,13 +227,15 @@ export function InspectorPanel({tab, setTab, children}: {tab?: InspectorTab; set
 }
 
 export function Inspector({name, picked, surfaces, marked, view, state, onSurface,
-  onMaterialOpen, restyling = null, notes, transform, kerbControls, standaloneAppearance, activeTool, scenery, buildOptions}: {
+  onMaterialOpen, concreteRailing, restyling = null, notes, transform, edits, kerbControls, standaloneAppearance, activeTool, scenery, buildOptions}: {
   name: string; picked: Picked | null; surfaces: SurfacePoint[]; marked: Marked[]; view: TrackView; state: EditState;
   onSurface: (selection: SurfaceSelection | null) => void; onMaterialOpen: () => void; textureRevision: number;
   restyling?: Restyling | null;      // (null: the track can't be edited now)
   notes?: ReactNode;
+  edits?: TrackEdits;
   transform?: ReactNode;      // the picked object's controls, below Appearance in Options
   kerbControls?: ReactNode;   // the selected full kerb range, including a range chosen in its tool
+  concreteRailing?: boolean;
   standaloneAppearance?: Pick<TextureAppearance, "name" | "preview"> | null; // selected without a picked mesh
   activeTool?: Tool;
   scenery?: ReactNode;
@@ -238,8 +247,20 @@ export function Inspector({name, picked, surfaces, marked, view, state, onSurfac
     setPrevious({picked, tool: activeTool});
     if (previous.picked !== picked && picked?.kind || previous.tool !== activeTool && activeTool === "move") setTab("selection");
   }
-  const chosen = picked?.kind && (picked.kerbId || !picked.surface || surfaces.length) ? picked : null;
+  const chosen = picked?.kind && (concreteRailing || picked.kerbId || !picked.surface || surfaces.length) ? picked : null;
+  const selectedModel = chosen?.id ? state.models?.find(m => m.id + "#0" === chosen.id || m.replaces === chosen.id) : null;
+  const target = selectedModel ? selectedModel.id + "#0" : chosen?.id ?? null;
+  const inspected = useObjectInfo(name, target, chosen?.inspection?.listed ? chosen.inspection.revision : null,
+    selectedModel ? `${selectedModel.asset}/${state.keptRevision}` : undefined);
+  const signName = inspected?.info?.details.town_name;
+  const townName = edits && target && chosen?.all.length === 1 && signName && inspected?.info?.details.asset === "at-town-sign"
+    ? <TownName key={target + signName} name={name} target={target} label={signName} edits={edits} /> : null;
   const textureVersion = chosen?.inspection?.texture != null ? view.textures.version(chosen.inspection.texture) : "";
+  const railing = concreteRailing ? "bridge_concrete" : inspected?.info?.details.railing;
+  const railFields = edits && chosen && railing && (concreteRailing || selectedModel) ?
+    <RailingFields key={JSON.stringify([chosen.position, target, railing])} name={name} edits={edits} source={chosen}
+      current={railing} target={concreteRailing ? null : target} done={() => view.selection.unpick()} /> : null;
+  const options = railFields || townName ? <>{railFields}{townName}{transform}</> : transform;
   return <>
     <InspectorPanel tab={tab} setTab={setTab}>
       <div id="inspector-selection" role="tabpanel" aria-labelledby="inspector-tab-selection" hidden={tab !== "selection"}>
@@ -255,8 +276,8 @@ export function Inspector({name, picked, surfaces, marked, view, state, onSurfac
           : "Nothing selected. Click a surface or object in the view."}</p>}
       </section>
       {chosen?.inspection && <Appearance key={`${name} ${chosen.inspection.revision} ${chosen.inspection.texture}`}
-        name={name} picked={chosen} version={textureVersion} onEdit={!chosen.kerbId && chosen.surface && chosen.surface.face === undefined ? onMaterialOpen : null}
-        restyling={restyling} options={chosen.kerbId ? kerbControls : !chosen.surface ? transform : undefined} />}
+        name={name} picked={chosen} version={textureVersion} onEdit={!chosen.kerbId && chosen.surface && (chosen.surface.face === undefined || chosen.surface.verge || chosen.surface.roadTop) ? onMaterialOpen : null}
+        restyling={restyling} options={chosen.kerbId ? kerbControls : concreteRailing || !chosen.surface ? options : undefined} />}
       {!chosen && kerbControls && <>
         <section id="inspect-appearance" className={styles.section}><h3>Appearance</h3>
           <AppearanceCard info={{name: standaloneAppearance?.name ?? "Racing kerb", preview: standaloneAppearance?.preview ?? "",
@@ -282,7 +303,7 @@ export function Inspector({name, picked, surfaces, marked, view, state, onSurfac
         </dl>
       </section>}
       <section className={styles.section} aria-label="Editor changes"><h3>Editor changes</h3>{notes}</section>
-      {chosen?.id && chosen.inspection && <ObjectDetails key={`${name} ${chosen.id}`} name={name} picked={chosen} view={view} state={state} />}
+      {chosen?.id && chosen.inspection && <ObjectDetails key={`${name} ${chosen.id}`} picked={chosen} view={view} state={state} info={inspected?.info} error={inspected?.error} />}
       {chosen?.inspection && <details className={styles.details}><summary>Selected mesh details</summary>
         <HoverBox id="inspect-mesh" hovered={chosen.inspection.hovered} />
       </details>}

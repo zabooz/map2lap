@@ -18,7 +18,7 @@ An own package wins when both libraries have the same id. Importing the same con
 Package publication is atomic. A library import alone changes no track. Updater archive validation rejects a root
 `Map2Lap/library` entry; see [release.md](release.md).
 
-File > Library restores browsing state; a ground selection opens Textures, Insert (E) opens Objects. Tabs share searchable,
+File > Library restores browsing state; a ground selection opens Textures, Insert (Q) opens Objects. Tabs share searchable,
 filtered, paged cards and a preview. Imports open nested dialogs, with shortcuts confined to their fields. Esc cancels only
 the top dialog, preserving selection/search beneath it. Apply closes after its preview succeeds; Delete asks confirmation
 and affects the library package only. Object pictures share a bounded offscreen-renderer/PNG cache; import previews are live 3D.
@@ -39,6 +39,15 @@ Prepared colours are lossless PNG; applied DDS is encoded lazily. Transparent im
 paint ground. Settings before Apply or in the Inspector affect one application: normal enable/strength, roughness enable,
 gloss and repetition variation. Maps remain retained when disabled. Library defaults and other applications stay intact.
 Application ownership, portable snapshots and native shader limits: [editor-ground.md](editor-ground.md).
+
+## Austrian town signs
+
+The Austrian town-sign model has one inscription on both faces and a red diagonal stripe on the exit face.
+The build selects the name from mapped OSM settlements. Insert and Groups use the clicked position and the same
+settlement reach. The track carries the centres in `data/map2lap_settlements.json`. Older tracks can use cached
+settlements. A location without a nearby mapped place starts with `Ort`. Select the board and edit **Town name**
+in the Inspector to change its lettering. Each distinct label has a portable model snapshot. Renaming a generated
+sign keeps its anchor, rotation, size and pole collision. Undo restores the previous lettering.
 
 ## Model packages and conversion
 
@@ -128,20 +137,48 @@ The selected body paint travels with the model through Editor copies and saves. 
 Older groups can still resolve their original procedural vehicle IDs.
 The picnic tables and park benches in `assets/picnic-tables` and `assets/park-benches` are available
 under Street furniture. The generator uses the same models at mapped locations.
+Search for **Seilbahn** to find the four-seat gondola cabin, support tower and Rossbach station. The cabin
+anchors at its rope grip, the tower at its foot and the station at its downhill entrance. The source models
+also supply generated gondolas. The two track directions and their cables follow the mapped alignment during a build.
+
+Street furniture also includes manually placed Austrian road markers from `assets/road-markers`.
+The flexible delineators have collision off by default. The plain and moss-covered Grossglockner roadside stones use mesh collision.
+The red and white delineator lenses share one material marked `map2lapRetroreflective` in the GLB. Save targets that material
+in the track's CSP include for directional headlight return (`ksPerPixelReflection` with `extBounceBack`).
 The six sign models in `assets/information-signs` and `assets/park-signs` also appear there. The Library
 shows their sample artwork. Generated sign faces use available map text, directions and local roads.
+The Give way sign uses the Blender export in `assets/traffic-signs` for both Library placement and generated junctions.
+`scenery/trafficsigns.py` selects each sign's variant by the build's country code and uses the Austrian model when that
+sign has no local variant. The GLB in `assets/traffic-signs` uses UVs from the furniture atlas.
 Packages are prepared on demand; deleting one hides it. Continuous terrain/road/building outlines are not
 freestanding models. Consult the catalogue for counts rather than copying them into documentation.
 
-Library trees retain ordinary model bindings, including Groups/Undo, but their snapshot also freezes TreeFX `.bin` LODs.
-`app/modeltrees.py` serves/draws those through TreeFX and writes `trees.txt`; shared GLB roots provide picking/bounds only.
-No tree vertices or duplicated colour maps enter KN5. Preview remains until the native tree draws. The portable bundle
-keeps native model, GLB, metadata and notices.
+### How objects are stored in a track
 
-Automatic cars and Library placements use the same model bindings. The generator records each car's ground anchor and
-slope-aligned basis beside its tile. Build and Editor Save write each visible variant once in
-`extension/map2lap_cars/models.kn5`. The CSP track script places that geometry using the Editor's model matrices.
-The main track KN5 carries double-sided collision boxes. An Editor placement with collision disabled has no box.
+The label on each object card describes what Save writes for Assetto Corsa. The category describes what the object is.
+For example, *Spruce* and *Common Tree 1* both appear under Trees and use different storage.
+
+| Card label | What is shared | What each placement adds |
+|---|---|---|
+| **TreeFX** (e.g. *Spruce*) | A CSP tree model with distance detail levels. | A row in `extension/trees/trees.txt` giving the model, position, rotation and size. |
+| **CSP parked car** | One visible model per vehicle and paint variant in `extension/map2lap_cars/models.kn5`. | A transform in `extension/map2lap_parked_cars.lua` and, when collision is enabled, a double-sided collision box in the main KN5. |
+| **Track KN5** (e.g. *Common Tree 1* or a utility pole) | Placements can use the same materials and textures. | The placed geometry in the main KN5. The object list identifies each object's faces so it can still be selected individually. |
+
+Importing a GLB, FBX or OBJ as a tree or vehicle produces a **Track KN5** package. Shipping that package under
+`assets/library/objects` makes it available in the Library with the same storage. A TreeFX package needs a prepared
+`native/model.bin` and a `native_tree` record. Its snapshot retains the native detail levels alongside the GLB used for
+picking and bounds. Groups and Undo use the ordinary model binding. The parked-car catalogue supplies `native_car`
+packages. The CSP script places generated and manually added cars from their saved transforms.
+The export owners are `app/modeltrees.py` and `app/parkedmodels.py`.
+
+Repeating a shared model saves geometry bytes on disk. Ten copies of the same parked-car variant have one visible
+model and ten placements. Total track size includes the extension files as well as the main KN5. Frame rate and
+runtime memory usage require measurement in AC.
+
+Broadleaf 1, Broadleaf 2 and Littleleaf Linden are additional hand-placeable TreeFX trees. Their Library previews
+and native three-LOD summer models live in `assets/deciduous-trees`. All three share the seasonal TreeFX foliage
+rule and retain woody branches in winter.
+The generator’s temperate deciduous palette still uses the original Broadleaf and Birch.
 
 Other built-ins use ordinary native meshes, preserving solid/decorative parts. Lamp glass carries `m2lLamp`; Save's CSP
 include uses the generator's `scenery/lamps.py` lighting rule. Transform/delete follows saved geometry. Lamp shadows remain

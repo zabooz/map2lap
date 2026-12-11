@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type {GroundMaterial} from "./colourBlend";
 
-const FACADE = /^(fac|shp|off)_\d+_([0-2])$/;       // (make_obj.BLD_KINDS: <kind>_<colour>_<brightness>; those with windows: facades.GLOWING)
+const FACADE = /^(fac|shp|off)_\d+(?:_house_[a-z_]*)?_([0-2])$/;       // (make_obj.BLD_KINDS: <kind>_<colour>_<brightness>; those with windows: facades.GLOWING)
 const ON_BELOW_DEG = 2;                             // the sun's height at which CSP's lamps come on (NIGHT_SMOOTH: 88 degrees from the zenith)
 const WINDOW_COLOUR = "#d9a566", LAMP_COLOUR = "#fff0c0", CONE_COLOUR = new THREE.Color("#ffd9a0");
 const SAME_HEAD_M = 2;                              // all glass within this is one lamp (the track's CLUSTER_THRESHOLD)

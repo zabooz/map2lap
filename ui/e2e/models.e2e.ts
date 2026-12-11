@@ -75,7 +75,7 @@ test('Library in File opens the library where it was left, Insert always at OBJE
   await library.getByRole('tab',{name:'TEXTURES'}).click();
   await page.keyboard.press('Escape');
   await scene(page).focus();
-  await page.keyboard.press('e');
+  await page.keyboard.press('q');
   await expect(library.getByRole('tab',{name:'OBJECTS'})).toHaveAttribute('aria-selected','true');
 });
 
@@ -88,7 +88,7 @@ test('Insert shares one TEXTURES/OBJECTS library and places an imported tree', a
   const insert=page.getByRole('button',{name:'Insert',exact:true});
   expect(await insert.evaluate(button => button.parentElement === document.querySelector('#edit-click-deletes')?.parentElement)).toBe(true);
   await scene(page).focus();
-  await page.keyboard.press('e');
+  await page.keyboard.press('q');
   const library=page.getByRole('dialog',{name:'Asset library'});
   await expect(library).toBeVisible();
   await expect(library.getByRole('tab',{name:'OBJECTS'})).toHaveAttribute('aria-selected','true');
@@ -375,4 +375,63 @@ test("an omitted primitive material loads its independent opaque default in the 
   await page.getByRole("button", {name: "Place on ground", exact: true}).click();
   await scene(page).click({position: {x: 600, y: 400}}); await saved(page);
   await expect.poll(() => page.evaluate(() => (performance.getEntriesByName("map2lap.models.resources").at(-1) as PerformanceMark)?.detail.instances)).toBe(1);
+});
+
+test("the Austrian town sign takes the mapped name on placement and changes its lettering through the Inspector", async ({page, backend}) => {
+  await backend.post("/__test/builtin-models", {settlements: [[0, 0, "town", "Kitzbühel"]]});
+  await openEditor(page);
+  await page.getByRole("button", {name: "Insert", exact: true}).click();
+  const library = page.getByRole("dialog", {name: "Asset library"});
+  await library.getByLabel("Search objects").fill("Ortstafel");
+  await library.getByRole("button", {name: /Austrian Town Sign/}).click();
+  await library.getByRole("button", {name: "Place on ground", exact: true}).click();
+  await scene(page).click({position: {x: 600, y: 400}});
+  const index = async () => (await page.request.get("/api/editor/alpha/index")).json();
+  await expect.poll(async () => (await index()).models?.length).toBe(1);
+  await page.keyboard.press("Escape"); await saved(page);
+  const initial = await index(), first = initial.models[0];
+  const face = project(initial, (await scene(page).boundingBox())!,
+    new THREE.Vector3(0, 1.7, 0).applyMatrix4(new THREE.Matrix4().fromArray(initial.model_matrices[first.id])));
+  await scene(page).click({position: face});
+  const field = page.getByRole("textbox", {name: "Town name"});
+  await expect(field).toHaveValue("Kitzbühel");
+  await field.fill("Sankt Johann"); await field.press("Enter");
+  await expect.poll(async () => (await index()).models[0].asset).not.toBe(first.asset);
+  await expect(field).toHaveValue("Sankt Johann");
+  const updated = await index(), renamed = updated.models[0];
+  expect(renamed.id).toBe(first.id);
+  expect(updated.model_assets[renamed.asset].town_name).toBe("Sankt Johann");
+  await page.getByRole("button", {name: /Undo/}).click(); await saved(page);
+  await expect.poll(async () => (await index()).models[0].asset).toBe(first.asset);
+  await expect(field).toHaveValue("Kitzbühel");
+});
+
+test("winter dusts the top of a selected hay stack and leaves a nearby stack clear", async ({page, backend}) => {
+  await backend.post("/__test/builtin-models");
+  const catalogue = await (await page.request.get("/api/library/models?q=Square%20Hay")).json();
+  const asset = catalogue.items.find((item: {name: string}) => item.name.includes("Stack"));
+  const now = await (await page.request.get("/api/editor/alpha/edits")).json(), models = [];
+  for (const x of [122, 134]) {
+    const response = await page.request.post("/api/editor/alpha/model", {data: {base: now.base,
+      revision: now.revision, model: asset.id, at: [x, 0, -40]}});
+    await expect(response).toBeOK();
+    models.push({...((await response.json()).model), scale: 2});
+  }
+  await expect(await page.request.put("/api/editor/alpha/edits", {data: {...now, id: "hay", models}})).toBeOK();
+  await openEditor(page);
+  await page.getByRole("tab", {name: "Properties", exact: true}).click();
+  const season = page.getByRole("combobox", {name: "Season", exact: true});
+  const index = await (await page.request.get("/api/editor/alpha/index")).json();
+  const view = (await scene(page).boundingBox())!;
+  const points = [[122, 3.62, -40], [134, 3.62, -40], [122, 2.8, -38.8]]
+    .map(p => project(index, view, new THREE.Vector3(...p)));
+  const pixels = async () => sample(page, await picture(page), points);
+  const summer = await pixels();
+  await season.selectOption("winter");
+  const winter = await pixels();
+  expect(winter[0][2] - summer[0][2]).toBeGreaterThan(20);
+  expect(delta(winter[1], summer[1])).toBeLessThan(4);
+  expect(delta(winter[2], summer[2])).toBeLessThan(4);
+  await season.selectOption("summer");
+  expect(await pixels()).toEqual(summer);
 });

@@ -648,3 +648,18 @@ test("accepting a driven line and either reset is one persistent history step", 
     edits.stop();
   }
 });
+
+test("fitting a railing and hiding the old concrete are one undoable edit", async () => {
+  const {edits} = await started();
+  const cut: SurfaceCut = {mesh: "1WALL_deck_con_0_0", faces: [[2, 8]]};
+  const model = {id: "instance_rail", asset: "wood", at: [0, 0, 0] as [number, number, number], replaces: null, collision: "mesh" as const};
+  edits.addModels([model], [], [cut]);
+  expect(edits.state().surfaces).toEqual([cut]);
+  edits.undo();
+  expect(edits.state().models).toEqual([]);
+  expect(edits.state().surfaces).toEqual([]);
+  edits.redo();
+  expect(edits.state().models).toEqual([model]);
+  expect(edits.state().surfaces).toEqual([cut]);
+  edits.stop();
+});

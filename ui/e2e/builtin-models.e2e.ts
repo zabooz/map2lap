@@ -32,7 +32,17 @@ test("a shipped native tree and street lamp place, Undo, Save and reopen without
   await expect(page.locator("#edit-track")).toHaveValue("built_in_scenery");
   const before = await meshes(page, "built_in_scenery");
   await backend.post("/__test/cold-models");
-  await page.reload();
+  // Keep the Library GLBs in flight while the saved track opens. Its road must already attach and be drawn.
+  let release!: () => void;
+  const waiting = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/editor/built_in_scenery/model-asset/*", async route => { await waiting; await route.continue(); });
+  try {
+    await page.reload();
+    await expect.poll(() => page.evaluate(() => (performance.getEntriesByName("map2lap.models.frame").at(-1) as PerformanceMark)?.detail?.sceneCalls ?? 0)).toBeGreaterThan(0);
+    await expect(page.locator("#edit-status")).toContainText(/Loading library models|Loading: [1-9]/);
+    await expect(page.getByRole("progressbar", {name: "Loading track"})).toBeVisible();
+  } finally { release(); }
+
   await expect(page.locator("#edit-status")).toHaveText(/\d+ parts loaded/);
   const index = await (await page.request.get("/api/editor/built_in_scenery/index")).json();
   expect(index.models).toHaveLength(2); expect(index.treefx).toBe(baseTrees + 1);

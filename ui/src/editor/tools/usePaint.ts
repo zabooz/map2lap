@@ -1,6 +1,8 @@
 import {useCallback, useEffect, useRef, useState} from "react";
+import {serverEdit} from "../state/serverEdit";
+import type {SurfaceCut} from "../scene/surfaceCuts";
 import {get, post} from "../../api";
-import type {TrackEdits} from "../state/edits";
+import type {StitchEdit, TrackEdits} from "../state/edits";
 import type {SurfacePoint} from "../scene/surfaces";
 import type {TrackView} from "../scene/view";
 import type {TextureLook} from "../library/textureLook";
@@ -61,5 +63,19 @@ export function usePaint(name: string, edits: TrackEdits, view: TrackView) {
   const restyle = useCallback((paint: string, look: TextureLook, variation?: boolean) => commit(
     (base, revision) => post<{paint: string}>(`/api/editor/${encodeURIComponent(name)}/paint-settings`, {base, revision, paint, look, variation}),
     id => edits.replacePaint(paint, id), "Could not change the texture settings"), [name, edits, commit]);
-  return {busy, progress, error, apply, restyle};
+  const meshMaterial = async (material: string, cuts: SurfaceCut[], stitchIds: string[]) => {
+    if (pending.current || (!cuts.length && !stitchIds.length)) return false;
+    pending.current = true; setBusy(true); setError(null);
+    const result = await serverEdit(edits, {
+      ask: (base, revision) => post<{surfaces: SurfaceCut[]; stitches?: StitchEdit[]}>(`/api/editor/${encodeURIComponent(name)}/verge-material`, {base, revision, material, cuts, stitchIds}),
+      put: answer => { if (!answer.surfaces) return false; edits.setSurfaces(answer.surfaces, answer.stitches); return true; },
+      wanted: () => alive.current, failure: "Could not change the surface material"
+    });
+    pending.current = false;
+    if (!alive.current) return false;
+    setBusy(false);
+    if (result.state === "refused" || result.state === "unkept") setError(result.message);
+    return result.state === "applied";
+  };
+  return {busy, progress, error, apply, restyle, meshMaterial};
 }

@@ -4,7 +4,7 @@
 import type {ScalarHint} from "../state/edits";
 
 import {hintSteps, type HintKind} from "../aiHints";
-export type Tool = "select" | "delete" | "camera" | "move" | "copy" | "elevation" | "smooth" | "separate" | "bank" | "kerb" | "stitch" | "ai-move" | "ai-redraw" | "ai-margin" | "ai-corner" | "ai-braking" | "ai-speed-limit" | "model" | "group";
+export type Tool = "select" | "edit" | "delete" | "camera" | "move" | "copy" | "elevation" | "smooth" | "separate" | "bank" | "kerb" | "stitch" | "ai-move" | "ai-redraw" | "ai-margin" | "ai-corner" | "ai-braking" | "ai-speed-limit" | "model" | "group";
 export type ToolGroup = "general" | "road" | "ai" | "terrain" | "objects";
 
 /** What a click's pick means while the tool is on (useSelection). select: the pinned selection of objects, ground surfaces and
@@ -51,7 +51,7 @@ export const TOOL_DEFS: ToolDef[] = [
     help: [["Click", "pick an object or a ground surface"], ["Ctrl + click", "add to it, or take one out"], ["Shift + click", "all matching"],
       ["Left drag", "select objects in a rectangle; Add or Ctrl adds to the selection"],
       ["B with a kerb picked", "show the complete kerb range and edit its height, width or profile"],
-      ["Alt", "change the picked ground's texture, or replace the picked trees"], ["X or Delete", "delete what is picked"], ["Esc", "pick nothing"]]},
+      ["E", "edit the selected house or surface"], ["Alt", "change the picked ground's texture, or replace the picked trees"], ["X or Delete", "delete what is picked"], ["Esc", "pick nothing"]]},
   {tool: "camera", group: "general", id: "edit-camera", label: "Road camera", about: "Look at the track from the road: go along it with the wheel, or let the camera ride it by itself.", key: "K", selection: "multi", free: true,
     hint: "Go along the track by the wheel or riding by itself, back to the first view (K; Esc ends it)",
     help: [["Shift + wheel", "forwards, backwards along the track"], ["Ctrl + wheel", "height"], ["Alt + wheel", "speed of Ride"], ["Home", "back to the first view"]]},
@@ -118,6 +118,12 @@ export const TOOL_DEFS: ToolDef[] = [
     hint: "Raise or lower the ground: click, or hold and move (H; Esc ends it)",
     help: [["Click", "raise by its height; hold and move for more"], ["Shift", "lower instead"], ["Ctrl + wheel", "radius"], ["Alt + wheel", "height of a click"],
       ["Ctrl + Alt + wheel", "soft edge"]]},
+  {tool: "edit", group: "objects", id: "edit-object", label: "Edit", key: "E", selection: "single",
+    about: "Change a generated house or the texture of a road or ground surface.",
+    hint: "Edit the selection, or click a house or surface (E)",
+    help: [["E", "edit the selection, or click a house or a surface"], ["House", "preview roof shape and colour, facade material and colour, windows and door"],
+      ["Drag / wheel", "rotate or zoom the house preview"], ["Apply", "keep the house changes as one Undo step"],
+      ["Cancel", "close the preview and keep the original selection"], ["Road or ground", "open its texture library"]]},
   {tool: "move", group: "objects", id: "edit-move", label: "Transform", about: "Moves, turns, raises and resizes the picked objects.", key: "T", selection: "multi",
     hint: "Drag an object to move it; Shift, Ctrl, Alt with the wheel turn, raise and size what is picked (T; Esc ends it)",
     help: [["Drag", "move the selected objects together along the ground"], ...TURN_RAISE_SIZE,
@@ -129,8 +135,8 @@ export const TOOL_DEFS: ToolDef[] = [
     hint: "Each click deletes what is under it, Ctrl+Z brings it back (X, with nothing picked; Esc ends it)",
     help: [["Click", "delete what is under it"], ["Shift", "switch between one and the brush"], ["Click or drag with the brush", "delete everything under the ring"],
       ["Ctrl + wheel", "brush radius"]]},
-  {tool: "model", group: "objects", id: "edit-insert", label: "Insert", about: "Places models from the Library: the built-in ones or your own imports.", key: "E", selection: "single", library: true,
-    hint: "Open the object library to import or place a model (E)",
+  {tool: "model", group: "objects", id: "edit-insert", label: "Insert", about: "Places models from the Library: the built-in ones or your own imports.", key: "Q", selection: "single", library: true,
+    hint: "Open the object library to import or place a model (Q)",
     help: [["Click", "place the chosen model"], ...TURN_RAISE_SIZE]},
   {tool: "group", group: null, id: null, label: "Groups", about: "Paints a mixture of models chosen in the Library, such as a wood or scattered rocks.", key: null, selection: "single", library: true,
     hint: "Paint a mixture of models chosen in the Library",

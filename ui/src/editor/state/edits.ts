@@ -35,6 +35,7 @@ export interface KerbEdit {
 
 /** One rebuilt carriageway between two road clicks (src/app/trackstitch.py); the server cuts and rebuilds its meshes. */
 export interface StitchEdit {
+  material?: string;
   id: string;
   road_ids: string[];
   rows: [number, number][];            // centreline [x, z] from A to B
@@ -80,6 +81,7 @@ export interface Recipe {
   models?: ModelInstance[];
   surfaces?: SurfaceCut[];
   trees?: AddedTree[];
+  houses?: HouseEdit[];
   walls?: WallEdit[];
   kerbs?: KerbEdit[];
   aiCorrections?: AiCorrection[];
@@ -112,6 +114,7 @@ export interface EditState {
   models: ModelInstance[];
   surfaces: SurfaceCut[];       // track pieces left out by their triangles (src/app/tracksurfaces.py)
   trees: AddedTree[];           // TreeFX trees Copy added (src/app/tracktrees.py)
+  houses: HouseEdit[];
   walls: WallEdit[];
   kerbs: KerbEdit[];
   aiCorrections: AiCorrection[];
@@ -155,8 +158,10 @@ export interface AiRedraw {id: string; kind: "redraw"; free: boolean; anchor: Ai
   points: number[][]; pins?: number[]; tail?: number[]}
 export type AiCorrection = AiMove | AiRedraw;
 
-type Edits = Pick<EditState, "removed" | "objectSorts" | "heights" | "placed" | "copies" | "paints" | "models" | "surfaces" | "trees" | "walls" | "kerbs" | "stitches" | "aiCorrections" | "aiMargins" | "aiLine" | "treeSpacing" | "carDensity">;
-const NONE: Edits = {removed: [], objectSorts: [], heights: [], placed: [], copies: [], paints: [], models: [], surfaces: [], trees: [], walls: [], kerbs: [], stitches: [], aiCorrections: [], aiLine: null, aiMargins: [], treeSpacing: null, carDensity: null};
+export type HouseEdit = {id: string; roof?: string; roofColour?: string; facade?: string; facadeColour?: string; windows?: string; door?: string};
+
+type Edits = Pick<EditState, "removed" | "objectSorts" | "heights" | "placed" | "copies" | "paints" | "models" | "surfaces" | "trees" | "houses" | "walls" | "kerbs" | "stitches" | "aiCorrections" | "aiMargins" | "aiLine" | "treeSpacing" | "carDensity">;
+const NONE: Edits = {removed: [], objectSorts: [], heights: [], placed: [], copies: [], paints: [], models: [], surfaces: [], trees: [], houses: [], walls: [], kerbs: [], stitches: [], aiCorrections: [], aiLine: null, aiMargins: [], treeSpacing: null, carDensity: null};
 
 const same = (a: Iterable<string>, b: Iterable<string>) => {
   const x = new Set(a), y = new Set(b);
@@ -166,14 +171,18 @@ const same = (a: Iterable<string>, b: Iterable<string>) => {
 /** Placements by all they hold. Pure. */
 const placedKeys = (placed: Placement[]) => placed.map(p => [p.id, p.x, p.y, p.z, p.turn, p.scale].join(" "));
 
-/** Whether the track is as these edits say: saved, and nothing changed since. Pure. */
-export function isCurrent(state: EditState) {
-  const r = state.recipe;
-  return !!r && !r.needsSave && same(state.removed.map(d => d.id), r.deleted) && same(state.objectSorts, r.objectSorts)
-    && same(state.heights.map(h => h.id), r.heights) && same(placedKeys(state.placed), placedKeys(r.placed))
+const editFields = Object.keys(NONE) as (keyof Edits)[];
+const recipeMatches = new WeakMap<Recipe, {state: Edits; matches: boolean}>();
+
+/** Edit lists are immutable. Loading progress and toolbar state can change without altering any list. */
+function matchesRecipe(state: EditState, r: Recipe) {
+  const prior = recipeMatches.get(r);
+  if (prior && editFields.every(key => prior.state[key] === state[key])) return prior.matches;
+  const matches = same(state.removed.map(d => d.id), r.deleted) && same(state.objectSorts, r.objectSorts)
+    && same(state.heights.map(h => h.id), r.heights) && (state.placed === r.placed || same(placedKeys(state.placed), placedKeys(r.placed)))
     && same(copyKeys(state.copies), copyKeys(r.copies ?? [])) && JSON.stringify(state.paints ?? []) === JSON.stringify(r.paints ?? [])
-    && JSON.stringify(state.models ?? []) === JSON.stringify(r.models ?? []) && JSON.stringify(state.surfaces ?? []) === JSON.stringify(r.surfaces ?? [])
-    && JSON.stringify(state.trees ?? []) === JSON.stringify(r.trees ?? []) && JSON.stringify(state.walls ?? []) === JSON.stringify(r.walls ?? [])
+    && (state.models === r.models || JSON.stringify(state.models ?? []) === JSON.stringify(r.models ?? [])) && JSON.stringify(state.surfaces ?? []) === JSON.stringify(r.surfaces ?? [])
+    && JSON.stringify(state.trees ?? []) === JSON.stringify(r.trees ?? []) && JSON.stringify(state.houses ?? []) === JSON.stringify(r.houses ?? []) && JSON.stringify(state.walls ?? []) === JSON.stringify(r.walls ?? [])
     && JSON.stringify(state.kerbs ?? []) === JSON.stringify(r.kerbs ?? [])
     && JSON.stringify(state.aiCorrections ?? []) === JSON.stringify(r.aiCorrections ?? [])
     && (state.aiLine ?? null) === (r.aiLine ?? null)
@@ -181,6 +190,13 @@ export function isCurrent(state: EditState) {
     && JSON.stringify(state.stitches ?? []) === JSON.stringify(r.stitches ?? [])
     && JSON.stringify(state.treeSpacing ?? null) === JSON.stringify(r.treeSpacing ?? null)
     && JSON.stringify(state.carDensity ?? null) === JSON.stringify(r.carDensity ?? null);
+  recipeMatches.set(r, {state, matches});
+  return matches;
+}
+
+/** Whether Save already contains these edits and their current material layout. */
+export function isCurrent(state: EditState) {
+  return !!state.recipe && !state.recipe.needsSave && matchesRecipe(state, state.recipe);
 }
 
 /** Draft inputs the user can explicitly recalculate. Save checks object collisions in the written KN5. Pure. */
@@ -199,7 +215,7 @@ export function hasUnsavedAiChanges(state: EditState) {
 
 /** Unsaved user changes only; a required material-layout upgrade is not something Discard can undo. Pure. */
 export function hasUnsavedChanges(state: EditState) {
-  return state.recipe ? !isCurrent({...state, recipe: {...state.recipe, needsSave: false}}) : !sameEdits(state, NONE);
+  return state.recipe ? !matchesRecipe(state, state.recipe) : !sameEdits(state, NONE);
 }
 
 /** Undo and redo of a track saved as a copy, for the copy's edits to take over (handOver). */
@@ -209,7 +225,7 @@ const sameEdits = (a: Edits, b: Edits) =>
   same(a.removed.map(d => d.id), b.removed.map(d => d.id)) && same(a.objectSorts, b.objectSorts)
   && same(a.heights.map(h => h.id), b.heights.map(h => h.id)) && same(placedKeys(a.placed), placedKeys(b.placed)) && same(copyKeys(a.copies), copyKeys(b.copies)) && JSON.stringify(a.paints) === JSON.stringify(b.paints)
   && JSON.stringify(a.models) === JSON.stringify(b.models) && JSON.stringify(a.surfaces) === JSON.stringify(b.surfaces)
-  && JSON.stringify(a.trees ?? []) === JSON.stringify(b.trees ?? []) && JSON.stringify(a.walls ?? []) === JSON.stringify(b.walls ?? [])
+  && JSON.stringify(a.trees ?? []) === JSON.stringify(b.trees ?? []) && JSON.stringify(a.houses ?? []) === JSON.stringify(b.houses ?? []) && JSON.stringify(a.walls ?? []) === JSON.stringify(b.walls ?? [])
   && JSON.stringify(a.kerbs ?? []) === JSON.stringify(b.kerbs ?? [])
   && JSON.stringify(a.aiCorrections ?? []) === JSON.stringify(b.aiCorrections ?? [])
   && (a.aiLine ?? null) === (b.aiLine ?? null)
@@ -261,7 +277,7 @@ export class TrackEdits {
     this.savedEdits = e;
     this.set({recipe: {at: Date.now() / 1000, deleted: e.removed.map(d => d.id), objectSorts: e.objectSorts,
                        heights: e.heights.map(h => h.id), placed: e.placed, copies: e.copies, paints: e.paints, models: e.models,
-                       surfaces: e.surfaces, trees: e.trees, walls: e.walls, kerbs: e.kerbs, stitches: e.stitches, aiCorrections: e.aiCorrections, aiLine: e.aiLine ?? null, aiMargins: e.aiMargins, treeSpacing: e.treeSpacing, carDensity: e.carDensity}});
+                       surfaces: e.surfaces, trees: e.trees, houses: e.houses, walls: e.walls, kerbs: e.kerbs, stitches: e.stitches, aiCorrections: e.aiCorrections, aiLine: e.aiLine ?? null, aiMargins: e.aiMargins, treeSpacing: e.treeSpacing, carDensity: e.carDensity}});
   }
 
   /** action once all before it are done. Strokes on their way to the server go on in the order they were made, and what comes after
@@ -354,7 +370,7 @@ export class TrackEdits {
       this.revision = d.revision;
       const edits = {removed: d.deleted as Removed[], objectSorts: (d.object_sorts ?? []) as string[],
                      heights: (d.heights ?? []) as HeightChange[], placed: (d.placed ?? []) as Placement[], copies: (d.copies ?? []) as ObjectCopy[], paints: (d.paints ?? []) as string[], models: (d.models ?? []) as ModelInstance[],
-                     surfaces: (d.surfaces ?? []) as SurfaceCut[], trees: (d.trees ?? []) as AddedTree[], walls: (d.walls ?? []) as WallEdit[],
+                     surfaces: (d.surfaces ?? []) as SurfaceCut[], trees: (d.trees ?? []) as AddedTree[], houses: d.houses ?? [], walls: (d.walls ?? []) as WallEdit[],
                      kerbs: (d.kerbs ?? []) as KerbEdit[], aiCorrections: (d.aiCorrections ?? []) as AiCorrection[], aiLine: d.aiLine ?? null, aiMargins: (d.aiMargins ?? []) as AiMargin[], stitches: (d.stitches ?? []) as StitchEdit[], treeSpacing: (d.tree_spacing ?? null) as TreeSpacing | null, carDensity: (d.car_density ?? null) as CarDensity | null};
       const taken = handed?.name === this.name && sameEdits(handed.edits, edits) ? handed : null;
       handed = null;
@@ -368,7 +384,7 @@ export class TrackEdits {
       this.onServer = edits;
       this.unanswered = [];
       const s = d.saved;
-      const recipe = s ? {at: s.at, deleted: s.deleted, objectSorts: s.object_sorts, heights: s.heights ?? [], placed: s.placed ?? [], copies: s.copies ?? [], paints: s.paints ?? [], models: s.models ?? [], surfaces: s.surfaces ?? [], trees: s.trees ?? [], walls: s.walls ?? [], kerbs: s.kerbs ?? [], stitches: s.stitches ?? [], aiCorrections: s.aiCorrections ?? [], aiLine: s.aiLine ?? null, aiMargins: s.aiMargins ?? [], treeSpacing: s.tree_spacing ?? null, carDensity: s.car_density ?? null, needsSave: !!s.needs_save} : null;
+      const recipe = s ? {at: s.at, deleted: s.deleted, objectSorts: s.object_sorts, heights: s.heights ?? [], placed: s.placed ?? [], copies: s.copies ?? [], paints: s.paints ?? [], models: s.models ?? [], surfaces: s.surfaces ?? [], trees: s.trees ?? [], houses: s.houses ?? [], walls: s.walls ?? [], kerbs: s.kerbs ?? [], stitches: s.stitches ?? [], aiCorrections: s.aiCorrections ?? [], aiLine: s.aiLine ?? null, aiMargins: s.aiMargins ?? [], treeSpacing: s.tree_spacing ?? null, carDensity: s.car_density ?? null, needsSave: !!s.needs_save} : null;
       this.set({...edits, keptRevision: d.revision, recipe, canUndo: this.past.length > 0, canRedo: this.future.length > 0, save: "saved"});
       this.savedEdits = recipe && !hasUnsavedChanges(this.now) ? edits : null;
       this.compare();
@@ -412,7 +428,7 @@ export class TrackEdits {
   /** A connected surface section and its anchored objects, as one change and one Undo. */
   removeSurfaceSection(cuts: SurfaceCut[], items: Removed[] = []) {
     if (!this.canEdit()) return false;
-    const surfaces = joinedCuts(this.now.surfaces, cuts);
+    const surfaces = [...joinedCuts(this.now.surfaces.filter(s => !s.material), cuts), ...this.now.surfaces.filter(s => s.material)];
     const have = new Set(this.now.removed.map(r => r.id));
     const removed = [...this.now.removed, ...items.filter(r => !have.has(r.id))];
     if (JSON.stringify(surfaces) === JSON.stringify(this.now.surfaces) && removed.length === this.now.removed.length) return false;
@@ -450,8 +466,9 @@ export class TrackEdits {
   }
 
   /** A new instance, as one undoable step; its source remains ready for the next click. */
-  addCopy(copy: ObjectCopy) {
-    this.change({...this.edits(), copies: [...this.now.copies, copy]});
+  addCopy(copy: ObjectCopy, house?: HouseEdit) {
+    const houses = house ? [...this.now.houses, {...house, id: copy.id + "#0"}] : this.now.houses;
+    this.change({...this.edits(), houses, copies: [...this.now.copies, copy]});
   }
 
   /** A selected kerb stretch as one Undo step; its generated mesh comes from the server. */
@@ -535,7 +552,7 @@ export class TrackEdits {
   rejectModels(ids: string[]) {
     const rejected = new Set(ids), owner = (id: string) => id.split("#")[0];
     const without = (e: Edits): Edits => ({...e, copies: e.copies.filter(c => !rejected.has(c.id)), models: e.models.filter(m => !rejected.has(m.id)),
-      trees: e.trees.filter(t => !rejected.has(t.id)),
+      trees: e.trees.filter(t => !rejected.has(t.id)), houses: e.houses.filter(h => !rejected.has(owner(h.id))),
       placed: e.placed.filter(p => !rejected.has(owner(p.id))), removed: e.removed.filter(d => !rejected.has(owner(d.id)))});
     const clean = without(this.edits());
     const distinct = (history: Edits[]) => history.map(without).filter((e, i, all) => !sameEdits(e, all[i + 1] ?? clean));
@@ -551,10 +568,11 @@ export class TrackEdits {
   }
 
   /** A whole selection of replacements and their source poses enters one Undo step. */
-  addModels(models: ModelInstance[], prepared: Placement[] = []) {
+  addModels(models: ModelInstance[], prepared: Placement[] = [], cuts: SurfaceCut[] = []) {
     const ids = new Set(prepared.map(p => p.id));
     const modelIds = new Set(models.map(m => m.id));
-    this.change({...this.edits(), models: [...this.now.models.filter(m => !modelIds.has(m.id)), ...models],
+    const surfaces = cuts.length ? [...joinedCuts(this.now.surfaces.filter(s => !s.material), cuts), ...this.now.surfaces.filter(s => s.material)] : this.now.surfaces;
+    this.change({...this.edits(), surfaces, models: [...this.now.models.filter(m => !modelIds.has(m.id)), ...models],
       placed: [...this.now.placed.filter(p => !ids.has(p.id)), ...prepared]});
   }
 
@@ -583,7 +601,17 @@ export class TrackEdits {
     return this.now.placed.find(p => p.id === id);
   }
 
+  setSurfaces(surfaces: SurfaceCut[], stitches = this.now.stitches) {
+    if (JSON.stringify(this.now.surfaces) !== JSON.stringify(surfaces) || JSON.stringify(this.now.stitches) !== JSON.stringify(stitches)) this.change({...this.edits(), surfaces, stitches});
+  }
+
   /** The prepared wall settings as one undoable edit. */
+  setHouse(edit: HouseEdit) {
+    const houses = this.now.houses.filter(h => h.id !== edit.id);
+    if (edit.roof || edit.roofColour || edit.windows || edit.facade || edit.facadeColour || edit.door) houses.push(edit);
+    this.change({...this.edits(), houses});
+  }
+
   setWalls(walls: WallEdit[]) {
     if (JSON.stringify(walls) !== JSON.stringify(this.now.walls)) this.change({...this.edits(), walls});
   }
@@ -608,7 +636,7 @@ export class TrackEdits {
   changed() {
     return this.now.removed.length > 0 || this.now.objectSorts.length > 0 || this.now.heights.length > 0
       || this.now.placed.length > 0 || this.now.copies.length > 0 || this.now.paints.length > 0 || this.now.models.length > 0
-      || this.now.surfaces.length > 0 || this.now.trees.length > 0 || this.now.walls.length > 0 || this.now.kerbs.length > 0 || this.now.stitches.length > 0 || this.now.aiCorrections.length > 0 || !!this.now.aiLine || this.now.aiMargins.length > 0 || !!this.now.treeSpacing || !!this.now.carDensity;
+      || this.now.surfaces.length > 0 || this.now.trees.length > 0 || this.now.houses.length > 0 || this.now.walls.length > 0 || this.now.kerbs.length > 0 || this.now.stitches.length > 0 || this.now.aiCorrections.length > 0 || !!this.now.aiLine || this.now.aiMargins.length > 0 || !!this.now.treeSpacing || !!this.now.carDensity;
   }
 
   /** Unsaved changes taken back to the last Save, as one step that can be undone. */
@@ -625,7 +653,7 @@ export class TrackEdits {
         if (d.base !== base || this.base !== base) throw new Error(TRACK_CHANGED);
         target = {removed: d.deleted ?? [], objectSorts: d.object_sorts ?? [],
           heights: d.heights ?? [], placed: d.placed ?? [], copies: d.copies ?? [], paints: d.paints ?? [], models: d.models ?? [],
-          surfaces: d.surfaces ?? [], trees: d.trees ?? [], walls: d.walls ?? [], kerbs: d.kerbs ?? [], stitches: d.stitches ?? [], aiCorrections: d.aiCorrections ?? [], aiLine: d.aiLine ?? null, aiMargins: d.aiMargins ?? [], treeSpacing: d.tree_spacing ?? null, carDensity: d.car_density ?? null};
+          surfaces: d.surfaces ?? [], trees: d.trees ?? [], houses: d.houses ?? [], walls: d.walls ?? [], kerbs: d.kerbs ?? [], stitches: d.stitches ?? [], aiCorrections: d.aiCorrections ?? [], aiLine: d.aiLine ?? null, aiMargins: d.aiMargins ?? [], treeSpacing: d.tree_spacing ?? null, carDensity: d.car_density ?? null};
         this.savedEdits = target;
       } catch (error) {
         const message = (error as Error).message;
@@ -638,7 +666,7 @@ export class TrackEdits {
 
   private edits(): Edits {
     return {removed: this.now.removed, objectSorts: this.now.objectSorts, heights: this.now.heights, placed: this.now.placed, copies: this.now.copies, paints: this.now.paints, models: this.now.models,
-            surfaces: this.now.surfaces, trees: this.now.trees, walls: this.now.walls, kerbs: this.now.kerbs, stitches: this.now.stitches, aiCorrections: this.now.aiCorrections, aiLine: this.now.aiLine ?? null, aiMargins: this.now.aiMargins, treeSpacing: this.now.treeSpacing, carDensity: this.now.carDensity};
+            surfaces: this.now.surfaces, trees: this.now.trees, houses: this.now.houses, walls: this.now.walls, kerbs: this.now.kerbs, stitches: this.now.stitches, aiCorrections: this.now.aiCorrections, aiLine: this.now.aiLine ?? null, aiMargins: this.now.aiMargins, treeSpacing: this.now.treeSpacing, carDensity: this.now.carDensity};
   }
 
   undo() {
@@ -683,7 +711,7 @@ export class TrackEdits {
   private isSaved() {
     return this.now.removed === this.onServer?.removed
       && this.now.objectSorts === this.onServer?.objectSorts && this.now.heights === this.onServer?.heights && this.now.placed === this.onServer?.placed && this.now.copies === this.onServer?.copies && this.now.paints === this.onServer?.paints && this.now.models === this.onServer?.models
-      && this.now.surfaces === this.onServer?.surfaces && this.now.trees === this.onServer?.trees && this.now.walls === this.onServer?.walls && this.now.kerbs === this.onServer?.kerbs && this.now.aiCorrections === this.onServer?.aiCorrections && this.now.aiLine === this.onServer?.aiLine && this.now.aiMargins === this.onServer?.aiMargins && this.now.stitches === this.onServer?.stitches
+      && this.now.surfaces === this.onServer?.surfaces && this.now.trees === this.onServer?.trees && this.now.houses === this.onServer?.houses && this.now.walls === this.onServer?.walls && this.now.kerbs === this.onServer?.kerbs && this.now.aiCorrections === this.onServer?.aiCorrections && this.now.aiLine === this.onServer?.aiLine && this.now.aiMargins === this.onServer?.aiMargins && this.now.stitches === this.onServer?.stitches
       && this.now.treeSpacing === this.onServer?.treeSpacing && this.now.carDensity === this.onServer?.carDensity
       && this.history.saved(this.past, this.future);
   }

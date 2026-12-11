@@ -1,7 +1,7 @@
 import {expect, test} from "bun:test";
 import {globalKey, TOOL_DEFS, TOOLS, toolDef, toolOfKey, type Tool} from "./toolDefs";
 
-const ALL: Tool[] = ["select", "delete", "camera", "move", "copy", "elevation", "smooth", "separate", "bank", "kerb", "stitch", "ai-move", "ai-redraw", "ai-margin", "ai-corner", "ai-braking", "ai-speed-limit", "model", "group"];
+const ALL: Tool[] = ["select", "edit", "delete", "camera", "move", "copy", "elevation", "smooth", "separate", "bank", "kerb", "stitch", "ai-move", "ai-redraw", "ai-margin", "ai-corner", "ai-braking", "ai-speed-limit", "model", "group"];
 
 test("each tool has one definition with its name, help and selection rule; keys are unique", () => {
   expect(TOOL_DEFS.map(t => t.tool).sort()).toEqual([...ALL].sort());
@@ -50,12 +50,12 @@ test("a key names its tool without Ctrl; Groups is never keyed", () => {
   expect(toolOfKey("b")?.tool).toBe("kerb");
   expect(toolOfKey("B")?.tool).toBe("kerb");
   expect(toolOfKey("library")).toBeUndefined();
-  expect(toolOfKey("q")).toBeUndefined();
+  expect(toolOfKey("q")?.tool).toBe("model");
 });
 
-test("no AI line tool switches with Ctrl: Move line and Redraw line are separate tools", () => {
+test("no AI line tool switches with Ctrl: Move line and AI waypoint are separate tools", () => {
   for (const tool of ["ai-move", "ai-redraw"] as const)
-    expect(toolDef(tool).help.some(([keys]) => keys.startsWith("Ctrl"))).toBe(false);
+    expect(toolDef(tool).help.some(([keys]) => keys === "Ctrl")).toBe(false);
 });
 
 test("U takes up Bank road", () => {
@@ -78,10 +78,12 @@ test("global shortcuts come before a tool's own keys", () => {
   expect(globalKey(press("ArrowUp"), none)).toBeNull();
 });
 
-test("X deletes what is picked, otherwise takes up Delete; E opens the Library; letters take up their tool", () => {
+test("X deletes what is picked, otherwise takes up Delete; Q opens the Library; letters take up their tool", () => {
   expect(globalKey(press("x"), {picked: true})).toBe("delete");
   expect(globalKey(press("x"), {picked: false})).toEqual({tool: "delete"});
   expect(globalKey(press("b"), {picked: true})).toEqual({tool: "kerb"});
-  expect(globalKey(press("e"), {picked: false})).toBe("library");
+  expect(globalKey(press("q"), {picked: false})).toBe("library");
+  expect(globalKey(press("E"), {picked: true})).toEqual({tool: "edit"});
+  expect(toolOfKey("e")?.group).toBe("objects");
   expect(globalKey(press("b", {ctrlKey: true}), {picked: false})).toBeNull();
 });

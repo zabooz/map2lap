@@ -4,9 +4,9 @@
 import * as THREE from "three";
 import type {MeshInfo, TrackIndex} from "../types";
 import {childrenOf, countOfSort, idsOfSorts, objectAt, objectIndex, takenAlong} from "./inspect";
-import {cutsOf, type SurfaceCut} from "./surfaceCuts";
+import {cutsOf, isRoadTop, isVerge, joinedCuts, type SurfaceCut} from "./surfaceCuts";
 
-export const NOT_MOVED = new Set(["power line", "retaining wall", "parapet"]); // placement.NOT_ALONE: walls stay at their terrain / road edge
+export const STRUCTURAL = new Set(["power line", "retaining wall", "parapet"]);
 const TREES = "trees#";                                 // (a TreeFX tree's id: objectlist.TREEFX)
 
 /** The triangles of a mesh that make up an object. */
@@ -118,6 +118,12 @@ export class TrackObjects {
     return list ? `${id.slice(0, at)}#${k}` : id;
   }
 
+  /** Generated house owning the picked facade, sign or door. Pure. */
+  houseOf(id: string) {
+    const root = this.rootOf(id), [tile, k] = root.split("#");
+    return !tile.startsWith("instance_") && this.host.data()?.objects[tile]?.kinds[Number(k)] === "house" ? root : null;
+  }
+
   /** A mesh just loaded leaves out what the draft leaves out of it. */
   hideIn(mesh: THREE.Mesh) {
     const info = mesh.userData.info as MeshInfo;
@@ -168,7 +174,7 @@ export class TrackObjects {
       A verge mesh holds no objects, so its triangles are only ever left out this way. */
   setRemovedSurfaces(cuts: SurfaceCut[]) {
     const before = this.surfacesOut;
-    this.surfacesOut = new Map(cuts.map(cut => [cut.mesh, cut.faces]));
+    this.surfacesOut = new Map(cuts.filter(cut => !cut.material).map(cut => [cut.mesh, cut.faces]));
     for (const mesh of this.host.loaded()) {
       const info = mesh.userData.info as MeshInfo;
       if (!before.has(info.name) && !this.surfacesOut.has(info.name)) continue;
@@ -179,8 +185,32 @@ export class TrackObjects {
   }
 
   /** A selection's triangles as cuts of the draft, null unless all of it is road verge. */
-  surfaceCuts(meshes: {mesh: number; faces: number[]}[]) {
-    return cutsOf(meshes, new Map((this.host.data()?.meshes ?? []).map(m => [m.i, m.name])));
+  surfaceCuts(meshes: {mesh: number; faces: number[]}[], road = false) {
+    const infos = this.host.data()?.meshes ?? [];
+    const liveStitches = new Set(road ? infos.filter(m => m.stitch_surface).map(m => m.i) : []);
+    const sourceMeshes = meshes.filter(m => !liveStitches.has(m.mesh));
+    if (meshes.length && !sourceMeshes.length) return [];
+    const strips = new Set(road ? infos.filter(m => m.approach_strip).map(m => m.name) : []);
+    const cuts = cutsOf(sourceMeshes, new Map(infos.map(m => [m.i, m.name])), road ? name => isRoadTop(name) || strips.has(name) : isVerge);
+    if (!cuts) return null;
+    const sources = new Map(infos.map(m => [m.name, m.verge_source]));
+    return joinedCuts([], cuts.map(cut => {
+      const source = sources.get(cut.mesh);
+      if (!source) return cut;
+      const faces: [number, number][] = [];
+      let local = 0, index = 0;
+      for (const [first, count] of source.faces) {
+        while (index < cut.faces.length) {
+          const [a, n] = cut.faces[index];
+          const start = Math.max(a, local), end = Math.min(a + n, local + count);
+          if (end > start) faces.push([first + start - local, end - start]);
+          if (a + n > local + count) break;
+          index++;
+        }
+        local += count;
+      }
+      return {mesh: source.mesh, faces};
+    }));
   }
 
   /** The ids to leave out: those named, and the listed objects of the sorts named. */

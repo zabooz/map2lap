@@ -5,6 +5,7 @@ import {useKerbs} from "./tools/useKerbs";
 import {useStitch} from "./tools/useStitch";
 import {ToolToasts, useToolToasts} from "./tools/ToolToasts";
 import {useCamera} from "./tools/Camera";
+import {HouseDialog} from "./tools/HouseDialog";
 import {CopyTool} from "./tools/Copy";
 import {hasUnsavedAiChanges, TrackEdits, type EditState} from "./state/edits";
 import {EditNotes} from "./inspector/EditNotes";
@@ -31,7 +32,7 @@ import {useAiHintZones} from "./tools/useAiHintZones";
 import {RecordLine} from "./tools/RecordLine";
 import {useAiLine} from "./tools/useAiLine";
 import {useSave} from "./state/useSave";
-import type {MenuAt, WheelKeys} from "./types";
+import type {MenuAt, Picked, WheelKeys} from "./types";
 import type {TrackView} from "./scene/view";
 import {ViewMenu} from "./tools/ViewMenu";
 import {Inspector} from "./inspector/Inspector";
@@ -78,6 +79,7 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
   const state = useSyncExternalStore(edits.subscribe, edits.state);
   const [menu, setMenu] = useState<MenuAt | null>(null);
   const [tool, setTool] = useState<Tool>("select");
+  const [houseId, setHouseId] = useState<string | null>(null);
   const [copyTake, setCopyTake] = useState(0);
   const [note, setNoteState] = useState<string | null>(null);
   const {shown, show} = useToolToasts();
@@ -130,19 +132,26 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
   const wallSettings = state.walls.find(w => w.id === (picked?.id ?? wallIds[0]));
   const surface = selection.surface;
   const materials = surface?.materials ?? (surface ? [surface.material] : []);
+  const verge = tool === "select" && editable ? selection.vergeCuts : null;
+  const roads = tool === "select" && editable && surface && surfacePicks.length && surfacePicks.every(p => p.roadTop)
+    ? view.objects.surfaceCuts(surface.meshes ?? [], true) : null;
+  const stitchIds = [...new Set(surfacePicks.flatMap(p => p.stitchId ? [p.stitchId] : []))];
   const materialTarget = wallIds.length ? `${wallIds.length === 1 ? picked?.kind : `${wallIds.length} walls`} (whole wall)`
-    : tool === "select" && editable && surface?.tiles.length && !surface.meshes?.length
+    : roads ? "Road surface" : verge ? "Road verge" : tool === "select" && editable && surface?.tiles.length && !surface.meshes?.length
     && materials.length
     ? materials.map(surfaceName).join(", ") : null;
   const limitedTiles = surface?.truncated && surfacePicks.some(point => point.whole)
     ? new Set(surface.tiles.map(t => t.tile.join(","))).size : undefined;
   const materialReason = !editable ? "This track cannot be edited right now."
-    : wallIds.length ? null : surfacePicks.length && !surface ? "Preparing the selected surface…"
+    : wallIds.length || verge || roads ? null : surfacePicks.length && !surface ? "Preparing the selected surface…"
     : surface?.meshes?.length ? "This surface uses a separate mesh. Its material cannot be changed yet."
     : !materialTarget ? "Select a painted ground surface to apply a material." : null;
   const paintSurface = painting.apply;
   const applyMaterial = (id: string, variation?: boolean, look?: TextureLook) => wallIds.length ? walls.change(wallIds, {material: id})
-    : materialTarget && !materialReason
+    : verge || roads ? painting.meshMaterial(id, verge || roads || [], stitchIds).then(applied => {
+      if (applied) { selection.release(); view.selection.unpick(); }
+      return applied;
+    }) : materialTarget && !materialReason
     // (the tiles shown go with it: ground loaded since does not change what Apply changes)
     ? paintSurface(id, surfacePicks, variation, surface?.tiles.map(t => t.tile), look) : Promise.resolve(false);
 
@@ -155,7 +164,7 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
   const stitch = useStitch({name, view, edits, stitches: state.stitches, enabled: working("stitch"), onNote: setNote});
   const inspectorKerb = state.kerbs.find(k => k.id === (tool === "kerb" ? kerbs.selected : picked?.kerbId)) ?? null;
   const camera = useCamera({view, enabled: tool === "camera", onNote: setNote});
-  const move = useMove({name, view, edits, state, enabled: working("move"), picked, onNote: setNote, walls: wallIds.length > 0});
+  const move = useMove({name, view, edits, state, enabled: working("move"), picked, onNote: setNote});
   const remover = useDelete({view, edits, enabled: working("delete"), onNote: setNote});
   /** X, Delete or a Delete button: what is picked or marked, the kerb shown, or the road verge (cuts). */
   const remove = (cuts = selection.vergeCuts) => selection.remove(inspectorKerb, cuts);
@@ -222,6 +231,7 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
   const switchTo = (next: Tool) => { selection.dropRequests(); switchTool(next); };
   /** A tool's button or key: taken up, or laid down for Select when it is on. A picked kerb or road becomes its selected range or start. */
   const takeUp = (t: Tool) => {
+    if (t === "edit" && (!editable || editSelection(picked))) return;
     if (toolDef(t).hintKind && (!routeTrack || !editable)) return;
     const next = tool === t ? "select" : t;
     setMenu(null); selection.release();
@@ -229,21 +239,25 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
   };
   const closeMenu = useCallback(() => setMenu(null), []);
   const startSmooth = (road: [number, number]) => { setMenu(null); switchTo("smooth"); band.start(road[0], road[1], picked?.position[1]); setNote(null); view.focus(); };
-  /** Edit… of the menu: Select on, the picked ground selected, its textures open. */
-  const editPicked = () => {
+  /** Open the corresponding editor for a selection or a fresh tool click. */
+  const editSelection = (p: Picked | null) => {
+    const house = editable && p?.id ? view.objects.houseOf(p.id) : null;
+    if (house) { setMenu(null); setHouseId(house); return true; }
+    const surface = p?.surface;
+    if (!surface || (surface.face !== undefined && !surface.verge && !surface.roadTop)) return false;
+    setMenu(null);
     if (tool !== "select") switchTo("select");
-    if (picked?.surface) {
-      selection.setSurfacePicks(previous => pickedSurfaces(tool === "select" ? previous : [], {surface: picked.surface, left: false}));
-      if (picked.surface.face === undefined) setMaterialOpen(true);
-    }
-    view.focus();
+    selection.setSurfacePicks(previous => pickedSurfaces(tool === "select" ? previous : [], {surface, left: false}));
+    setMaterialOpen(true);
+    return true;
   };
+  const editPicked = () => { editSelection(picked); };
   const movable = editable && !!picked?.id && view.mover.canMove(picked.id);
   /** What can be done with what is picked, for the right-click menu and the Select bar: null where it can't now. */
   const run: Record<SelectAction, (() => void) | null> = {
     texture: picked?.surface ? editPicked : null,
-    move: movable || wallIds.length ? () => { switchTo("move"); setNote(null); view.focus(); } : null,
-    copy: movable ? () => { setCopyTake(n => n + 1); switchTo("copy"); setNote(null); view.focus(); } : null,
+    move: movable ? () => { switchTo("move"); setNote(null); view.focus(); } : null,
+    copy: editable && picked?.id && view.mover.canCopy(picked.id) ? () => { setCopyTake(n => n + 1); switchTo("copy"); setNote(null); view.focus(); } : null,
     replace: editable && replaceable?.length ? openModels : null,
     delete: editable && (removable.length > 0 || !!selection.vergeCuts || !!selection.section || (tool === "select" && !!inspectorKerb)) ? () => { remove(); view.focus(); } : null,
     kerb: editable && picked?.kerbId && state.kerbs.some(k => k.id === picked.kerbId)
@@ -254,6 +268,7 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
   const placing = {wheel: (keys: WheelKeys, by: number) => placingWheel.current(keys, by), takesWheel: true};
   const lineController = {...aiLine.controller, click: editable && state.aiMargins.length ? hints.click : undefined};
   const controllers: ToolControllers = {
+    edit: {click: p => { if (!editSelection(p)) setNote("Click a generated house or an editable surface."); }},
     select: select.controller, camera: camera.controller, smooth: band.controller, separate: separation.controller, bank: banking.controller, kerb: kerbs.controller,
     stitch: stitch.controller, "ai-move": lineController, "ai-redraw": lineController, "ai-margin": hints,
     "ai-corner": hints, "ai-braking": hints, "ai-speed-limit": hints, elevation: elevation.controller, move: move.controller, delete: remover.controller,
@@ -278,7 +293,7 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
     else takeUp(action.tool);
   };
   const {switchTool, options} = useToolHost({view, tool, setTool, editable, picked, deletable: selection.deletable(inspectorKerb), controllers,
-    onPick: selection.take, onGlobal, visible, paused: saving.asking});
+    onPick: selection.take, onGlobal, visible, paused: saving.asking || !!houseId});
 
   // (what goes wrong outside any window, and Saving: a toast at the top centre while the Editor's tab is open, with its way out;
   // ×'d, it stays away until its text changes)
@@ -314,11 +329,12 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
           groups={<GroupLibrary open={libraryTab === "groups"} onBusy={setGroupBusy} onClose={closeMaterial} onChoose={(chosen, models) => {
             setGroup(chosen); setGroupModels(models); switchTo("group"); closeMaterial(); view.focus();
           }} />}
-          textures={<MaterialLibrary embedded open={libraryTab === "textures"} target={materialTarget} reason={materialReason} limitedTiles={wallIds.length ? undefined : limitedTiles} colourOnly={!!wallIds.length}
+          textures={<MaterialLibrary embedded open={libraryTab === "textures"} target={materialTarget} reason={materialReason} limitedTiles={wallIds.length ? undefined : limitedTiles} colourOnly={!!wallIds.length || !!verge || !!roads}
             busy={painting.busy || walls.busy} progress={wallIds.length ? null : painting.progress} error={wallIds.length ? walls.error : painting.error} onApply={applyMaterial} onClose={closeMaterial} />} />} />
       <Groups name={name} view={view} edits={edits} group={group} models={groupModels} enabled={working("group") && !libraryTab} onWheel={setPlacingWheel} onFailed={setGroupFailed} />
       {inspectorHost && createPortal(<Inspector name={name} picked={tool === "kerb" && inspectorKerb && picked?.kerbId !== inspectorKerb.id ? null : picked}
-        surfaces={tool === "select" ? surfacePicks : []} activeTool={tool}
+        surfaces={tool === "select" ? surfacePicks : []} activeTool={tool} edits={editable ? edits : undefined}
+        concreteRailing={tool === "select" && selection.section?.kind === "guardrail" && picked?.inspection?.hovered.object.startsWith("1WALL_deck_con_")}
         standaloneAppearance={inspectorKerb ? view.kerbAppearance(inspectorKerb.id) : null}
         kerbControls={editable && inspectorKerb ? <KerbFields edit={inspectorKerb} onChange={patch => edits.updateKerb(inspectorKerb.id, patch)} /> : null}
         scenery={<>
@@ -333,9 +349,9 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
         />}
         marked={marked} view={view} state={state} onSurface={selection.onSurface} buildOptions={buildOptions}
         onMaterialOpen={() => setMaterialOpen(true)} restyling={editable ? painting : null} textureRevision={textureRevision}
-        transform={editable && (wallIds.length ? <WallFields rise={wallSettings?.rise ?? 0} textured={!!wallSettings?.material} busy={walls.busy} error={walls.error}
+        transform={editable && <>{wallIds.length > 0 && <WallFields rise={wallSettings?.rise ?? 0} textured={!!wallSettings?.material} busy={walls.busy} error={walls.error}
           onHeight={rise => walls.change(wallIds, {rise})} onTexture={() => { setMenu(null); setLibraryTab("textures"); }}
-          onOriginal={() => walls.change(wallIds, {material: null})} onReset={() => walls.change(wallIds, {reset: true})} /> : <TransformFields move={move} />)} />, inspectorHost)}
+          onOriginal={() => walls.change(wallIds, {material: null})} onReset={() => walls.change(wallIds, {reset: true})} />}<TransformFields move={move} /></>} />, inspectorHost)}
       {options}
       <Help tool={shownTool} />
       <ToolToasts shown={shown} />
@@ -345,9 +361,11 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
                   onSmooth={editable && picked?.road ? () => startSmooth(picked.road!) : null}
                   onMark={() => { if (sort) selection.setMarked([{sort}]); view.focus(); }}
                   onDelete={() => { remove(); view.focus(); }}
-                  onDeleteSurface={editable && !picked?.id && picked?.surface?.face !== undefined
+                  onDeleteSurface={editable && !picked?.id && picked?.surface?.verge
                     ? () => { remove(selection.vergeCuts ?? selection.vergeAt(picked.surface!)); view.focus(); } : null} />
       )}
+      {houseId && <HouseDialog key={houseId} name={name} edits={edits} initial={state.houses.find(h => h.id === houseId) ?? {id: houseId}}
+        close={() => { setHouseId(null); if (tool === "edit") switchTo("select"); view.focus(); }} />}
       {saving.asking && <SaveDialog title={title} taken={taken} canOverwrite={saving.canSave} onOverwrite={() => void saving.chosen(null)}
                                     onSaveNew={t => void saving.chosen(t)} onCancel={saving.cancel} />}
       {saving.dialog}

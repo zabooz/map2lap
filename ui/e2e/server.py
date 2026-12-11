@@ -276,6 +276,27 @@ def _make_track(name, title, files=True, built=None, track_version=None, north=4
     if house:
         node, entry = house_with_sign(sum(c.cls == 2 for c in tree.children), 0)
         tree.children.insert(-1, node)
+        if house == "editable":
+            ring = [[120., -68.], [120., -58.], [136., -58.], [136., -68.]]
+            entry["details"] = [{"asset": "generated-building", "footprint": ring,
+                                 "parameters": {"roof": "flat", "pitch": 30}}, {}]
+            node.material = len(materials)
+            materials.append(material("fac_00_1", "ground_0_0.dds"))
+            roof = obj_to_kn5.mesh_nodes("nocol_bld_rsl_00_1", len(materials), False,
+                np.array([[x, 12., z] for x, z in ring]), np.array(ring), np.array([[0, 1, 2], [0, 2, 3]]))[0]
+            entry["faces"][0].append([sum(c.cls == 2 for c in tree.children), 0, 2])
+            tree.children.insert(-1, roof)
+            materials.append(material("rsl_00_1", "ground_far.dds"))
+            door = obj_to_kn5.mesh_nodes("nocol_props_0_0", len(materials), False,
+                np.array([[126., 0., -57.9], [127., 0., -57.9], [127., 2., -57.9], [126., 2., -57.9]]),
+                np.array([[0., 0.], [1., 0.], [1., 1.], [0., 1.]]), np.array([[0, 1, 2], [0, 2, 3]]))[0]
+            entry["kinds"].append("door")
+            entry["at"].append([126.5, 0., -57.9])
+            entry["parents"].append(0)
+            entry["details"].append({})
+            entry["faces"].append([[sum(c.cls == 2 for c in tree.children), 0, 2]])
+            tree.children.insert(-1, door)
+            materials.append(material("props", "ground_far.dds"))
         listed["t_0_0"] = entry
     if pole:
         nodes, entry = pole_with_wires(sum(c.cls == 2 for c in tree.children), 0, pole == "two")
@@ -321,13 +342,26 @@ def _make_track(name, title, files=True, built=None, track_version=None, north=4
         cols = x.shape[1]
         a = (np.arange(x.shape[0] - 1)[:, None] * cols + np.arange(cols - 1)).ravel()
         tris = np.r_[np.c_[a, a + cols, a + 1], np.c_[a + 1, a + cols, a + cols + 1]]
-        tree.children.extend(obj_to_kn5.mesh_nodes('1WALL_deck_con_0_0' if structure == 'tunnel' else '1ROAD_deck_0_0', 0, True, points, points[:, [0, 2]] / TILE, tris, up=True))
+        tree.children.extend(obj_to_kn5.mesh_nodes('1WALL_deck_con_0_0' if structure in ('tunnel', 'tunnel_joint') else '1ROAD_deck_0_0', 0, True, points, points[:, [0, 2]] / TILE, tris, up=True))
         # Older KN5s have a separate asphalt skin 1 cm above the collision floor.
         skin = points.copy(); skin[:, 1] += 0.01
         skin_nodes = obj_to_kn5.mesh_nodes('nocol_road_asphalt_2lane_0_0', 0, True, skin, skin[:, [0, 2]] / TILE, tris, up=True)
         for node in skin_nodes:
             node.lod_out = 100000.0
         tree.children.extend(skin_nodes)
+        if structure in ("bridge_joint", "tunnel_joint"):
+            materials.append(material("asphalt", "ground_far.dds"))
+            joint = np.array([[x, hill_at(z) + .05, z] for z in (-60., -59.5) for x in (120., 136.)])
+            nodes = obj_to_kn5.mesh_nodes("1ROAD_ground_0_0_1", len(materials) - 1, True, joint,
+                                          joint[:, [0, 2]], np.array([[0, 2, 1], [1, 2, 3]]), up=True)
+            tree.children.extend(nodes)
+        if structure == "railing":
+            edge = np.array([[118., 66.], [128., 66.], [138., 68.]])
+            p, t, uv = roadmesh.barrier_solid(edge, [[0, 1]] * 3, [hill_at(-n) for n in edge[:, 1]], [.84] * 3)
+            nodes = obj_to_kn5.mesh_nodes("1WALL_deck_con_0_0", 0, False, p[:, [0, 2, 1]] * [1, 1, -1], uv, np.r_[t, t[:, ::-1]])
+            for node in nodes:
+                node.lod_out = 100000.
+            tree.children.extend(nodes)
     kn5.write(os.path.join(root, name + ".kn5"), textures, materials, tree)
     trackedits.clear(name)
     if car == "generated" and parked_cars:
@@ -428,7 +462,9 @@ def official_track(version=1):
     installed = root.with_name(".e2e_installed_" + name)
     if root.exists():                   # (the version installed stays as it is)
         root.rename(installed)
-    make_track(name, "Delta Official", built=time.time() - 30, north=42.93, with_trees=False)
+    # More than six visible meshes leave parts to batch after the first parallel requests.
+    make_track(name, "Delta Official", built=time.time() - 30, north=42.93, with_trees=False,
+               car="older", house=True, pole=True, verge=True)
     info = json.loads((root / mytracks.FILE).read_text(encoding="utf-8"))
     info["official"] = {"id": "delta", "version": version}
     (root / mytracks.FILE).write_text(json.dumps(info), encoding="utf-8")
@@ -942,6 +978,9 @@ class Handler(server.Handler):
         elif self.path == "/__test/builtin-models":
             Path(TMP, "assets").mkdir(exist_ok=True)
             Path(TMP, "assets/builtin-objects.json").write_text('{"version":1}', encoding="utf-8")
+            if places := body.get("settlements"):
+                folder = Path(AC, "content/tracks/alpha/data")
+                (folder / "map2lap_settlements.json").write_text(json.dumps({"version": 1, "places": places}), encoding="utf-8")
         elif self.path == "/__test/cold-models":
             for relative in ("library", "assets", "cache", "out/sources", "out/edits", "out/model-assets"):
                 shutil.rmtree(os.path.join(TMP, relative), ignore_errors=True)

@@ -14,11 +14,23 @@ test("wall Transform opens cap controls from the selection, T and context menu, 
   await page.locator("#edit-select-move").click();
   await expect(page.locator("#edit-move")).toHaveAttribute("aria-pressed", "true");
   await expect(panel.getByLabel("Top offset")).toBeVisible();
-  await expect(page.locator("#edit-move-set")).toContainText("wall top");
-  await expect(page.locator("#edit-move-set input")).toHaveCount(0);
+  const bar = page.locator("#edit-move-set");
+  const draft = async () => (await page.request.get("/api/editor/alpha/edits")).json();
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.move(at.x + 35, at.y + 8, {steps: 6});
+  await page.mouse.up();
+  await expect.poll(async () => Math.abs((await draft()).placed[0]?.x ?? 0)).toBeGreaterThan(.1);
+  for (const [label, value] of [["Turn", "25"], ["Raise", "10"], ["Size", "115"]]) {
+    const field = bar.getByRole("spinbutton", {name: new RegExp(label)});
+    await field.fill(value);
+    await field.press("Tab");
+  }
+  await expect.poll(async () => (await draft()).placed[0]).toMatchObject({turn: 25, y: .1, scale: 1.15});
+  await bar.getByRole("button", {name: "Reset"}).click();
+  await expect.poll(async () => (await draft()).placed).toEqual([]);
   await panel.getByLabel("Top offset").fill("-50");
   await panel.getByRole("button", {name: "Set height"}).click(); await saved(page);
-  const draft = async () => (await page.request.get("/api/editor/alpha/edits")).json();
   await expect.poll(async () => (await draft()).walls[0]?.rise).toBe(-.5);
   await page.getByRole("button", {name: /Undo/}).click(); await saved(page);
   await expect.poll(async () => (await draft()).walls).toEqual([]);
@@ -46,7 +58,7 @@ test("retaining-wall height and texture use one object, survive Undo and reload,
   const panel = page.getByRole("complementary", {name: "Inspector"});
   await expect(panel.locator("#inspect-selection")).toContainText("Retaining wall");
   await expect(panel.getByLabel("Top offset")).toHaveValue("0");
-  await expect(panel.getByText("Turn", {exact: true})).toHaveCount(0);
+  await expect(panel.getByText("Turn", {exact: true})).toBeVisible();
   await panel.getByLabel("Top offset").fill("120");
   await panel.getByRole("button", {name: "Set height"}).click();
   await saved(page);

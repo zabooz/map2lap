@@ -85,14 +85,12 @@ function useMoveTool({name, view, edits, state, enabled, picked, onNote}: MoveAr
 
 export type MoveTool = ReturnType<typeof useMoveTool>;
 
-/** Transform (T) as a tool: the view drags what is picked, Shift, Ctrl and Alt with the wheel turn, raise and size it. walls: picked
-    walls, which change only their top (Options). */
-export function useMove({walls, ...args}: MoveArgs & {walls: boolean}) {
+/** Transform (T) as a tool: the view drags what is picked, Shift, Ctrl and Alt with the wheel turn, raise and size it.  */
+export function useMove(args: MoveArgs) {
   const move = useMoveTool(args);
   const controller: ToolController = {
     wheel: move.wheel, takesWheel: true,
-    options: walls ? <ToolOptions id="edit-move-set" title="Transform" note="Change the wall top in Options; both feet stay fixed." />
-      : <MoveOptions move={move} view={args.view} />,
+    options: <MoveOptions move={move} view={args.view} />,
   };
   return {...move, controller};
 }

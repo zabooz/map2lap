@@ -90,8 +90,11 @@ export class TrackTextures {
 
   /** Generated wall layouts can reuse appended texture/material slots; source slots stay shared. */
   reconcile(before: TrackIndex, after: TrackIndex) {
+    // applyCopies keeps these meshes. Their material must stay bound for the next live paint,
+    // even when a fresh index describes the painted source differently.
+    const retained = new Set(this.host.meshes().filter(mesh => !mesh.userData.info.copy).map(mesh => mesh.userData.info.material));
     this.materials.forEach((material, i) => {
-      if (JSON.stringify(before.materials[i]) === JSON.stringify(after.materials[i])) return;
+      if (retained.has(i) || JSON.stringify(before.materials[i]) === JSON.stringify(after.materials[i])) return;
       material?.dispose(); this.materials[i] = undefined; this.sourceMaterials.delete(i);
     });
     this.pool.forEach((texture, i) => {
@@ -503,7 +506,7 @@ export class TrackTextures {
     if (have) return have;
     const d = data.materials[k], b = groundTint(d);
     if (!this.sourceMaterials.has(k)) this.sourceMaterials.set(k, d.source ?? d);
-    const m: GroundMaterial = isGroundTile(d.name) || d.splat ? classicGround(d, b) : new THREE.MeshLambertMaterial({color: new THREE.Color(b, b, b)});
+    const m: GroundMaterial = isGroundTile(d.name) || d.splat || d.name.startsWith("map2lap_road_") ? classicGround(d, b) : new THREE.MeshLambertMaterial({color: new THREE.Color(b, b, b)});
     const roof = isRoofMaterial(d.name);
     // farview writes textured squares and uses the "far" palette where a square's texture is unavailable.
     const distant = d.name.startsWith("ground_far_") || d.name === "far";

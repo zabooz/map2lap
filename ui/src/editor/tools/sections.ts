@@ -18,6 +18,7 @@ export interface Section {kind: SectionKind; selection: SurfaceSelection; cuts: 
 export function sectionKind(p: Picked | null): SectionKind | null {
   const mesh = p?.inspection?.hovered.object;
   if (!mesh) return null;
+  if (mesh.startsWith("1WALL_deck_con_")) return "guardrail";
   if (SIDEWALK.test(mesh)) return mesh.startsWith("nocol_guardrail_") ? "guardrail" : "sidewalk";
   return RAIL_BRIDGE.test(mesh) ? "rail" : null;
 }
@@ -37,12 +38,13 @@ export const SECTION_TEXT: Record<SectionKind, {selecting: string; none: string;
 };
 
 /** The section at p of that kind, asked against the draft's base: the section, or why there is none. */
-export async function findSection(name: string, base: string | null, p: Picked, kind: SectionKind): Promise<Section | {error: string}> {
+export async function findSection(name: string, base: string | null, p: Picked, kind: SectionKind): Promise<Section | {error: string} | null> {
   const url = `/api/editor/${encodeURIComponent(name)}/${kind === "rail" ? "railbridge" : kind}`;
   // (the railway query takes AC x, z, height; the sidewalk and guardrail ones a point as picked and the mesh)
   const body = kind === "rail" ? {base, point: [p.position[0], p.position[2], p.position[1]]}
-    : {base, point: [p.position[0], p.position[1], p.position[2]], mesh: p.inspection!.hovered.object};
-  const answer = await post<{selection?: SurfaceSelection; cuts?: SurfaceCut[]; objects?: Removed[]}>(url, body);
+    : {base, point: [p.position[0], p.position[1], p.position[2]], mesh: p.inspection!.hovered.object, face: p.inspection!.hovered.triangle};
+  const answer = await post<{section?: null; selection?: SurfaceSelection; cuts?: SurfaceCut[]; objects?: Removed[]}>(url, body);
+  if (answer.section === null) return null;
   if (answer.error || !answer.selection || !answer.cuts?.length) return {error: answer.error ?? SECTION_TEXT[kind].none};
   return {kind, selection: answer.selection, cuts: answer.cuts, objects: kind === "rail" ? [] : answer.objects ?? []};
 }

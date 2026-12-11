@@ -31,6 +31,7 @@ import type {Tool} from "../tools/toolDefs";
 import {cursorFor, type Pointed} from "./cursor";
 import {GRID_POINTS, gridHeight} from "../tools/groundGrid";
 import {groundTile, SurfaceOverlay, type SurfacePoint, type SurfaceSelection} from "./surfaces";
+import {isRoadTop, isVerge, jointAt, localFaces} from "./surfaceCuts";
 import {MaterialRegions} from "./materials";
 import {ModelDraw} from "./modelDraw";
 import {TreeFxDraw, mergeChanges, type TreeFxChange, type TreeFxModel, type TreeFxTrees} from "./treeFx";
@@ -449,13 +450,28 @@ export class TrackView {
     if (!source || !region || point.face === undefined || !this.data) throw new Error("This material is no longer loaded");
     const info = source.userData.info as MeshInfo;
     const meshes: {mesh: number; faces: number[]}[] = [];
+    const joint = point.roadTop && !point.stitchId ? jointAt(this.data.road_joints ?? [], info, point.face) : undefined;
     for (const [number, areas] of this.materialAreas) {
       const mesh = this.byNumber.get(number);
-      if (!mesh || (mesh.userData.info as MeshInfo).material !== info.material || (!point.whole && number !== point.mesh)) continue;
-      const faces = point.whole ? areas.facesOfOwner(point.object ?? null) : areas.faces(point.face);
-      if (faces.length) meshes.push({mesh: number, faces});
+      if (!mesh) continue;
+      const other = mesh.userData.info as MeshInfo;
+      const part = joint?.find(c => c.mesh === (other.verge_source?.mesh ?? other.name));
+      let faces: number[];
+      if (part && !point.whole) {
+        faces = localFaces(part.faces, other);
+      } else {
+        if (point.stitchId) {
+          if (other.stitch_surface !== point.stitchId) continue;
+        } else if (other.material !== info.material || (!point.whole && number !== point.mesh)
+            || (point.roadTop && (!(other.approach_strip || isRoadTop(other.name)) || !!other.stitch_surface))) continue;
+        faces = point.whole || point.stitchId ? areas.facesOfOwner(point.object ?? null) : areas.faces(point.face);
+      }
+      const indices = mesh.geometry.index?.array;
+      const visible = (point.verge || point.roadTop) && mesh.userData.indices && indices
+        ? faces.filter(f => indices[f * 3] !== indices[f * 3 + 1]) : faces;
+      if (visible.length) meshes.push({mesh: number, faces: visible});
     }
-    return {material: this.data.materials[info.material].name, truncated: false, tiles: [], meshes};
+    return {material: point.stitchId ? "Stitch surface" : point.roadTop ? "Road surface" : this.data.materials[info.material].name, truncated: false, tiles: [], meshes};
   }
 
   /** Show the track name; say(text) gets the progress or the fault. Returns when all is loaded (or another track was asked
@@ -525,7 +541,7 @@ export class TrackView {
       } finally { sending = false; }
     };
     const available = new Set<string>(data.surface_tiles ?? []);
-    const tiles = new Set(data.meshes.map(m => groundTile(m.name)).filter((tile): tile is string => tile !== null && available.has(tile)));
+    const tiles = new Set(data.meshes.map(m => m.approach_strip ? null : groundTile(m.name)).filter((tile): tile is string => tile !== null && available.has(tile)));
     const neededImages = new Set(data.meshes.filter(m => !m.model).flatMap((m: MeshInfo) => materialImages(data.materials[m.material])));
     const textureCount = neededImages.size;
     const tasks = total + textureCount + tiles.size;
@@ -565,7 +581,7 @@ export class TrackView {
         const geometry = await this.prepareGeometry(data, info, buf, signal);
         if (mine !== this.token) return;
         this.addMesh(name, data, info, geometry);
-        const tile = groundTile(info.name);
+        const tile = info.approach_strip ? null : groundTile(info.name);
         if (tile && available.has(tile) && !prepared.has(tile)) {
           prepared.add(tile);
           waiting.push(info);
@@ -1407,7 +1423,7 @@ export class TrackView {
     this.preparationIndexes ??= new WeakMap();
     let index = this.preparationIndexes.get(data);
     if (!index) { index = objectIndex(data.objects); this.preparationIndexes.set(data, index); }
-    const selectable = !info.model && !groundTile(info.name) && (index.has(info.i) || /^nocol_road_edge_dirt_/.test(info.name));
+    const selectable = !info.model && (info.approach_strip || !groundTile(info.name) && (index.has(info.i) || isVerge(info.name) || isRoadTop(info.name)));
     this.meshPreparer ??= new MeshPreparer();
     return this.meshPreparer.prepare(info, buffer, selectable ? index.get(info.i) ?? [] : null, this.needsRayTree(info.name), signal);
   }

@@ -17,6 +17,9 @@ export interface SurfacePoint {
   revision: string;
   whole?: boolean;
   face?: number;
+  verge?: boolean;
+  roadTop?: boolean;
+  stitchId?: string;
   object?: string | null;
 }
 
@@ -37,7 +40,7 @@ const NAMES: Record<string, string> = {
   water: "Painted water", stream_bank: "Stream bank", stream_bed: "Dry stream bed", pitch_line: "Pitch markings",
   edge_dirt: "Road verge",
 };
-export const surfaceName = (material: string) => /^gc_field\d*$/.test(material) ? "Field" : NAMES[material] ?? material;
+export const surfaceName = (material: string) => /^gc_field\d*$/.test(material) ? "Field" : material.startsWith("map2lap_verge_") ? "Road verge" : NAMES[material] ?? material;
 
 export function groundTile(name: string): string | null {
   const match = /^1(?:ROAD|GRASS|GRAVEL)_ground_(-?\d+)_(-?\d+)(?:_\d+)?$/.exec(name);
@@ -130,7 +133,7 @@ export class SurfaceOverlay {
       } else this.attachFaces(source, selectedFaces);
       return;
     }
-    const key = groundTile(source.name);
+    const key = !source.userData.info?.approach_strip && groundTile(source.name);
     if (!key || !this.masks.has(key)) return;
     this.sources.add(source);
     const found = this.materials.get(key);

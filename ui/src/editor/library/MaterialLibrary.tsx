@@ -149,7 +149,7 @@ export const MaterialLibrary = memo(function MaterialLibrary({open, target, reas
                 <p>{STEPS[progress.phase] ?? "Applying"}: {progress.done} of {progress.total}{progress.phase === "loading" ? "" : " tiles"}</p></>
               : <progress aria-label="Applying material" />)}</div>
           <button type="button" disabled={blocked} onClick={onClose}>Cancel</button>
-          {colourOnly && <p>Applies the colour image and repeat size to the whole wall.</p>}
+          {colourOnly && <p>Applies the colour image to the selection.</p>}
           {!colourOnly && <button type="button" disabled={blocked || !selected} onClick={() => setSettings(true)}>Settings…</button>}
           <LibraryPrimary disabled={!selected || !target || !!applyProblem || blocked}
             onClick={() => { if (selected) void onApply(selected.id, varied, look).then(applied => { if (applied) onClose(); }); }}>

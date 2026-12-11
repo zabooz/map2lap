@@ -119,9 +119,8 @@ A snapshot freezes a model package when applied; a stable instance id binds it t
 `placed`, and compiled provenance identifies already-written geometry after transfer.
 
 **Built-in objects**:
-Map2Lap’s own painted scenery in the Library (`app/builtinobjects.py`, `scenery/catalogue.py`). Packages are prepared on
-demand; trees use native TreeFX, other objects ordinary model meshes. Deleting an entry hides it without removing placed
-snapshots.
+Map2Lap’s bundled scenery catalogue prepares model packages on demand. The [object storage label](docs/editor-library.md#how-objects-are-stored-in-a-track)
+identifies TreeFX trees, CSP parked cars and ordinary KN5 meshes.
 
 **Custom Shaders Patch (CSP)**:
 The AC extension required for Map2Lap’s track rendering, installed separately in the AC folder. Settings

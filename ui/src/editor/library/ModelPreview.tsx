@@ -10,7 +10,7 @@ type Viewer = {renderer: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.
 
 /** A GLB preview with its native alpha materials, turned by dragging and zoomed by the wheel; this canvas owns and disposes only its own decoded asset.
     The view stays where it was turned when the url changes (another geometry level or colour of the same model keeps its bounds). */
-export function ModelPreview({url, file, height}: {url?: string; file?: File; height?: number}) {
+export function ModelPreview({url, file, height, elevated = false}: {url?: string; file?: File; height?: number; elevated?: boolean}) {
   const host = useRef<HTMLDivElement>(null);
   const turned = useRef<{position: THREE.Vector3; target: THREE.Vector3} | null>(null);
   const viewer = useRef<Viewer | null>(null);
@@ -73,7 +73,7 @@ export function ModelPreview({url, file, height}: {url?: string; file?: File; he
       scene.add(gltf.scene);
       const bounds = new THREE.Box3().setFromObject(gltf.scene), middle = bounds.getCenter(new THREE.Vector3());
       const size = Math.max(...bounds.getSize(new THREE.Vector3()).toArray(), .01);
-      camera.position.copy(turned.current?.position ?? middle.clone().add(new THREE.Vector3(size * .3, size * .15, size * 1.8)));
+      camera.position.copy(turned.current?.position ?? middle.clone().add((elevated ? new THREE.Vector3(.9, .8, 1.25) : new THREE.Vector3(.3, .15, 1.8)).multiplyScalar(size)));
       controls.target.copy(turned.current?.target ?? middle);
       controls.minDistance = size * .2; controls.maxDistance = size * 8;
       camera.near = size / 1000; camera.far = size * 20; camera.updateProjectionMatrix();
@@ -84,7 +84,7 @@ export function ModelPreview({url, file, height}: {url?: string; file?: File; he
       stopped = true;
       if (file) URL.revokeObjectURL(source);
     };
-  }, [url, file]);
+  }, [url, file, elevated]);
   return <div className={styles.preview} style={height ? {height} : undefined} aria-label="Model preview">
     <div className={styles.canvas} ref={host} />
     {!moved && <span className={styles.hint}><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4"

@@ -125,7 +125,7 @@ test("clicking a selection opens Selection from Properties or Details; hovering 
   await expect(panel.locator("#inspect-selection")).toContainText("Asphalt");
 });
 
-test("T transforms, R smooths and E inserts; bars and help show the same keys", async ({page}) => {
+test("T transforms, R smooths and Q inserts; bars and help show the same keys", async ({page}) => {
   await openEditor(page);
   await scene(page).focus();
   await page.keyboard.press("t");
@@ -134,7 +134,7 @@ test("T transforms, R smooths and E inserts; bars and help show the same keys", 
   await scene(page).focus(); await page.keyboard.press("r");
   await expect(page.locator("#edit-smooth")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#edit-help")).toContainText("Smooth road (R)");
-  await scene(page).focus(); await page.keyboard.press("e");
+  await scene(page).focus(); await page.keyboard.press("q");
   const library = page.getByRole("dialog", {name: "Asset library"});
   await expect(library).toBeVisible();
   await expect(library.getByRole("tab", {name: "OBJECTS", exact: true})).toHaveAttribute("aria-selected", "true");
