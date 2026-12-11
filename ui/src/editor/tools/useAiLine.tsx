@@ -59,7 +59,7 @@ export function useAiLine({name, view, mode, writes, source, unsaved, edits, mov
   const enabled = mode !== null, pen = mode === "redraw";
   const [free, setFree] = useState(true);
   const job = useSyncExternalStore(subscribeAiUpdates, () => aiUpdate(name));
-  const [status, setStatus] = useState<{validity?: string; hints?: AiHintsState; canCalculate?: boolean}>({});
+  const [status, setStatus] = useState<{validity?: string; hints?: AiHintsState; canCalculate?: boolean; guideRevision?: string}>({});
   const {validity, hints} = status;
   const [error, setError] = useState("");
   useToasts(enabled && error ? [{id:"edit-ai-preview", tone:"error", title:"AI line preview", duration:BRIEF_TOAST_MS, message:error,
@@ -121,7 +121,7 @@ export function useAiLine({name, view, mode, writes, source, unsaved, edits, mov
 
   const editing = useRef<ReturnType<TrackView["editAiMoves"]> | null>(null);
   const [prepared, setPrepared] = useState<{revision: string; guide?: MoveGuide; error?: string} | null>(null);
-  const revision = JSON.stringify([name, source, writes, externalChange]);
+  const revision = JSON.stringify([name, source, status.guideRevision ?? writes, externalChange]);
   const url = `/api/editor/${encodeURIComponent(name)}/ai-line/move-preview` + (recorded ? "/"+source : "");
   const request = useRef<{revision: string; promise: ReturnType<typeof post<MoveGuide>>} | null>(null);
   const canPrepare = loaded && routeTrack && editable && !!status.canCalculate;
@@ -152,7 +152,7 @@ export function useAiLine({name, view, mode, writes, source, unsaved, edits, mov
   const editMoves = canEdit && mode !== "margin";
   useEffect(() => {
     if (!editMoves || !guide) return;
-    const session = view.editAiMoves(guide, url, moves, !lane, edits, setError, onNote);
+    const session = view.editAiMoves(guide, url, moves, !lane, edits, setError);
     editing.current = session;
     return () => { session.dispose(); editing.current = null; };
   }, [editMoves, guide, url, moves, lane, edits, view, onNote]);
@@ -173,7 +173,7 @@ export function useAiLine({name, view, mode, writes, source, unsaved, edits, mov
   }, [mode, preparing, guide, guideError, revision, onNote]);
   const controller: ToolController = {
     toggleMode: () => { if (canEdit) setFree(value => !value); },
-    // (between Move line and Redraw line the line shown stays: the session's mode switches, an unfinished stroke is discarded)
+    // (Move line and AI waypoint share the displayed guide and measured sections)
     activate: ({tool}) => { setError(""); if (toolDef(tool).group !== "ai") setAttempt(value => value + 1); },
     clear: () => setHovered(null),
     options: <>

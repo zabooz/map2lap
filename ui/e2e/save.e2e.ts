@@ -124,7 +124,13 @@ test("Delete track below Save and beside Library confirms before removing the op
 test("Save: asked once, then written at once; the trees AC gets are without the tree, the work stays shown; Play saves first", async ({page,backend}) => {
   await backend.post("/__test/rebuild",{name:"alpha",title:"Alpha Test",ai_moves:true});
   expect((await (await page.request.post("/api/editor/alpha/ai-line/recalculate",{data:{}})).json()).status).toBe("ready");
+  const guides: string[] = [];
+  page.on("request", r => {
+    if (r.url().endsWith("/ai-line/move-preview") && r.postDataJSON()?.guide) guides.push(r.url());
+  });
+  const firstGuide = page.waitForResponse(r => r.url().endsWith("/ai-line/move-preview"));
   await openEditor(page);
+  await firstGuide;
   const trees = (await treeCount(page));
   await expect(page.locator("#edit-saved")).toHaveText("");      // (nothing changed: nothing to say)
   await expect(page.locator("#edit-save")).toBeDisabled();       // (nothing to save)
@@ -140,6 +146,8 @@ test("Save: asked once, then written at once; the trees AC gets are without the 
   expect((await treeCount(page))).toBe(trees - 1);
   expect((await picture(page)).equals(preview)).toBe(true);
   await expect(page.locator("#edit-count")).toHaveText("1 object deleted");
+
+  expect(guides).toHaveLength(1); // A scenery-only Save retains the prepared editing guide.
 
   await page.reload();                          // (back from AC: the work as left)
   await expect(page.locator("#edit-status")).toHaveText(/\d+ parts loaded/);
@@ -392,4 +400,26 @@ test("a track with unsaved changes stays under Built, and warns before a build",
   await page.locator("#go").click();
   await expect.poll(() => asked.length).toBe(1);
   expect(asked[0]).toContain("1 unsaved change");
+});
+
+test("reopening shows the track while its saved Undo history is still loading", async ({page}) => {
+  await openEditor(page);
+  await deleteTree(page); await saved(page);
+  let release = () => {};
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  let asked = false;
+  await page.route("**/alpha/edits/history?*", async route => {
+    asked = true; await wait; await route.continue();
+  });
+  try {
+    await page.reload();
+    await expect(page.locator("#edit-status")).toHaveText(/parts loaded/);
+    await expect.poll(() => asked).toBe(true);
+    const undo = page.getByRole("button", {name: /Undo/});
+    await expect(undo).toBeDisabled();
+    release();
+    await expect(undo).toBeEnabled();
+    await undo.click(); await saved(page);
+    expect((await (await page.request.get("/api/editor/alpha/edits")).json()).deleted).toHaveLength(0);
+  } finally { release(); }
 });

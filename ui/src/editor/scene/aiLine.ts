@@ -164,7 +164,8 @@ export function bandLines(positions: number[], colour: string, width: number, re
 }
 
 export interface BandRow {at: Place; edges: [Place,Place]; colour: number[]}
-type Ends = [BandRow, BandRow];
+type BandEnd = BandRow | Pick<BandRow, "at">;
+type Ends = [BandEnd, BandEnd];
 
 /** Complement of measured preview spans, stitched to the very same cross sections. Pure. */
 export function remainingBand(rows: BandRow[], closed: boolean, spans: Ends[]): BandRow[][] {
@@ -183,8 +184,16 @@ export function remainingBand(rows: BandRow[], closed: boolean, spans: Ends[]): 
     }
     return station;
   };
-  const cuts = spans.flatMap(([from,to]) => {
-    const a = station(from.at), b = station(to.at);
+  const crossSection = (point: BandEnd, index: number): BandRow => {
+    if ("edges" in point) return point;
+    // Unmeasured and rejected strokes still replace the old route between their anchors.
+    const a = rows[Math.floor(index) % rows.length], b = rows[Math.ceil(index) % rows.length], t = index % 1;
+    const mix = (p: number[], q: number[]): Place => [0,1,2].map(i => p[i] + t*(q[i]-p[i])) as Place;
+    return {at:mix(a.at,b.at), edges:[mix(a.edges[0],b.edges[0]),mix(a.edges[1],b.edges[1])], colour:mix(a.colour,b.colour)};
+  };
+  const cuts = spans.flatMap(([first,last]) => {
+    const a = station(first.at), b = station(last.at);
+    const from = crossSection(first,a), to = crossSection(last,b);
     if (closed && b < a) return [{a, b:end, from, to:lastRow}, {a:0, b, from:rows[0], to}];
     return a <= b ? [{a,b,from,to}] : [];
   }).sort((first, second) => first.a - second.a);
@@ -276,7 +285,8 @@ export class AiLineDraw {
     this.clear(this.pieces);
     if (spans.length) {
       const point=(r: number[], i: number): Place => [r[i],r[i+1]+lift,r[i+2]];
-      const row=(r: number[]): BandRow => ({at:point(r,0),edges:[point(r,4),point(r,7)],colour:[.2,.8,.4]});
+      const row=(r: number[]): BandEnd => r.length < 10 ? {at:point(r,0)}
+        : {at:point(r,0),edges:[point(r,4),point(r,7)],colour:[.2,.8,.4]};
       for (const run of remainingBand(this.rows,this.closed,spans.map(([a,b]) => [row(a),row(b)]))) {
         const marks=bandMarks(run,false,this.faded);
         this.pieces.push(marks); this.scene.add(...marks);

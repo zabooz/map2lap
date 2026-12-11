@@ -36,7 +36,7 @@ for (const course of ["circuit", "A–B route"]) test(`recording on ${course} pr
     await backend.post("/__test/finish-recording",{});
     await expect(dialog.getByRole("img")).toBeVisible();
     await expect(dialog.getByLabel("Reset AI hints (3)")).not.toBeChecked();
-    await expect(dialog.getByLabel("Reset Move / Redraw corrections (1)")).not.toBeChecked();
+    await expect(dialog.getByLabel("Reset Move / Waypoint corrections (1)")).not.toBeChecked();
     await expect(dialog.getByText(/Braking.*Applies to recording/)).toHaveCount(3);
   }
   if (course === "A–B route") {
@@ -54,7 +54,7 @@ for (const course of ["circuit", "A–B route"]) test(`recording on ${course} pr
   expect(await draft()).toEqual(before);
   await drive();
   await dialog.getByLabel("Reset AI hints (3)").check();
-  await dialog.getByLabel("Reset Move / Redraw corrections (1)").check();
+  await dialog.getByLabel("Reset Move / Waypoint corrections (1)").check();
   await dialog.getByRole("button",{name:"Accept recording"}).click();
   await saved(page);
   const selected = await draft();
@@ -160,7 +160,7 @@ test("a braking zone colours the band beside the driven path on a recording with
   await expect(page.locator("#edit-ai-braking")).toHaveAttribute("aria-pressed","true");
   await page.getByRole("button",{name:"Move line",exact:true}).click();
   await expect(page.locator("#edit-ai-line-set")).toContainText("Free");
-  await page.getByRole("button",{name:"Redraw line",exact:true}).click();
+  await page.getByRole("button",{name:"AI waypoint",exact:true}).click();
   await expect(page.locator("#edit-ai-line-set")).toContainText("Free");
   await saved(page);
   const draft = async () => (await page.request.get("/api/editor/alpha/edits")).json();
@@ -187,7 +187,7 @@ for (const course of ["circuit", "A–B route"]) test(`Move and Redraw on ${cour
   await expect(dialog).toContainText("Recording practice is open");
   await backend.post("/__test/finish-recording",{});
   await dialog.getByLabel("Reset AI hints (3)").check();
-  await dialog.getByLabel("Reset Move / Redraw corrections (1)").check();
+  await dialog.getByLabel("Reset Move / Waypoint corrections (1)").check();
   await dialog.getByRole("button",{name:"Accept recording"}).click();
   await saved(page);
   const read = async () => (await page.request.get("/api/editor/alpha/edits")).json();
@@ -213,13 +213,13 @@ for (const course of ["circuit", "A–B route"]) test(`Move and Redraw on ${cour
   await page.mouse.down(); await page.mouse.move(...onTrack(71.25,2),{steps:8}); await page.mouse.up();
   await expect.poll(async () => (await read()).aiCorrections).toMatchObject([{kind:"move"}]);
   await (await movedBand).finished();
-  await page.getByRole("button",{name:"Redraw line",exact:true}).click();
+  await page.getByRole("button",{name:"AI waypoint",exact:true}).click();
   await expect.poll(async () => {
     await page.mouse.move(...onTrack(105));
     return scene(page).evaluate(el => getComputedStyle(el).cursor);
   }).toBe("crosshair");
-  for (const at of [105,123.75]) {
-    const xy = onTrack(at);
+  {
+    const xy = onTrack(123.75,1);
     expect(await page.evaluate(([x,y]) => document.elementFromPoint(x,y)?.tagName, xy)).toBe("CANVAS");
     await page.mouse.click(...xy);
   }
@@ -251,7 +251,7 @@ test.describe("Recording controls with a German browser locale", () => {
     await backend.post("/__test/finish-recording",{});
     await expect(dialog.getByRole("button",{name:"Accept recording"})).toBeEnabled();
     await expect(dialog.getByLabel("Reset AI hints (3)")).not.toBeChecked();
-    await expect(dialog.getByLabel("Reset Move / Redraw corrections (1)")).not.toBeChecked();
+    await expect(dialog.getByLabel("Reset Move / Waypoint corrections (1)")).not.toBeChecked();
     await dialog.getByRole("button",{name:"Discard"}).click();
   });
 });

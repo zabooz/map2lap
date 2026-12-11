@@ -19,7 +19,7 @@ test("the panel lists the keyed tools by group; Groups comes from the Library an
   expect(toolDef("group").key).toBeNull();
   expect(toolDef("model").library).toBe(true);
   expect(TOOLS.filter(t => t.group === "road").map(t => t.tool)).toEqual(["smooth", "separate", "bank", "kerb", "stitch"]);
-  expect(TOOLS.filter(t => t.group === "ai").map(t => [t.tool, t.label, t.key])).toEqual([["ai-move", "Move line", "1"], ["ai-redraw", "Redraw line", "2"], ["ai-margin", "Danger zone", "3"],
+  expect(TOOLS.filter(t => t.group === "ai").map(t => [t.tool, t.label, t.key])).toEqual([["ai-move", "Move line", "1"], ["ai-redraw", "AI waypoint", "2"], ["ai-margin", "Danger zone", "3"],
     ["ai-corner", "Corner speed", "4"], ["ai-braking", "Braking", "5"], ["ai-speed-limit", "Speed limit", "6"]]);
 });
 

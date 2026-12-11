@@ -1146,16 +1146,19 @@ export class TrackView {
 
   drawBand(line: Place[] | null, width: number) { this.roadMarkers.drawBand(line, width); }
 
+  /** First visible driving surface under a waypoint, including a draft stitch over cut terrain. */
+  private aiGroundPoint(mouse: THREE.Vector2) {
+    this.picker.setFromCamera(mouse, this.camera);
+    const surfaces = this.meshes.filter(mesh => mesh.visible && TYRE_SURFACE.test(mesh.name));
+    return this.picker.intersectObjects(surfaces, false)[0]?.point ?? null;
+  }
+
   /** Prepare the installed revision of the AI line, retaining its geometry while that revision holds. */
   editAiMoves(guide: MoveGuide, url: string, moves: AiCorrection[], showGuide: boolean,
-    edits: TrackEdits, note: (reason: string) => void, hint: (text: string) => void) {
+    edits: TrackEdits, note: (reason: string) => void) {
     return editMoves(this.renderer.domElement, this.scene, this.camera, guide, url, moves, showGuide,
-      edits, note, hint, () => { this.dirty = true; }, mouse => this.pointing.hit(mouse)?.distance ?? Infinity,
-      mouse => {
-        this.picker.setFromCamera(mouse, this.camera);
-        const ray = this.picker.ray;
-        return this.groundAlong(ray.origin, ray.direction)?.point ?? null;
-      }, spans => this.aiLineDraw.preview(spans, PREVIEW_LIFT), cursor => this.setToolCursor(cursor), mouse =>
+      edits, note, () => { this.dirty = true; }, mouse => this.pointing.hit(mouse)?.distance ?? Infinity,
+      mouse => this.aiGroundPoint(mouse), spans => this.aiLineDraw.preview(spans, PREVIEW_LIFT), cursor => this.setToolCursor(cursor), mouse =>
         this.hintAt?.(mouse) ? () => { this.mouse = mouse; this.onClicked(null, false); } : undefined);
   }
 

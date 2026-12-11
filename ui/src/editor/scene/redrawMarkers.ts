@@ -17,17 +17,3 @@ export function redrawMarkers(controls: number[][]) {
   }
   return group;
 }
-
-/** Marker samples in driving order. The swept band retains the horizontal position of each click. Pure. */
-export function markerSamples(controls: number[][], ink: number[][]) {
-  let previous = 0;
-  return controls.map(([x,,z]) => {
-    let best = Infinity;
-    for (let i=previous; i<ink.length; i++) {
-      const d = (ink[i][0]-x)**2+(ink[i][2]-z)**2;
-      if (d < best) { best=d; previous=i; }
-      if (d === 0) break;
-    }
-    return previous;
-  });
-}

@@ -41,20 +41,22 @@ hook handles its own view marks but does not register another global click, pick
 
 ## AI line
 
-Move line (1), Redraw line (2) and the four AI hint tools show the installed `ai/fast_lane.ai` as a translucent speed band
+Move line (1), AI waypoint (2) and the four AI hint tools show the installed `ai/fast_lane.ai` as a translucent speed band
 with side limits. Move line also shows the route metre and point data on hover. When an editable Route or Circuit
 finishes loading, the Editor prepares the guide in the background. All six tools share the same request and result
-when switching or returning to them. Opening an AI tool during preparation shows one progress notification at the top centre. It stays there across tool changes until preparation ends. When preparation finishes with an AI tool active,
+when switching or returning to them. Save retains the prepared guide when its road, free-mode ground, route and the obstacles in its measured corridor match.
+A new free waypoint checks the latest obstacles at the clicked position. Opening an AI tool during preparation shows one progress notification at the top centre. It stays there across tool changes until preparation ends. When preparation finishes with an AI tool active,
 a second toast reports that the line is ready. Preparation errors also appear as a tool toast. Yellow is the lowest modelled speed and blue the highest. The legend spans the whole circuit
 or the stage from start gate to finish gate. Grid and runout colours clamp to this range. If an installed spline misses
 a timing gate, the legend spans the available samples. Save and Save as update the line in the background when its
 fingerprint changes. Until the replacement is ready, the old band stays visible, dimmed and labelled **Outdated**.
 If AC is open or a build is running, the update waits for the next Save, Recalculate or Race with opponents.
-Editor Play waits for a completed Move or Redraw gesture to be checked, then saves the accepted edits.
+Editor Play waits for a completed Move or AI waypoint gesture to be checked, then saves the accepted edits.
 Only a Race with opponents needs a current line before launch.
 **Recalculate AI line** beside the tools saves pending edits first. It can retry a failed calculation or replace a manual
 line when the recipe has no hint zones.
-The button is disabled while calculating or when everything is current. The top-centre notification follows the Recalculate click through pending edits, the save choice, writing the track and calculating the line. Cancelling the save choice clears it. The finished calculation reports its result there.
+An asphalt texture or an object placement leaves the button disabled on a current line. Save checks the finished collision geometry
+and updates the line automatically if the edit reaches its measured corridor. AI edits and road shape changes enable the button. The top-centre notification follows the Recalculate click through pending edits, the save choice, writing the track and calculating the line. Cancelling the save choice clears it. The finished calculation reports its result there.
 In Move line, dragging the band moves it sideways; dragging inside an existing move adjusts it in one Undo step. New and adjusted moves taper on each side over at least
 15 m. Their peak added lateral slope is limited to 1 in 4 relative to the reference. The editor retains the stored range
 until the move is adjusted. A centre-line crossing on the same level rejects the correction with its route metre.
@@ -65,27 +67,19 @@ a skewed approach. The taper joins the current automatic line. A rejected move s
 visible in the Editor. Other valid moves still apply. Legacy moves store only a delta from an unknown automatic line;
 they are skipped until redrawn. The racing-line solver holds the moved samples fixed. The saved corrections also enter the line fingerprint.
 
-Redraw line starts and ends with a click on the line in driving order. Intermediate ground clicks shape the curve.
-The preview replaces the installed band along the measured stroke. Both bands show collision cross-sections and mapped
-side limits. The overlay averages each side’s width over one car length in either direction to soften raster teeth,
-keeping the sampled centreline and the bank at each point. In a tight bend the displayed inside edge stops where adjacent cross-sections meet. The point inspector
-and AI file retain the measured widths.
-Free is selected initially. Shift switches Road/Free in Move and Redraw. Switching keeps the measured correction bands visible.
-In Redraw, a right-click while drawing takes back the last ground click. At the start it cancels the draft.
-Saved strokes show their endpoints and ground clicks in the current track frame. Drag a ground marker to reshape the
-curve. A rejected drop shows the reason and keeps the saved stroke. Right-click a ground marker to remove that point,
-or an endpoint to remove the whole stroke. Left-click the centreline between markers to continue drawing from the preceding marker. A right-click on the segment also opens it. Add new ground clicks,
-then click a remaining marker to keep the rest, or click the line ahead for a new endpoint. Each completed edit is one
-Undo step. Escape or a tool change discards an unfinished edit. Escape without a draft ends the tool.
-Free mode belongs to each new correction and stays with it during editing.
-Yellow marks off-road segments supported by a driving surface. Red marks an invalid section, with its reason and
-route metre on hover. At an open finish the dashed continuation accepts the end click for a free runout.
+**AI waypoint (2)** adds a pin with one ground click. On a stitched carriageway the two ends of the strip locate the
+approach and departure on the driving guide. The section follows the stitch rows through the pin in driving order.
+On an ordinary road the joins extend either side of the nearest guide sample. Drag a pin to reposition it or
+right-click to remove it. Each placement, drag or removal is one Undo step. The pin is part of the draft immediately.
+The measured band uses the installed collision geometry. Save calculates with the saved road edits.
+Older drawn sections retain their control points and endpoints.
+
 Build as copy carries the correction recipe and resolves it on the new geometry.
 A hand-replaced line is identified by its checksum and remains available for a test drive.
 
 `GET /api/editor/<track>/ai-line` returns JSON with the file status, revision, point count, circuit flag, calculation
 availability and input validity. Its `hints` field reports whether the installed INI is current, why hint zones are
-unplaced and which zones were rejected. Move and Redraw rejections come from the move preview's `skipped` field.
+unplaced and which zones were rejected. Move and AI waypoint rejections come from the move preview's `skipped` field.
 Open lines also report the timed speed range in m/s when available. With
 `?r=<revision>` it returns cacheable `application/octet-stream` or HTTP 409 when the installed revision changed. The binary
 contract is 23 consecutive columns of `count` little-endian values each, 92 bytes per sample including all columns. Each column
@@ -110,7 +104,7 @@ The server checks the launched track, layout, Practice token and candidate revis
 the candidate by SHA-256, preserving any trailing spline grid supplied by AC. The preview lists the hint zones
 that will apply. Placement uses the original spline’s route metres, driving level and the recording’s forward order.
 An inherited stretch crossing a detour or ambiguous passage stays in the recipe. New hints anchor directly to
-the driven lap. Move and Redraw use the driven positions as their editing guide. The preview identifies applied
+the driven lap. Move and AI waypoint use the driven positions as their editing guide. The preview identifies applied
 and rejected corrections. Both sets of edits have separate reset controls and both are retained by default.
 
 When the spline supplies no side widths anywhere, the Editor draws a four-metre editing band centred on

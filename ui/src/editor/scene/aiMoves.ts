@@ -2,7 +2,7 @@ import * as THREE from "three";
 import {post} from "../../api";
 import type {AiMove, AiCorrection, TrackEdits} from "../state/edits";
 import {disposeStroke, previewBand, PreviewQueue} from "./aiPreviewBand";
-import {Pencil} from "./aiPencil";
+import {Waypoints} from "./aiWaypoints";
 import {CLICK_PX, screenPoint} from "./pointer";
 
 import {routeDistance, routeAnchor, type Checked, type MoveGuide} from "./aiGuide";
@@ -39,7 +39,7 @@ function placeAt(move: AiMove, x: number, z: number) {
 /** A pressed pointer owns a single move until release. Geometry stays in the view, outside React. */
 export function editMoves(el: HTMLCanvasElement, scene: THREE.Scene, camera: THREE.PerspectiveCamera,
   guide: MoveGuide, url: string, corrections: AiCorrection[], showGuide: boolean,
-  edits: TrackEdits, note: (why: string) => void, hint: (text: string) => void,
+  edits: TrackEdits, note: (why: string) => void,
   redraw: () => void, groundDistance: (mouse: THREE.Vector2) => number, groundPoint: (mouse: THREE.Vector2) => THREE.Vector3 | null, previewing: (spans:number[][][]) => void, cursor: (value:string) => void,
   hintAt: (mouse:THREE.Vector2) => (() => void) | undefined) {
   let pen = false, free = true;
@@ -115,7 +115,7 @@ export function editMoves(el: HTMLCanvasElement, scene: THREE.Scene, camera: THR
       let colour = guide.errors?.[i] || existing && invalid.has(existing.id) ? red : yellow.has(i) ? amber : green;
       const preview = showGuide || baked || existing || guide.errors?.[i]
         || (drag && routeDistance(m, drag.move.anchor.metre, guide) < drag.move.range);
-      if (preview && (i > 0 || guide.closed) && !pencil.covers(m))
+      if (preview && (i > 0 || guide.closed) && !waypoints.covers(m))
         edges.push((i+guide.rows.length-1)%guide.rows.length, i);
       if (drag) {
         const d = routeDistance(m, drag.move.anchor.metre, guide);
@@ -136,12 +136,12 @@ export function editMoves(el: HTMLCanvasElement, scene: THREE.Scene, camera: THR
     geometry.attributes.position.needsUpdate = geometry.attributes.color.needsUpdate = true;
     geometry.computeBoundingSphere();
     line.visible = showGuide || corrections.length > 0 || pen || !!drag;
-    previewing([...moveSpans, ...pencil.bandSpans()]);
+    previewing([...moveSpans, ...waypoints.bandSpans()]);
     redraw();
   }
   const amber = new THREE.Color(0xffd23b);
-  const pencil = new Pencil(el, scene, camera, guide, corrections, url, groundPoint, groundDistance,
-    e => pick(e), edits, note, hint, () => draw());
+  const waypoints = new Waypoints(el, scene, camera, guide, corrections, groundPoint, groundDistance, edits, note, () => draw());
+  waypoints.showSaved({});
   draw();
   if (corrections.length) void post<Checked>(url, {aiCorrections: corrections}).then(check => {
     if (signal.aborted) return;
@@ -151,13 +151,15 @@ export function editMoves(el: HTMLCanvasElement, scene: THREE.Scene, camera: THR
     for (const [i,x,y,z] of check.samples ?? []) samples.set(i,[x,y,z]);
     keptBand = check.samples ?? [];
     if (!drag) setBand(keptBand);
-    pencil.showSaved(check);
+    waypoints.showSaved(check);
     for (const i of check.yellow ?? []) yellow.add(i);
-    note([...invalid.values()].join(" · ")); draw();
+    note(saved.map(m=>invalid.get(m.id)).filter(Boolean).join(" · ")); draw();
   });
+  let pickedEvent: PointerEvent | null = null, pickedIndex = -1;
   function pick(event: PointerEvent) {
+    if (event === pickedEvent) return pickedIndex;
     const mouse = screenPoint(event, el);
-    const limit = groundDistance(mouse) + .6;
+    let limit: number | undefined;
     let best = 8**2, index = -1, depth = Infinity;
     const rect = el.getBoundingClientRect(), p = new THREE.Vector3();
     let last: {x: number; y: number; distance: number; i: number} | null = null;
@@ -173,12 +175,13 @@ export function editMoves(el: HTMLCanvasElement, scene: THREE.Scene, camera: THR
         const t = Math.max(0, Math.min(1, -(last.x*dx+last.y*dy)/(dx*dx+dy*dy || 1)));
         const d = (last.x+t*dx)**2+(last.y+t*dy)**2;
         const away = last.distance+t*(distance-last.distance);
-        if (away <= limit && (d < best || (d === best && away < depth))) {
+        if ((d < best || (d === best && away < depth)) && away <= (limit ??= groundDistance(mouse) + .6)) {
           best = d; index = t < .5 ? last.i : i; depth = away;
         }
       }
       last = {x,y,i,distance};
     }
+    pickedEvent = event; pickedIndex = index;
     return index;
   }
   function intersection(event: PointerEvent) {
@@ -187,10 +190,10 @@ export function editMoves(el: HTMLCanvasElement, scene: THREE.Scene, camera: THR
   }
   const opts = {capture: true, signal};
   el.addEventListener("pointerdown", e => {
-    lastPointer = e;
-    const hint = !pencil.engaged && e.button === 0 && !e.shiftKey ? hintAt(screenPoint(e,el)) : undefined;
+    flushMotion(); lastPointer = e;
+    const hint = !waypoints.engaged && e.button === 0 && !e.shiftKey ? hintAt(screenPoint(e,el)) : undefined;
     if (hint && pen) return; // Let the tool host select on click. A redraw already underway owns its end click.
-    if (!hint && pencil.press(e)) return;
+    if (!hint && waypoints.press(e)) return;
     if (busy || (e.button !== 0 && e.button !== 2)) return;
     const i = pick(e);
     if (i < 0) return;
@@ -217,26 +220,34 @@ export function editMoves(el: HTMLCanvasElement, scene: THREE.Scene, camera: THR
   }, opts);
   function hoverCursor() {
     if (drag) { cursor("grabbing"); return; }
+    if (pen) { cursor("crosshair"); return; }
     const i = lastPointer ? pick(lastPointer) : -1;
-    cursor(i >= 0 && guide.rows[i][8] ? "not-allowed" : pen ? "crosshair" : i >= 0 ? "grab" : "");
+    cursor(i >= 0 && guide.rows[i][8] ? "not-allowed" : i >= 0 ? "grab" : "");
   }
   // Validate the gesture last so expanding an older move cannot displace a later redraw.
   // The draft keeps the original order when it replaces the accepted ID.
   const withMove = (move: AiMove) => [...corrections.filter(c => c.id !== move.id), move];
-  el.addEventListener("pointerleave", () => { lastPointer = null; hoverCursor(); }, opts);
-  el.addEventListener("pointermove", e => {
+  const hasGuideErrors = Object.keys(guide.errors ?? {}).length > 0;
+  let motionFrame = 0, pendingMotion: PointerEvent | null = null;
+  function cancelMotion() {
+    cancelAnimationFrame(motionFrame); pendingMotion = null;
+  }
+  el.addEventListener("pointerleave", () => {
+    if (!drag && !waypoints.engaged) cancelMotion();
+    lastPointer = null; hoverCursor();
+  }, opts);
+  function motion(e: PointerEvent) {
     lastPointer = e;
     if (busy) return;
     if (!drag) {
       hoverCursor();
-      if (pencil.hover(e)) return;
-      if (invalid.size || Object.keys(guide.errors ?? {}).length) {
+      if (waypoints.hover(e)) return;
+      if (invalid.size || hasGuideErrors) {
         const i = pick(e), id = i < 0 ? undefined : owner(guide.rows[i][3])?.id;
         el.title = (id && invalid.get(id)) || guide.errors?.[i] || "";
       }
       return;
     }
-    e.stopImmediatePropagation();
     if (drag.hint && Math.hypot(e.clientX-drag.x,e.clientY-drag.y) >= CLICK_PX) drag.hint = undefined;
     const p = intersection(e);
     if (!p) return;
@@ -260,7 +271,7 @@ export function editMoves(el: HTMLCanvasElement, scene: THREE.Scene, camera: THR
     const gesture = drag;
     queue.clear();
     if (!drag.error) {
-      queue.put(async () => {
+      queue.afterMotion(async () => {
         const check = await post<Checked>(url, {aiCorrections: withMove(move)});
         if (signal.aborted || busy || drag !== gesture || request !== serial) return;
         // While the pointer is moving the latest measured band stays visible.
@@ -274,9 +285,19 @@ export function editMoves(el: HTMLCanvasElement, scene: THREE.Scene, camera: THR
     } else setBand(keptBand);
     el.title = drag.error;
     note(drag.error); draw();
+  }
+  function flushMotion() {
+    const event = pendingMotion; cancelMotion();
+    if (event) motion(event);
+  }
+  el.addEventListener("pointermove", e => {
+    if (drag) e.stopImmediatePropagation();
+    if (!pendingMotion) motionFrame = requestAnimationFrame(flushMotion);
+    pendingMotion = e;
   }, opts);
   el.addEventListener("pointerup", async e => {
-    if (pencil.release(e)) { e.stopImmediatePropagation(); return; }
+    flushMotion();
+    if (waypoints.release(e)) { e.stopImmediatePropagation(); return; }
     if (busy || !drag || e.button !== 0) return;
     e.stopImmediatePropagation();
     queue.clear(); ++serial;
@@ -298,7 +319,7 @@ export function editMoves(el: HTMLCanvasElement, scene: THREE.Scene, camera: THR
     }
     drag = null; hoverCursor(); checkedPositions.clear(); setBand(keptBand); draw();
   }, opts);
-  el.addEventListener("pointercancel", () => { pencil.cancelDrag(); drag = null; hoverCursor(); checkedPositions.clear(); setBand(keptBand); queue.clear(); ++serial; draw(); }, opts);
+  el.addEventListener("pointercancel", () => { cancelMotion(); waypoints.cancelDrag(); drag = null; hoverCursor(); checkedPositions.clear(); setBand(keptBand); queue.clear(); ++serial; draw(); }, opts);
   return {
     setMode(nextPen:boolean, nextFree:boolean) {
       if (nextPen !== pen || nextFree !== free) {
@@ -307,13 +328,13 @@ export function editMoves(el: HTMLCanvasElement, scene: THREE.Scene, camera: THR
           if (lastPointer && el.hasPointerCapture(lastPointer.pointerId)) el.releasePointerCapture(lastPointer.pointerId);
           drag = null; checkedPositions.clear(); queue.clear(); ++serial; setBand(keptBand);
         }
-        pencil.setMode(pen, free);
+        waypoints.setMode(pen, free);
         draw();
       }
       hoverCursor();
     },
     dispose() {
-      pencil.dispose(); disposeStroke(band); previewing([]); cursor(""); stops.abort(); queue.clear();
+      cancelMotion(); waypoints.dispose(); disposeStroke(band); previewing([]); cursor(""); stops.abort(); queue.clear();
       el.title = ""; scene.remove(line); geometry.dispose(); mat.dispose(); redraw();
     },
   };

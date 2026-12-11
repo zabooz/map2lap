@@ -4,6 +4,7 @@
 /** Triangles of a mesh that go: [first, count] sorted and joined. */
 export interface SurfaceCut {
   mesh: string;
+  material?: string;
   faces: [number, number][];
 }
 

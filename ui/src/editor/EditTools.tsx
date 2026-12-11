@@ -6,7 +6,7 @@ import {useStitch} from "./tools/useStitch";
 import {ToolToasts, useToolToasts} from "./tools/ToolToasts";
 import {useCamera} from "./tools/Camera";
 import {CopyTool} from "./tools/Copy";
-import {hasUnsavedChanges, TrackEdits, type EditState} from "./state/edits";
+import {hasUnsavedAiChanges, TrackEdits, type EditState} from "./state/edits";
 import {EditNotes} from "./inspector/EditNotes";
 import {useElevation} from "./tools/Elevation";
 import {useDelete} from "./tools/Delete";
@@ -96,7 +96,7 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
   const [replaceTargets, setReplaceTargets] = useState<string[]>([]);
   const editable = edits.canEdit();
   const shownTool = usable(tool, editable) ? tool : "select";
-  const unsavedAiDraft = useMemo(() => !!state.inTurn || hasUnsavedChanges(state), [state]);
+  const unsavedAiDraft = useMemo(() => hasUnsavedAiChanges(state), [state]);
   /** Whether t is the tool on and the track can be changed now. */
   const working = (t: Tool) => tool === t && editable;
   const selection = useSelection({name, view, edits, editable, kerbs: state.kerbs, onKerbRemoved: () => kerbs.setSelected(null), onNote: setNote});
@@ -118,7 +118,7 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
   const hintTool = toolDef(tool);
   const source = state.aiLine ?? (state.recipe?.aiLine ? "original" : null);
   const aiLine = useAiLine({name, view, source, routeTrack, loaded, mode: tool === "ai-move" ? "move" : tool === "ai-redraw" ? "redraw" : hintTool.hintKind ? "margin" : null, writes: aiLineWrites,
-    unsaved: unsavedAiDraft, edits, moves: state.aiCorrections, editable, onNote: show});
+    unsaved: unsavedAiDraft || (tool === "ai-move" && state.inTurn > 0), edits, moves: state.aiCorrections, editable, onNote: show});
   const hints = useAiHintZones(name, view, edits, state.aiMargins, hintTool, editable, aiLine, setNote);
   const saving = useSave({lanePending: aiLine.pending && !aiLine.working, name, timedMode, edits, state, view, onSaved: savedName => {
     if (savedName === name) setAiLineWrites(writes => writes + 1);

@@ -132,9 +132,9 @@ test("dragging the AI line produces one removable, undoable saved move", async (
   await page.getByTestId("nav-editor").focus();
   await page.keyboard.press("Control");      // (Ctrl by itself switches nothing any more)
   await expect(page.locator("#edit-ai-move")).toHaveAttribute("aria-pressed","true");
-  await page.keyboard.press("2");            // (Redraw line keeps the line shown and its guide: nothing is read again)
+  await page.keyboard.press("2");            // (AI waypoint keeps the line shown and its guide: nothing is read again)
   await expect(page.locator("#edit-ai-redraw")).toHaveAttribute("aria-pressed","true");
-  await expect(bar).toContainText("Redraw line");
+  await expect(bar).toContainText("AI waypoint");
   await expect.poll(async () => (await page.screenshot({clip:patch})).equals(before)).toBe(true);
   await expect(bar).toContainText("Side limits");
   await page.screenshot({path:"../out/ai-line-save/04-redraw.png"});
@@ -152,57 +152,42 @@ test("dragging the AI line produces one removable, undoable saved move", async (
   await expect(scene(page)).not.toHaveCSS("cursor","crosshair");
 });
 
-for (const [gesture, action] of [["move", "play"], ["redraw", "save"]] as const) {
-  test(`Editor ${action} includes a released ${gesture} while validation is pending`, async ({page, backend}) => {
-    await backend.post("/__test/rebuild", {name:"alpha", title:"Alpha Test", ai_moves:true, trees:false});
-    const installed = await page.request.post("/api/editor/alpha/ai-line/recalculate", {data:{}});
-    expect((await installed.json()).status).toBe("ready");
-    const response = guideResponse(page);
-    await openEditor(page);
-    await keysOnView(page);
-    await page.keyboard.press(gesture === "move" ? "1" : "2");
-    const {onRow, screenRow} = await bandRows(page, (await (await response).json()).rows);
-    await expect(page.locator("#edit-ai-line-set")).toContainText("Side limits");
-    const {x, y} = screenRow(105);
-    await page.mouse.move(x, y);
-    await expect(scene(page)).toHaveCSS("cursor", gesture === "move" ? "grab" : "crosshair");
+test("Editor play includes a released move while validation is pending", async ({page, backend}) => {
+  await backend.post("/__test/rebuild", {name:"alpha", title:"Alpha Test", ai_moves:true, trees:false});
+  const installed = await page.request.post("/api/editor/alpha/ai-line/recalculate", {data:{}});
+  expect((await installed.json()).status).toBe("ready");
+  const response = guideResponse(page);
+  await openEditor(page);
+  await keysOnView(page);
+  await page.keyboard.press("1");
+  const {screenRow} = await bandRows(page, (await (await response).json()).rows);
+  await expect(page.locator("#edit-ai-line-set")).toContainText("Side limits");
+  const {x, y} = screenRow(105);
+  await page.mouse.move(x, y);
+  await expect(scene(page)).toHaveCSS("cursor", "grab");
 
-    let release = () => {};
-    const held = new Promise<void>(resolve => { release = resolve; });
-    await page.route("**/ai-line/move-preview", async route => {
-      await held;
-      await route.continue();
-    });
-    try {
-      if (gesture === "move") {
-        await page.mouse.down();
-        await page.mouse.move(x + 15, y);
-        await page.mouse.up();
-      } else {
-        await onRow(105);
-        await onRow(185);
-      }
-      await page.locator(`#edit-${action}`).click();
-      if (action === "play") await page.locator("#save-dialog").getByRole("button", {name:"Overwrite"}).click();
-      await expect(page.getByText(/1 change still on its way/)).toBeVisible();
-      if (action === "play")
-        await expect(page.getByRole("dialog", {name:"Play"}).getByRole("button", {name:"Saving …"})).toBeDisabled();
-      else await expect(page.locator("#save-dialog")).toBeHidden();
-    } finally { release(); }
-    if (action === "play") {
-      await startDriving(page);
-      await expect.poll(backend.calls).toContainEqual(["play", "alpha"]);
-    } else {
-      await page.locator("#save-dialog").getByRole("button", {name:"Overwrite"}).click();
-    }
-    await expect.poll(async () => {
-      const draft = await (await page.request.get("/api/editor/alpha/edits")).json();
-      return draft.saved?.aiCorrections;
-    }).toMatchObject([{kind:gesture}]);
+  let release = () => {};
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/ai-line/move-preview", async route => {
+    await held;
+    await route.continue();
   });
-}
+  try {
+    await page.mouse.down(); await page.mouse.move(x + 15, y); await page.mouse.up();
+    await page.locator("#edit-play").click();
+    await page.locator("#save-dialog").getByRole("button", {name:"Overwrite"}).click();
+    await expect(page.getByText(/1 change still on its way/)).toBeVisible();
+    await expect(page.getByRole("dialog", {name:"Play"}).getByRole("button", {name:"Saving …"})).toBeDisabled();
+  } finally { release(); }
+  await startDriving(page);
+  await expect.poll(backend.calls).toContainEqual(["play", "alpha"]);
+  await expect.poll(async () => {
+    const draft = await (await page.request.get("/api/editor/alpha/edits")).json();
+    return draft.saved?.aiCorrections;
+  }).toMatchObject([{kind:"move"}]);
+});
 
-test("Redraw finishes on the line, Escape discards the stroke, and a saved free stroke reopens", async ({page,backend}) => {
+test("AI waypoint places with one click, moves, deletes, undoes and exports", async ({page,backend}) => {
   await backend.post("/__test/rebuild", {name:"alpha", title:"Alpha Test", ai_moves:true, trees:false});
   const response = guideResponse(page);
   await openEditor(page); await keysOnView(page);
@@ -224,141 +209,25 @@ test("Redraw finishes on the line, Escape discards the stroke, and a saved free 
   };
   const click = (metre:number, off=0) => page.mouse.click(...position(metre,off));
   const moves=async () => (await (await page.request.get("/api/editor/alpha/edits")).json()).aiCorrections;
-  await click(105);
-  await page.keyboard.press("1"); await page.keyboard.press("2");     // (another tool discards the unfinished stroke)
-  await click(105); await click(91);
-  await expect(page.locator("#edit-ai-preview")).toContainText("End precedes the start");
-  await page.keyboard.press("Escape");
-  expect(await moves()).toHaveLength(0);
-  // A saved stroke with only A and B can be reopened in its middle.
-  await click(62); await click(205);
-  await expect.poll(moves).toHaveLength(1);
-  const [straight] = await moves();
-  expect(straight.points).toEqual([]);
-  // Reopen Redraw line with the saved recipe. Its markers arrive with the measured preview.
-  await page.keyboard.press("2");
-  await expect(bar).toHaveCount(0);
-  const markers = page.waitForResponse(r => r.url().endsWith("/move-preview") &&
-    r.request().postDataJSON()?.aiCorrections?.[0]?.id === straight.id);
-  await page.keyboard.press("2");
-  const controls = (await (await markers).json()).controls[straight.id];
-  expect(controls).toHaveLength(2);
-  const [x, y] = screen(controls[0]);
-  const clip = {x: Math.floor(x), y: Math.floor(y), width: 1, height: 1};
-  // The response can arrive before the restored endpoint is drawn and ready for clicks.
-  await expect.poll(async () => {
-    const pixel = await page.screenshot({clip});
-    return page.evaluate(async png => {
-      const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
-      const context = document.createElement("canvas").getContext("2d")!;
-      context.drawImage(bitmap, 0, 0);
-      const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
-      return red > 230 && green > 170 && blue < 140;
-    }, pixel.toString("base64"));
-  }, {message: "The amber endpoint is visible before clicking it"}).toBe(true);
-  await page.mouse.click(x, y);
-  await expect(page.locator("#edit-tool-toasts")).toContainText("Click the line between markers to edit this stroke.");
-  await click(125);
-  await expect(page.locator("#edit-tool-toasts")).toContainText("Click the ground to add points, then click a remaining marker or the AI line ahead to finish.");
-  await expect(page.locator("#edit-ai-preview")).toHaveCount(0);
-  await click(125,3.5); await click(205);
-  await expect.poll(async () => (await moves())[0]?.points.length).toBe(1);
-  const [stroke]=await moves();
-  expect(stroke.id).toBe(straight.id);
-  expect(stroke.kind).toBe("redraw"); expect(stroke.free).toBe(true);
-  expect(stroke.points).toHaveLength(1);
+  await expect(bar).toContainText("AI waypoint");
+  await click(105,2);
+  await expect.poll(moves).toMatchObject([{kind:"redraw",pins:[0]}]);
+  const [original]=await moves();
+  expect(original.points).toHaveLength(1);
+  const marker=screen(original.points[0]);
+  await page.mouse.move(...marker); await page.mouse.down();
+  await page.mouse.move(...position(106,3),{steps:5}); await page.mouse.up();
+  await expect.poll(async ()=>(await moves())[0]?.points).not.toEqual(original.points);
+  await page.keyboard.press("Control+z");
+  await expect.poll(moves).toEqual([original]);
+  await page.mouse.click(...marker,{button:"right"});
+  await expect.poll(moves).toEqual([]);
+  await page.keyboard.press("Control+z");
+  await expect.poll(moves).toEqual([original]);
   await page.getByRole("button",{name:"Recalculate AI line"}).click();
   await page.locator("#save-dialog").getByRole("button",{name:"Overwrite"}).click();
   await expect(page.getByText("AI line updated",{exact:true})).toBeVisible();
-  await expect(bar).toContainText("Side limits");
-  expect(await moves()).toEqual([stroke]);
-  await page.locator("#edit-ai-move").click();
-  await page.mouse.move(...position(100));
-  await expect(page.getByRole("region",{name:"AI line point"})).toContainText("Route metre");
-});
-
-test("Redraw markers edit a saved stroke, reconnect a gap and undo once per gesture", async ({page,backend}) => {
-  await backend.post("/__test/rebuild", {name:"alpha",title:"Alpha Test",ai_moves:true,trees:false});
-  expect((await (await page.request.post("/api/editor/alpha/ai-line/recalculate",{data:{}})).json()).status).toBe("ready");
-  const response = guideResponse(page);
-  await openEditor(page); await keysOnView(page); await page.keyboard.press("2");
-  const guide = await (await response).json();
-  const bounds = (await scene(page).boundingBox())!, three = await import("three");
-  const camera = new three.PerspectiveCamera(55,bounds.width/bounds.height,.5,10000);
-  camera.position.set(128,22,5); camera.lookAt(128,0,-40); camera.updateMatrixWorld();
-  const screen = ([x,y,z]:number[]): [number,number] => {
-    const p = new three.Vector3(x,y+.38,z).project(camera);
-    return [bounds.x+(p.x+1)*bounds.width/2,bounds.y+(1-p.y)*bounds.height/2];
-  };
-  const row = (m:number, off=0) => {
-    const [x,y,z] = guide.rows.find((r:number[]) => r[3]>=m);
-    return [x+off,y,z];
-  };
-  const click = (p:number[], right=false) => page.mouse.click(...screen(p),{button:right?"right":"left"});
-  const edits = async () => (await (await page.request.get("/api/editor/alpha/edits")).json()).aiCorrections;
-  await expect(page.locator("#edit-ai-line-set")).toContainText("Side limits");
-  const start=row(62), end=row(195);
-  await click(start); await click(start,true); // Back up at A: the next line click starts a new stroke.
-  await click(row(73)); await click(row(84,4)); await click(row(84,4),true); await click(start,true);
-  expect(await edits()).toEqual([]);
-  await click(start); await click(row(96,3.5)); await click(row(115,4));
-  await click(row(115,4),true); await click(row(135,5)); await click(end);
-  await expect.poll(edits).toHaveLength(1);
-  const [original] = await edits();
-  expect(original.points).toHaveLength(2);
-  const [first,second] = original.points;
-  expect(first[2]).toBeCloseTo(row(96)[2],-1);
-  expect(second[2]).toBeCloseTo(row(135)[2],-1);
-  // Compare the same marker pixels with the pen lifted and active. The measured band stays in both tools.
-  const [mx,my] = screen(first);
-  const patch = {x:Math.round(mx)-5,y:Math.round(my)-5,width:10,height:10};
-  await page.keyboard.press("1");
-  await expect(page.locator("#edit-ai-move")).toHaveAttribute("aria-pressed","true");
-  const bare = await page.screenshot({clip:patch});
-  await page.keyboard.press("2");
-  await expect.poll(async () => (await page.screenshot({clip:patch})).equals(bare)).toBe(false);
-  const marked = await page.screenshot({clip:patch});
-  await page.mouse.move(bounds.x+20,bounds.y+20);
-  await page.screenshot({path:test.info().outputPath("redraw-markers.png")});
-  await page.mouse.move(...screen(first)); await page.mouse.down();
-  await page.mouse.move(...screen(row(98,6)),{steps:4}); await page.mouse.up();
-  await expect.poll(async () => (await edits())[0].points[0]).not.toEqual(first);
-  expect((await edits())[0].id).toBe(original.id);
-  const undo = async () => {
-    const restored = page.waitForResponse(r => r.url().endsWith("/move-preview") &&
-      JSON.stringify(r.request().postDataJSON()?.aiCorrections?.[0]?.points) === JSON.stringify(original.points));
-    await page.keyboard.press("Control+z");
-    await expect.poll(edits).toEqual([original]);
-    await (await restored).finished();
-    await expect.poll(async () => (await page.screenshot({clip:patch})).equals(marked)).toBe(true);
-  };
-  await undo();
-  await page.mouse.move(...screen(first)); await page.mouse.down();
-  const url="**/ai-line/move-preview", reason="Insufficient clearance at route metre 105.0";
-  await page.route(url, route => route.fulfill({json:{skipped:{[original.id]:reason}}}));
-  await page.mouse.move(...screen(row(105,5)));
-  await expect(page.locator("#edit-ai-preview")).toContainText(reason);
-  const rejected = page.waitForResponse(url);
-  await page.mouse.up();
-  await (await rejected).finished(); await page.unroute(url);
-  await expect.poll(edits).toEqual([original]);
-  await click(first,true);
-  await expect.poll(edits).toEqual([{...original,points:[second]}]);
-  await undo();
-  const between = first.map((n:number,i:number) => (n+second[i])/2);
-  await click(between,true); await click(row(114,6)); await page.keyboard.press("Escape");
-  await expect(page.locator("#edit-ai-redraw")).toHaveAttribute("aria-pressed","true");
-  expect(await edits()).toEqual([original]);
-  await click(between); await click(row(114,6)); await click(second);
-  await expect.poll(async () => (await edits())[0]?.points.length).toBe(3);
-  const [joined] = await edits();
-  expect(joined).toEqual({...original,points:[first,joined.points[1],second]});
-  await undo();
-  await click(between,true); await click(row(155));
-  await expect.poll(async () => (await edits())[0]?.end.metre).not.toBe(original.end.metre);
-  expect((await edits())[0]).toMatchObject({id:original.id,points:[first]});
-  await undo();
-  await click(start,true); await expect.poll(edits).toEqual([]); await undo();
+  expect(await moves()).toEqual([original]);
 });
 
 test("Save reuses a tree-only change, and defers a road change until Save after AC closes", async ({page, backend}) => {
@@ -419,7 +288,7 @@ test("1 and 2 show the installed AI line", async ({page, backend}) => {
   const bar = page.locator("#edit-ai-line-set");
   await expect(bar).toContainText("No AI line is installed");
   await page.keyboard.press("2");
-  await expect(ai.getByRole("button", {name: "Redraw line", exact: true})).toHaveAttribute("aria-pressed", "true");
+  await expect(ai.getByRole("button", {name: "AI waypoint", exact: true})).toHaveAttribute("aria-pressed", "true");
   await expect(bar).toContainText("No AI line is installed");
   await page.keyboard.press("2");
   await expect(bar).toHaveCount(0);
@@ -428,7 +297,7 @@ test("1 and 2 show the installed AI line", async ({page, backend}) => {
   await page.keyboard.press("1");
   await expect(bar).toContainText("Side limits");
   await expect(bar).not.toContainText("Braking");
-  await expect(bar).toContainText("Line from the last build or save");
+  await expect(bar).not.toContainText("Line from the last build or save");
   await expect(ai.getByRole("button", {name: "Recalculate AI line"})).toBeEnabled();
   await expect(ai.getByText("Save first.", {exact: true})).toHaveCount(0);
   await page.mouse.move(c.x, c.y + 10);
@@ -953,7 +822,7 @@ test("hint keys and wheel options adjust the selected type on a shared band", as
   const {x,y} = screenRow(135);
   const sample = () => page.screenshot({clip:{x:Math.floor(x)-2,y:Math.floor(y)-2,width:5,height:5}});
   const passingOnly = await sample();
-  for (const [key,id,label] of [["1","move","Move line"],["2","redraw","Redraw line"],["3","margin","Danger zone"]]) {
+  for (const [key,id,label] of [["1","move","Move line"],["2","redraw","AI waypoint"],["3","margin","Danger zone"]]) {
     const button = page.locator("#edit-ai-" + id);
     await expect(button).toContainText(key);
     await page.keyboard.press(key);
@@ -1023,7 +892,7 @@ test("clicking a coloured strip opens its tool from every AI tool, while line ge
   await page.keyboard.press("Control+z");
   await expect.poll(corrections).toHaveLength(0);
   await page.keyboard.press("2");
-  await clickRow(65); await clickRow(145);
+  await clickRow(65);
   await expect.poll(corrections).toMatchObject([{kind:"redraw"}]);
 });
 

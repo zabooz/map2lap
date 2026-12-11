@@ -40,11 +40,18 @@ export function disposeStroke(root: THREE.Object3D) {
 export class PreviewQueue {
   private pending?: () => Promise<void>;
   private running: Promise<void> | null = null;
+  private timer?: ReturnType<typeof setTimeout>;
+  /** Draw the pointer locally; sample the road once it pauses briefly. A drop uses put immediately. */
+  afterMotion(work: () => Promise<void>) {
+    this.clear();
+    this.timer = setTimeout(() => { void this.put(work); }, 100);
+  }
   put(work: () => Promise<void>) {
+    clearTimeout(this.timer);
     this.pending = work;
     return this.running ??= this.run();
   }
-  clear() { this.pending = undefined; }
+  clear() { clearTimeout(this.timer); this.pending = undefined; }
   private async run() {
     try {
       while (this.pending) {

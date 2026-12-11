@@ -32,7 +32,7 @@ test("Editor settings put build files and view first, with enough room for the g
     await expect(keys.getByRole("table", {name, exact: true})).toBeAttached();
   }
   const ai = keys.getByRole("table",{name:"AI",exact:true});
-  for (const row of ["1 Move line","2 Redraw line","3 Danger zone","4 Corner speed","5 Braking","6 Speed limit"]) {
+  for (const row of ["1 Move line","2 AI waypoint","3 Danger zone","4 Corner speed","5 Braking","6 Speed limit"]) {
     await expect(ai.getByRole("row",{name:row,exact:true})).toBeAttached();
   }
   await dialog.screenshot({path: test.info().outputPath("settings-editor-desktop.png")});

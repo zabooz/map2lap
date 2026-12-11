@@ -152,7 +152,7 @@ type ScalarValue = {kind: ScalarHint; value: number; left?: never; right?: never
 /** Untagged passing margins and scalar hints share the ordered recipe and their route anchors. */
 export type AiMargin = HintAnchors & (SideValues | ScalarValue);
 export interface AiRedraw {id: string; kind: "redraw"; free: boolean; anchor: AiAnchor; end: AiAnchor;
-  points: number[][]; tail?: number[]}
+  points: number[][]; pins?: number[]; tail?: number[]}
 export type AiCorrection = AiMove | AiRedraw;
 
 type Edits = Pick<EditState, "removed" | "objectSorts" | "heights" | "placed" | "copies" | "paints" | "models" | "surfaces" | "trees" | "walls" | "kerbs" | "stitches" | "aiCorrections" | "aiMargins" | "aiLine" | "treeSpacing" | "carDensity">;
@@ -181,6 +181,20 @@ export function isCurrent(state: EditState) {
     && JSON.stringify(state.stitches ?? []) === JSON.stringify(r.stitches ?? [])
     && JSON.stringify(state.treeSpacing ?? null) === JSON.stringify(r.treeSpacing ?? null)
     && JSON.stringify(state.carDensity ?? null) === JSON.stringify(r.carDensity ?? null);
+}
+
+/** Draft inputs the user can explicitly recalculate. Save checks object collisions in the written KN5. Pure. */
+export function hasUnsavedAiChanges(state: EditState) {
+  const saved = state.recipe;
+  const walls = (entries: WallEdit[] = []) => entries.filter(w => w.rise !== 0).map(w => [w.id, w.rise]);
+  const cuts = (entries: SurfaceCut[] = []) => entries.filter(s => !s.material && !s.mesh.startsWith("nocol_"));
+  const stitches = (entries: StitchEdit[] = []) => entries.map(stitch => ({...stitch, material: undefined}));
+  const differs = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
+  return (state.aiLine ?? null) !== (saved?.aiLine ?? null)
+    || differs(state.aiCorrections, saved?.aiCorrections ?? []) || differs(state.aiMargins, saved?.aiMargins ?? [])
+    || !same(state.heights.map(h => h.id), saved?.heights ?? []) || differs(state.kerbs, saved?.kerbs ?? [])
+    || differs(walls(state.walls), walls(saved?.walls)) || differs(cuts(state.surfaces), cuts(saved?.surfaces))
+    || differs(stitches(state.stitches), stitches(saved?.stitches));
 }
 
 /** Unsaved user changes only; a required material-layout upgrade is not something Discard can undo. Pure. */
