@@ -25,9 +25,10 @@ Only loaded tiles decode highlight masks, within the view's memory budget. Highl
 tile-local clamped UVs and remain aligned after height edits. Selection itself changes no draft and grants no object actions.
 
 `scene/materials.ts` also finds connected material faces while keeping object ownership separate. The `edge_dirt` verge
-can be selected without paint metadata and deleted through `app/tracksurfaces.py` / `scene/surfaceCuts.ts`. Draft `surfaces`
-stores merged triangle ranges per source mesh. Only `nocol_road_edge_dirt_` uses this deletion path: it is a noncolliding
-decal, so road/ground physics stay intact. It cannot receive ground texture assignments. House clicks still select objects.
+can be selected without paint metadata. Draft `surfaces` stores source mesh names and triangle ranges. A verge
+range with a retained material ID uses the library colour inside the original decal’s alpha mask. A range without
+a material ID removes the selected triangles. `app/trackverges.py` builds the same noncolliding strips for preview
+and KN5 export. Each preview strip maps its triangles back to the source for subsequent edits.
 
 ## Paint operations and settings
 
@@ -114,7 +115,10 @@ operation moves it to the list's end; retrying a failed preview does not need a 
 same files. Retained paint inputs are rechecked before replacement. Native estimates include actual mask/image/geometry
 and portable data sizes; unsupported drafts report a reason instead of an invented size.
 
-Regional copies are `nocol_`; the edited source loses only its render flag and retains collision vertices/indices.
+Regional copies are `nocol_`. The exporter clips them from the faces that survive the Editor’s cuts.
+A stitched road and its remainders keep their collision geometry. Where regional copies supply their appearance,
+the KN5 writer turns off rendering on both original and newly added collision meshes. Older painted saves with
+Stitch or surface edits are eligible for another Save to update their render geometry.
 Clipping cuts only between regions, never at the outer tile UV edge (`tracknative._cuts`, `groundRender.regionCut`):
 rounded build UVs and raised wall steps can extend past that edge, and clipping there opens slits between tiles.
 Older geometry profiles require another Save, reusing valid masks/photos. Removing paints restores source rendering.

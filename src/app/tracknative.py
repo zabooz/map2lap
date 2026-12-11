@@ -346,11 +346,12 @@ def _append(meshes,source,batches,material,name):
             'radius':float(np.linalg.norm(vertices['pos']-center,axis=1).max())})
 
 
-def build(ac,name,descriptors,scan,change,path,added):
+def build(ac,name,descriptors,scan,change,path,added,going=None):
     """One opaque classic multilayer render copy per region (groundmaterial.classic); source physics and geometry stay
     byte-identical."""
     from app import trackdetail,trackpaint,trackview
     from track import groundmaterial
+    going = going or {}
     materials=list(scan['materials']); textures={}; meshes=list(added)
     inherited_record=inherited(ac,name,path)
     owned=set(inherited_record.get('native_textures',[]))|_owned_images(materials)
@@ -386,7 +387,15 @@ def build(ac,name,descriptors,scan,change,path,added):
             for source_i,info in enumerate(scan['meshes']):
                 if info['material'] not in layout['materials']: continue
                 original=materials[info['material']]
+                # Stitch cuts, deletions and replacement surfaces use the same source face numbers as
+                # the KN5 writer. Regional render copies must only cover the faces surviving that edit.
+                if not hidden.get(source_i, info['renderable']):
+                    continue
                 vertices,faces=kn5.mesh_arrays(file,info)
+                if source_i in going:
+                    faces = faces[~going[source_i]]
+                    if not len(faces):
+                        continue
                 vertices=_tile_uvs(change.vertices.get(source_i,vertices),original)
                 previous=trackview._mask_extent(original)
                 if previous != [1.,1.]: vertices=vertices.copy(); vertices['uv']*=previous

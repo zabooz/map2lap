@@ -631,13 +631,14 @@ def write_mtl(path, tex_dir, ground_mats=(), shutters=False):
                 fences.make_atlas(os.path.join(tex_dir, "fences.png"))
                 f.write("map_Kd textures/fences.png\n\n")
             elif tex in ("@edge", "@arrows"):
-                png = os.path.join(tex_dir, f"{name}.png")
+                filename = "edge_dirt_matte.png" if tex == "@edge" else f"{name}.png"
+                png = os.path.join(tex_dir, filename)
                 if not os.path.exists(png):
                     if tex == "@edge":
                         roadtex.make_edge(png, scale=4 if ground.TEX_PX > 2048 else 1)
                     else:
                         roadtex.make_arrows(png)
-                f.write(f"map_Kd textures/{name}.png\n\n")
+                f.write(f"map_Kd textures/{filename}\n\n")
             elif tex in ("@gc", "@rock"):
                 if not os.path.exists(os.path.join(tex_dir, "gc_meadow.png")):
                     groundcover.make_textures(tex_dir)

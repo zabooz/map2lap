@@ -40,6 +40,15 @@ class HDSurfacesTest(unittest.TestCase):
                 reduced = np.asarray(b.resize(a.size, Image.Resampling.BOX))[..., 3].astype(float)
                 self.assertLess(np.mean(abs(reduced - np.asarray(a)[..., 3])), 5.)
 
+    def test_stock_verge_has_a_subdued_diffuse_colour(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "edge.png"
+            roadtex.make_edge(path)
+            with Image.open(path) as image:
+                visible = np.asarray(image.convert("L"))[np.asarray(image.getchannel("A")) > 127]
+                self.assertLessEqual(visible.mean(), 126)
+                self.assertGreater(visible.std(), 4)
+
     def test_hd_paint_facts_keep_editor_mask_budget_and_soft_coverage(self):
         with tempfile.TemporaryDirectory() as folder:
             part = str(Path(folder)/'t_0_0.obj')

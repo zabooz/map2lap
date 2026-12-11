@@ -87,6 +87,7 @@ def build(root, level):
         if (source / "materials").is_dir():
             shutil.copytree(source / "materials", ready / "materials",
                             ignore=lambda folder, names: [n for n in names if folder == str(source / "materials") and not materiallibrary.KEY.fullmatch(n)])
+        shutil.copytree(ROOT / "tools/data/verge-materials", ready / "materials", dirs_exist_ok=True)
         old = Path(temporary, "old")
         if (assets / "library").exists():
             (assets / "library").rename(old)

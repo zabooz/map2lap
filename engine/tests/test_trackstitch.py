@@ -198,6 +198,65 @@ class StitchTest(unittest.TestCase):
         self.assertEqual([[0, 0], [20, 0]], result["rows"])
         self.assertEqual(2, len(calls))
 
+    def test_tight_ground_bend_keeps_road_and_marking_edges_in_order(self):
+        rows = [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0], [4.75, .55], [5.5, 1.1], [6.25, 1.65], [7, 2.2]]
+        edit = stitch("bend", 0, 7)
+        edit.update(rows=rows, heights=[[2] * trackstitch.COLUMNS for _ in rows],
+                    marks=[{"t": [3.7, 3.7], "w": [.12, .12], "dash": None}])
+        surface = trackstitch.surface_mesh(edit)[0][0]["pos"].reshape(len(rows), -1, 3)
+        paint = trackstitch.marks_mesh(edit)[0]["pos"].reshape(len(rows), 2, 3)
+        for edge in (surface[:, 0], paint[:, 0], paint[:, 1]):
+            self.assertIsNone(trackstitch.trackkerbs._first_loop(edge[:, [0, 2]]))
+
+    def test_cut_and_surface_cover_the_same_bend(self):
+        rows = [[0, 0], [4, 0], [8, 2], [12, 6]]
+        edit = stitch("bend", 0, 12)
+        frame = trackstitch.Frame(rows, [8] * len(rows))
+        edit.update(rows=rows, heights=[[2] * trackstitch.COLUMNS for _ in rows], levels=[[0, frame.s[-1], ""]])
+        v = np.zeros(4, trackstitch.kn5.VERTEX)
+        v["pos"] = [[-6, 2, -8], [-6, 2, 14], [18, 2, 14], [18, 2, -8]]
+        faces = np.array([[0, 1, 2], [0, 2, 3]])
+        source = {"name": "1ROAD_ground_0_0", "data": (v, faces), "center": [6, 2, 3], "radius": 30}
+        _, remain = trackstitch._cut(__file__, {"meshes": [source]}, edit, frame, {"main"})
+        rv, rt = remain[0]
+        sv, st = trackstitch.surface_mesh(edit)[0]
+        def area(points):
+            cross = np.cross(points[:, 1] - points[:, 0], points[:, 2] - points[:, 0])
+            return float(np.abs(cross[:, 1]).sum() / 2)
+        self.assertAlmostEqual(area(v["pos"][faces]), area(rv["pos"][rt]) + area(sv["pos"][st]), places=3)
+
+    def test_stitch_inherits_both_ground_tiles_and_their_uvs(self):
+        edit = stitch("tiles", 252, 260)
+        edit["rows"] = [[252, -8], [260, -8]]
+        edit["levels"] = [[0, 8, ""]]
+        materials = [trackstitch.kn5.Material(name, "ksPerPixel", 0, 0, 0, [], []) for name in
+                     ("asphalt", "ground_0_0", "ground_1_0")]
+        template = {"name": "1ROAD_ground_0_0", "material": 1}
+        with mock.patch.object(trackstitch, "_cut", return_value=([], {})):
+            result = trackstitch.extend(__file__, {"materials": materials, "meshes": [template]}, [edit])
+        roads = [m for m in result["meshes"] if m["name"].startswith("1ROAD_stitch_")]
+        self.assertEqual({1, 2}, {m["material"] for m in roads})
+        for m in roads:
+            v, tri = m["data"]
+            tile = m["material"] - 1
+            self.assertTrue(np.all((v["pos"][:, 0] >= 256 * tile) & (v["pos"][:, 0] <= 256 * (tile + 1))))
+            np.testing.assert_allclose(v["uv"], v["pos"][:, [0, 2]] / 256 - [tile, 0], atol=1e-6)
+
+    def test_ground_uv_phase_ends_exactly_at_mapped_bridge(self):
+        from app import stitchmaterial
+        from track import groundmaterial
+        edit = stitch("bridge", -10, -2)
+        edit.update(rows=[[-10, 4], [-2, 4]], levels=[[0, 3.5, ""], [3.5, 8, "bridge"]])
+        materials = [trackstitch.kn5.Material("asphalt", "ksPerPixel", 0, 0, 0, [], []),
+                     trackstitch.kn5.Material("ground_-1_-1", "ksPerPixel", 0, 0, 0, groundmaterial.uv_props(), [])]
+        v, tri = trackstitch.surface_mesh(edit)[0]
+        ground, bridge = list(stitchmaterial.surfaces(v, tri, edit, materials, 0, trackstitch.UV_ALONG_M))
+        self.assertEqual((1, 0), (ground[0], bridge[0]))
+        self.assertAlmostEqual(-6.5, ground[1]["pos"][:, 0].max(), places=5)
+        self.assertAlmostEqual(-6.5, bridge[1]["pos"][:, 0].min(), places=5)
+        np.testing.assert_allclose(ground[1]["uv"], ground[1]["pos"][:, [0, 2]] / 256 * groundmaterial.UV_SCALE)
+        np.testing.assert_allclose(bridge[1]["uv"][:, 1], -(bridge[1]["pos"][:, 0] + 10) / trackstitch.UV_ALONG_M)
+
     def test_surface_is_upward_collision_geometry_across_the_chosen_width(self):
         vertices, faces = trackstitch.surface_mesh(stitch("one", 0, 10))[0]
         self.assertEqual(2 * trackstitch.COLUMNS, len(vertices))

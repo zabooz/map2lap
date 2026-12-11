@@ -157,6 +157,9 @@ For AC (`ground.py`, `make_obj.collision_prefix`):
   forest and rock layers are added by `track/groundquality.py`. Standalone road textures avoid the SD reduction; edge
   gravel is redrawn at four times each dimension. Already full-resolution sidewalks/kerbs/ballast stay at source size.
   This changes no collision or vertex positions.
+- Road verge decals use their visible texels to set the gravel brightness. Pale stock and Library finishes are toned
+  down before export so their broad strip is less bright in headlights. Dark gravel keeps its original colour.
+  The opacity mask still defines the frayed edge. An Editor Save applies the same rule to legacy verge textures.
 - Tile images go into the KN5 as DDS (`obj_to_kn5.dds_texture`): BC7 on tiles with a `1ROAD_` object to preserve
   road-edge colour and markings, BC1 elsewhere to save memory. The Editor draws BC7 as BPTC
   (`ui/src/editor/scene/texture.ts`).

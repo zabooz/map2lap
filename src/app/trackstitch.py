@@ -9,8 +9,7 @@ Inside the stitched strip the old driving surfaces are cut out by their triangle
 (`1ROAD_deck_*`), the asphalt skin and markings over it (`nocol_road_asphalt_`, `nocol_road_paint_`,
 `nocol_road_edge_dirt_`) near the new surface, and obstructing road, gravel or grass terrain. The mapped road level and
 the built vault bound the terrain cut at a tunnel. Triangles crossing the strip edge are split; their outside parts are
-re-emitted with their own material and physics prefix. The new surface is one visible `1ROAD_` mesh in the build's
-asphalt material; the markings found just outside A and B are continued across it.
+re-emitted with their own material and physics prefix. The new `1ROAD_` surface follows the ground tiles on open spans and uses deck asphalt on structures; the markings found just outside A and B are continued across it.
 
 The draft keeps one descriptor per stitch ("stitches"): its rows, heights and markings. Save and the Editor preview
 rebuild the meshes from the retained source with `extend`; the cut triangles travel as `wall_hidden` ranges.
@@ -110,6 +109,29 @@ def auto_width(net, rows):
 def _normals(xy):
     """Unit normals of a polyline [x, z] towards the right of travel (AC z points south). Pure."""
     return trackkerbs._normals(np.asarray(xy, np.float64))
+
+
+def _rails(xy, widths):
+    """Right and left edge at every stored row, trimming self-crossings on the inside of a bend. Pure."""
+    offset = _end_normals(xy) * np.asarray(widths)[:, None] / 2
+    rails = np.stack((xy + offset, xy - offset), axis=1)
+    for edge in (rails[:, 0], rails[:, 1]):
+        # A bend tighter than the half width turns the offset back on itself. Keep row order and
+        # correspondence with its heights, distributing the folded rows over the two surviving arms.
+        for _ in range(len(xy)):
+            loop = trackkerbs._first_loop(edge)
+            if loop is None:
+                break
+            first, last, corner = loop
+            middle = (first + last + 1) // 2
+            edge[first:middle + 1] = np.linspace(edge[first], corner, middle - first + 1)
+            edge[middle:last + 2] = np.linspace(corner, edge[last + 1], last - middle + 2)
+    return rails
+
+
+def _grid(rails):
+    """The lane columns between a stitch's right and left rails. Pure."""
+    return rails[:, :1] + (rails[:, 1:] - rails[:, :1]) * np.linspace(0, 1, COLUMNS)[None, :, None]
 
 
 def _distances(xy):
@@ -313,7 +335,7 @@ def _sample(path, scan, net, rows, widths):
     xy = rows[:, :2]
     normal = _normals(xy)
     offsets = _offsets(widths)
-    points = xy[:, None, :] + normal[:, None, :] * offsets[:, :, None]
+    points = _grid(_rails(xy, widths))
     ends = []
     for k, sign in ((0, -1), (-1, 1)):
         tangent = xy[k] - xy[k - sign]       # outward along the end segment: xy[0] - xy[1], xy[-1] - xy[-2]
@@ -383,6 +405,64 @@ class Frame:
     def half_width(self, s):
         """Half the stitch width at distance s (clamped to the ends). Pure."""
         return np.interp(s, self.s, self.widths) / 2
+
+
+class _Footprint:
+    """The actual XZ strip drawn between the two rails, used to cut source triangles at bends."""
+
+    def __init__(self, frame):
+        rails = _rails(frame.xy, frame.widths)
+        self.cells = np.stack((rails[:-1, 0], rails[1:, 0], rails[1:, 1], rails[:-1, 1]), axis=1)
+        self.lo, self.hi = self.cells.min(axis=1), self.cells.max(axis=1)
+        self.edges = np.concatenate((self.cells[:, :2], self.cells[:, 2:], rails[[0, -1]]))
+        self.low, self.high = self.edges.min(axis=1), self.edges.max(axis=1)
+        half = frame.widths / 2
+        st = np.stack((np.column_stack((frame.s, half)), np.column_stack((frame.s, -half))), axis=1)
+        self.st = np.concatenate((np.stack((st[:-1, 0], st[1:, 0]), axis=1),
+                                  np.stack((st[1:, 1], st[:-1, 1]), axis=1), st[[0, -1]]))
+        steps = np.roll(self.cells, -1, axis=1) - self.cells
+        self.planes = [[lambda r, dx=dx, dz=dz, a=a: dx * (r[4] - a[1]) - dz * (r[2] - a[0])
+                        for a, (dx, dz) in zip(cell, step)] for cell, step in zip(self.cells, steps)]
+
+    def boundary_faces(self, lo, hi):
+        """Source face boxes meeting a rail or end cap. Pure."""
+        found = np.zeros(len(lo), bool)
+        for low, high in zip(self.low, self.high):
+            found |= (lo[:, 0] <= high[0]) & (hi[:, 0] >= low[0]) & (lo[:, 1] <= high[1]) & (hi[:, 1] >= low[1])
+        return found
+
+    def partition(self, record):
+        """Inside pieces and outside remnants from the drawn row quads, in source vertex attributes. Pure."""
+        xyz = np.asarray(record)[:, [2, 4]]
+        low, high = xyz.min(axis=0), xyz.max(axis=0)
+        cells = np.flatnonzero(((self.lo <= high) & (self.hi >= low)).all(axis=1))
+        inside, remaining = [], [record]
+        for k in cells:
+            outside = []
+            for piece in remaining:
+                hit, rest = _partition(piece, self.planes[k])
+                if hit:
+                    inside.append(hit)
+                outside.extend(rest)
+            remaining = outside
+        # The neighbouring terrain gets the height of the actual cut edge. A vertex inserted into a
+        # large source triangle can be many road rows from either of that triangle's original corners.
+        corners = [v for poly in [*inside, *remaining] for v in poly if v[-1]]
+        edges = np.flatnonzero(((self.low <= high) & (self.high >= low)).all(axis=1))
+        if corners and len(edges):
+            line = self.edges[edges]
+            delta = line[:, 1] - line[:, 0]
+            rel = np.array(corners)[:, None, [2, 4]] - line[None, :, 0]
+            u = np.clip((rel * delta).sum(axis=2) / np.maximum((delta * delta).sum(axis=1), 1e-20), 0, 1)
+            dist2 = ((rel - u[:, :, None] * delta) ** 2).sum(axis=2)
+            nearest = np.argmin(dist2, axis=1)
+            for i, j in enumerate(nearest):
+                if dist2[i, j] <= 1e-14:
+                    a, b = self.st[edges[j]]
+                    corners[i][:2] = a + u[i, j] * (b - a)
+                else:
+                    corners[i][-1] = 0.  # an internal row boundary, not a cut edge to snap
+        return inside, remaining
 
 
 def _heights_at(frame, heights, s, t):
@@ -581,13 +661,15 @@ def _terrain_cell(cell, frame, heights, levels, roofs, preview):
     return removed, retained
 
 
-def _terrain_parts(record, frame, heights, levels, roofs, planes, preview):
+def _terrain_parts(record, frame, heights, levels, roofs, planes, preview, footprint=None):
     """Retained polygons of one terrain face, or None if untouched. With preview, collect high cut triangles instead."""
-    inside, outside = _partition(record, planes)
-    if not inside:
-        return None
+    if footprint is None:
+        hit, outside = _partition(record, planes)
+        inside = [hit] if hit else []
+    else:
+        inside, outside = footprint.partition(record)
     removed, retained = [], []
-    for cell in _road_cells(inside, frame, heights):
+    for cell in (cell for part in inside for cell in _road_cells(part, frame, heights)):
         cut, keep = _terrain_cell(cell, frame, heights, levels, roofs, preview)
         removed.extend(cut)
         retained.extend(keep)
@@ -655,6 +737,7 @@ def _cut(path, scan, stitch, frame, road_ids, preview=None):
     roofs = _vaults(path, scan, bounds) if levels else np.empty((0, 3, 3))
     roof_min, roof_max = roofs[:, :, [0, 2]].min(1), roofs[:, :, [0, 2]].max(1)
     planes = _strip_planes(frame, length)
+    footprint = _Footprint(frame) if len(frame.xy) > 2 else None
     prefixes = terrain if preview is not None else CUT + (terrain if levels else ())
     sources = _faces(path, scan, bounds, prefixes)
     cut_corners = {}
@@ -694,6 +777,12 @@ def _cut(path, scan, stitch, frame, road_ids, preview=None):
         half = frame.half_width(fs)
         touching = ~(np.all(fs < 0, axis=1) | np.all(fs > length, axis=1)
                      | np.all(ft > half, axis=1) | np.all(ft < -half, axis=1))
+        exact = set()
+        if footprint is not None:
+            face_xy = p[faces[candidates]][:, :, [0, 2]]
+            on_edge = footprint.boundary_faces(face_xy.min(axis=1), face_xy.max(axis=1))
+            exact = set(candidates[on_edge])
+            touching |= on_edge
         near = centre[candidates, 1] - _heights_at(frame, heights, cs, ct)
         cut_terrain = levels and name.startswith(terrain)
         if cut_terrain:
@@ -732,7 +821,8 @@ def _cut(path, scan, stitch, frame, road_ids, preview=None):
             if cut_terrain:
                 xy = p[corners][:, [0, 2]]
                 nearby = roofs[(roof_max >= xy.min(0)).all(1) & (roof_min <= xy.max(0)).all(1)]
-                left = _terrain_parts(record, frame, heights, levels, nearby, planes, preview)
+                left = _terrain_parts(record, frame, heights, levels, nearby, planes, preview,
+                                      footprint if face in exact else None)
                 if left is None:
                     if lift is not None and np.any(np.abs(lift[corners]) > 1e-4):     # (nothing cut, but in the band)
                         pieces.append([np.r_[s_of[v], t_of[v], p[v, 0], p[v, 1] + lift[v], p[v, 2], vertices["normal"][v],
@@ -741,7 +831,11 @@ def _cut(path, scan, stitch, frame, road_ids, preview=None):
                     continue
                 pieces.extend(left)
             else:
-                inside, outside = _partition(record, planes)
+                if face in exact:
+                    inside, outside = footprint.partition(record)
+                else:
+                    hit, outside = _partition(record, planes)
+                    inside = [hit] if hit else []
                 if concrete and side[face]:
                     if not inside:
                         continue
@@ -749,7 +843,7 @@ def _cut(path, scan, stitch, frame, road_ids, preview=None):
                 else:
                     if deck and owners is not None:
                         owner = str(owners[face])
-                        if owner != "None" and owner not in road_ids and _covers_ground(inside):
+                        if owner != "None" and owner not in road_ids and any(_covers_ground(piece) for piece in inside):
                             cut_corners.setdefault(owner, []).extend(p[corners])
                     if lift is not None:            # (markings and edge dirt beside the strip go with the band)
                         outside = _banded(outside, frame, heights)
@@ -1087,6 +1181,8 @@ def problems(stitches):
     for s in stitches:
         if not isinstance(s, dict) or not isinstance(s.get("id"), str) or len(s["id"]) > 64 or s["id"] in seen:
             return "Each stitch needs a unique id"
+        if "material" in s and not (isinstance(s["material"], str) and len(s["material"]) == 64 and all(c in "0123456789abcdef" for c in s["material"])):
+            return "Invalid stitch material"
         seen.add(s["id"])
         rows, heights, width = s.get("rows"), s.get("heights"), s.get("width")
         if not (isinstance(rows, list) and 2 <= len(rows) <= 2 * MAX_LENGTH_M / SAMPLE_M
@@ -1140,13 +1236,12 @@ def surface_mesh(stitch):
     rows = np.asarray(stitch["rows"], np.float64)
     widths = _widths(rows, stitch["width"])
     heights = np.asarray(stitch["heights"], np.float64)
-    normal = _end_normals(rows)
-    offsets = _offsets(widths)
+    grid = _grid(_rails(rows, widths))
     s = _distances(rows)
     out = []
     for first in range(0, len(rows) - 1, CHUNK_ROWS - 1):
         k = np.arange(first, min(first + CHUNK_ROWS, len(rows)))
-        xy = rows[k][:, None, :] + normal[k][:, None, :] * offsets[k][:, :, None]
+        xy = grid[k]
         v = np.zeros(len(k) * COLUMNS, kn5.VERTEX)
         v["pos"] = np.c_[xy[:, :, 0].ravel(), heights[k].ravel(), xy[:, :, 1].ravel()]
         v["uv"] = np.c_[np.tile(np.linspace(0, 1, COLUMNS), len(k)), np.repeat(-s[k] / UV_ALONG_M, COLUMNS)]
@@ -1174,8 +1269,7 @@ def skirt_mesh(stitch):
     It covers the millimetre slits where the surface's smoothed edge and the cut remainders' segment-wise edge differ."""
     rows = np.asarray(stitch["rows"], np.float64)
     heights = np.asarray(stitch["heights"], np.float64)
-    offsets = _offsets(_widths(rows, stitch["width"]))
-    xy = rows[:, None, :] + _end_normals(rows)[:, None, :] * offsets[:, :, None]
+    xy = _grid(_rails(rows, _widths(rows, stitch["width"])))
     n, c = len(rows), COLUMNS
     ring = ([(0, j) for j in range(c)] + [(k, c - 1) for k in range(1, n)]
             + [(n - 1, j) for j in range(c - 2, -1, -1)] + [(k, 0) for k in range(n - 2, 0, -1)])
@@ -1218,7 +1312,7 @@ def marks_mesh(stitch):
     frame = Frame(rows, widths)
     heights = np.asarray(stitch["heights"], np.float64)
     length = float(frame.s[-1])
-    normal = _normals(rows)
+    rails = _rails(rows, widths)
     positions, triangles = [], []
     for mark in stitch.get("marks", []):
         pieces = [(0.0, length)]
@@ -1233,13 +1327,13 @@ def marks_mesh(stitch):
             f = along / max(length, 1e-9)
             t = mark["t"][0] + (mark["t"][1] - mark["t"][0]) * f
             half = (mark["w"][0] + (mark["w"][1] - mark["w"][0]) * f) / 2
-            centre = np.c_[np.interp(along, frame.s, rows[:, 0]), np.interp(along, frame.s, rows[:, 1])]
-            n = np.c_[np.interp(along, frame.s, normal[:, 0]), np.interp(along, frame.s, normal[:, 1])]
+            right_edge, left_edge = [np.column_stack([np.interp(along, frame.s, edge[:, axis]) for axis in (0, 1)])
+                           for edge in (rails[:, 0], rails[:, 1])]
             base = sum(len(p) for p in positions)
             row = []
             for side in (1, -1):
                 tt = t + side * half
-                xy = centre + n * tt[:, None]
+                xy = right_edge + (left_edge - right_edge) * (0.5 - tt / np.interp(along, frame.s, widths))[:, None]
                 row.append(np.c_[xy[:, 0], _heights_at(frame, heights, along, tt) + MARK_LIFT_M, xy[:, 1]])
             left, right = row
             pts = np.empty((2 * len(along), 3))
@@ -1264,8 +1358,10 @@ def extend(path, scan, stitches):
         raise ValueError(wrong)
     if not stitches:
         return scan
+    from app import stitchmaterial
     meshes = list(scan["meshes"])
     hidden = list(scan.get("wall_hidden", []))
+    painted_tops = {}
     asphalt = _material(scan, "asphalt")
     paint = _material(scan, "paint")
     template = next(m for m in scan["meshes"] if m["name"].startswith("1ROAD_"))
@@ -1284,8 +1380,11 @@ def extend(path, scan, stitches):
                                       source["material"], stitch["id"], ids))
         material = asphalt if asphalt is not None else template["material"]
         for vertices, triangles in surface_mesh(stitch):
-            meshes.append(_mesh_entry(template, f"1ROAD_stitch_{len(meshes)}", len(meshes), vertices, triangles,
-                                      material, stitch["id"], ids))
+            for number, v, tri in stitchmaterial.surfaces(vertices, triangles, stitch, scan["materials"], material, UV_ALONG_M):
+                if "material" in stitch:
+                    painted_tops[len(meshes)] = stitch["material"]
+                meshes.append(_mesh_entry(template, f"1ROAD_stitch_{len(meshes)}", len(meshes), v, tri,
+                                          number, stitch["id"], ids))
         if len(stitch["rows"]) * 2 * (2 * COLUMNS) < 65535:
             meshes.append(_mesh_entry(template, f"nocol_stitch_skirt_{len(meshes)}", len(meshes), *skirt_mesh(stitch),
                                       material, stitch["id"], ids))
@@ -1294,4 +1393,4 @@ def extend(path, scan, stitches):
             meshes.append(_mesh_entry(template, f"nocol_stitch_paint_{len(meshes)}", len(meshes), *marked, paint,
                                       stitch["id"], ids))
     key = hashlib.sha256(json.dumps([scan.get("copy_key"), stitches], sort_keys=True).encode()).hexdigest()
-    return {**scan, "meshes": meshes, "wall_hidden": hidden, "copy_key": key}
+    return {**scan, "meshes": meshes, "wall_hidden": hidden, "painted_stitch_tops": painted_tops, "copy_key": key}

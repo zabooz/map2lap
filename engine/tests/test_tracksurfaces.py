@@ -50,6 +50,20 @@ class CheckedTest(unittest.TestCase):
             tracksurfaces.checked([{"mesh": VERGE, "faces": [[0, 1]]}], scan((VERGE, 2), (VERGE, 2)))
 
 
+class VergeMaterialTest(unittest.TestCase):
+    def test_repaint_only_selected_faces_and_keep_deletions_separate(self):
+        a, b = "a" * 64, "b" * 64
+        s = scan((VERGE, 10))
+        edits = [{"mesh": VERGE, "faces": [[2, 6]], "material": a},
+                 {"mesh": VERGE, "faces": [[4, 2]], "material": b},
+                 {"mesh": VERGE, "faces": [[9, 1]]}]
+        checked = tracksurfaces.checked(edits, s)
+        self.assertEqual([[2, 2], [6, 2]], next(e["faces"] for e in checked if e.get("material") == a))
+        self.assertEqual([False] * 9 + [True], tracksurfaces.going(s, checked)[0].tolist())
+        with self.assertRaises(ValueError):
+            tracksurfaces.checked([{**edits[0], "mesh": "nocol_walk_0_0"}], scan(("nocol_walk_0_0", 10)))
+
+
 class GoingTest(unittest.TestCase):
     def test_the_triangles_named_go_in_their_mesh_by_its_number(self):
         going = tracksurfaces.going(scan(("1ROAD_ground_0_0", 4), (VERGE, 5)), [{"mesh": VERGE, "faces": [[1, 2], [4, 1]]}])

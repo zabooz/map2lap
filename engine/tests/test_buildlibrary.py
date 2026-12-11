@@ -57,7 +57,9 @@ class BuildLibraryTest(unittest.TestCase):
         Path(self.temporary.name, "library").rename(Path(self.temporary.name, "curated"))
         self.assertEqual([asset["id"]], [item["id"] for item in objectlibrary.listing()["items"]])
         self.assertEqual(asset, objectlibrary.get(asset["id"]))
-        self.assertEqual([material["id"]], [item["id"] for item in materiallibrary.listing()["items"]])
+        items = materiallibrary.listing()["items"]
+        self.assertEqual({material["name"], "Road verge - Limestone gravel", "Road verge - Earthy gravel"},
+                         {item["name"] for item in items})
         self.assertEqual(material, materiallibrary.get(material["id"]))
 
 

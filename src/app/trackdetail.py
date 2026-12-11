@@ -840,7 +840,7 @@ def _classic_generated(materials):
     return changed
 
 
-def saved(ac, name, revision, descriptors, scan, change, path, added=()):
+def saved(ac, name, revision, descriptors, scan, change, path, added=(), going=None):
     """Prepare native material tables/images and integer UV origins, preserving every position and triangle."""
     materials, resources = list(scan["materials"]), {}
     descriptors = list(descriptors)
@@ -851,7 +851,7 @@ def saved(ac, name, revision, descriptors, scan, change, path, added=()):
     native_config, owned, native_files = "", set(), {'renderable':restore}
     if regional:
         from app import tracknative
-        materials, resources, added, native_config, owned, native_files = tracknative.build(ac, name, regional, scan, change, path, added)
+        materials, resources, added, native_config, owned, native_files = tracknative.build(ac, name, regional, scan, change, path, added, going)
     present = {t[0] for t in scan["textures"]}
     origins = {}
     for descriptor in descriptors:
@@ -893,6 +893,10 @@ def saved(ac, name, revision, descriptors, scan, change, path, added=()):
             maps.append(("txDetailA", 5, layout["base"]["name"]))
             materials[i] = tracknative.simple(replace(original, props=props, maps=maps), layout, resources)
             origins[i] = (layout["origin"], extent, trackview._mask_extent(original), trackview.uv_scale(original))
+    from app import trackverges
+    legacy_verges = trackverges.legacy_textures(path, scan)
+    if legacy_verges:
+        native_files.setdefault("replace", {}).update(legacy_verges)
     converted = _classic_generated(materials)
     used = {image for m in materials for _slot, _i, image in m.maps}
     resources.update((n, raw) for n, raw in groundmaterial.textures() if n in used)      # (only those its materials take)
@@ -901,7 +905,7 @@ def saved(ac, name, revision, descriptors, scan, change, path, added=()):
         images = [(n, raw) for n, raw in resources.items() if n not in present and (n not in owned or n in referenced)]
         return table, images, moved, added, native_config, (owned - referenced) & present, native_files
     if not origins:
-        return finish(materials if regional or converted else None, change)
+        return finish(materials if regional or converted or legacy_verges else None, change)
     vertices = dict(change.vertices)
     with open(path, "rb") as file:
         for i, mesh in enumerate(scan["meshes"]):

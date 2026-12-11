@@ -92,7 +92,7 @@ def problem(op):
         if not all(isinstance(road, str) for road in support["roads"]):
             return "invalid joint roads"
         surfaces = support.get("surfaces")
-        if tracksurfaces.problems(surfaces):
+        if tracksurfaces.problems(surfaces) or any("material" in s for s in surfaces):
             return "invalid joint surfaces"
         total_faces = 0
         for surface in surfaces:
@@ -481,6 +481,11 @@ def moved(path, scan, objects, ops, under=None):
                 changed = mesh(i)[0].copy()
                 changed["pos"][:, 1] = changed["pos"][:, 1].astype(np.float64) + d
                 grow[i], vertices[i] = float(np.abs(d).max()), changed
+    # A recoloured verge is a subset of its source, including vertex-specific road corrections.
+    for i, (source, used) in scan.get("verge_vertices", {}).items():
+        if source in vertices:
+            vertices[i], grow[i] = vertices[source][used], grow[source]
+            vertices[i]["uv"] = scan["meshes"][i]["data"][0]["uv"]
     points = {}
     for name, matrix in scan["points"].items():
         d = float(field.at(matrix[12], matrix[14])[0])

@@ -1,0 +1,5 @@
+Road verge colour texture derived from Ground110 by ambientCG / Lennart Demes.
+Source: https://ambientcg.com/a/Ground110
+License: Creative Commons CC0 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/
+The Map2Lap variant is resampled and colour graded and is also distributed under CC0.

@@ -245,6 +245,8 @@ def without_faces(path, out, going, change=None, added=(), texture_bytes=None, m
             node = Node(2, info["name"], info["active"], vertices=vertices[used], indices=inverse,
                         **{k: info[k] for k in ("material", "layer", "cast_shadows", "visible", "transparent", "lod_in", "lod_out", "renderable")},
                         bs_center=info["center"], bs_radius=info["radius"] + change.grow.get(i, 0))
+            if renderable and i in renderable:
+                node.renderable = renderable[i]
             g.writelines(node_bytes(node))
     return moved
 

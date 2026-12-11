@@ -10,13 +10,30 @@
 import math
 import random
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageStat
 
 EDGE_PX = (128, 512)            # across (u), along (v)
 EDGE_AT = 0.95                  # (roads.EDGE_DECAL_AT: the asphalt edge)
 EDGE_MIN, EDGE_MAX = 0.62, 0.76  # u of the frayed outer line (band 0.3-0.5 m wide)
 EDGE_RGB = (166, 154, 128)
 ARROW_PX = 512
+
+
+def verge_colour(image):
+    """Tone down pale gravel RGB using its visible mean, preserving its cutout and hue. Pure."""
+    alpha = image.getchannel("A") if "A" in image.getbands() else None
+    if alpha is not None and not alpha.getbbox():
+        return image
+    mean = ImageStat.Stat(image.convert("L"), mask=alpha).mean[0]
+    # Mid-grey gravel stays distinct from the darker road in headlights. Keep dark soils as authored.
+    # Aim just below the limit so DDS quantization cannot shade an already corrected verge twice.
+    if mean <= 126:
+        return image
+    table = [round(v * 123 / mean) for v in range(256)]
+    rgb = image.convert("RGB").point(table * 3)
+    if alpha is not None:
+        rgb.putalpha(alpha)
+    return rgb
 
 
 def make_edge(path, seed=5, scale=1):
@@ -43,7 +60,7 @@ def make_edge(path, seed=5, scale=1):
             c = (128, 118, 96) if rng.random() < 0.6 else (198, 188, 162)
             for dy in (-h, 0, h):   # (drawn across the edge: seamless)
                 d.ellipse([x - r, y + dy - r, x + r, y + dy + r], fill=c + (255,))
-    img.save(path)
+    verge_colour(img).save(path)
 
 
 def _arrow(d, x0, y0, cell, kind, flip):
