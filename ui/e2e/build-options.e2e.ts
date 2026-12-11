@@ -189,6 +189,7 @@ test("Editor tree spacing cannot restore trees removed during the build", async 
   await saved(page);
   await expect(page.getByText("Trees: 2", {exact: true})).toBeVisible();
   await saveTrack(page);
+  await expect(page.locator("#edit-saved")).toHaveText(/^Saved \d/);
   expect(await treeCount(page)).toBe(2);
 });
 
