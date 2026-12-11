@@ -337,6 +337,7 @@ test("race map starts in 2D and switches to the installed track with live cars i
   waiting = false;
   await expect(label).toBeVisible();
   expect(assets.some(url => url.includes("/mesh/"))).toBe(true);
+  expect(assets.some(url => /\/meshes\/\d+,\d+/.test(url))).toBe(true);
   const ai = scene.getByText("2 · AI");
   const x = async () => (await ai.boundingBox())!.x;
   const follow = bar.getByRole("combobox", {name: "Follow"});

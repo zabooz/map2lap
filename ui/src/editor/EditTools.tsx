@@ -170,14 +170,14 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
   const remove = (cuts = selection.vergeCuts) => selection.remove(inspectorKerb, cuts);
 
   useEffect(() => {
-    void edits.start();
+    void edits.start(signal => view.whenFirstPart(signal, name));
     const leaving = () => edits.saveNow(true);
     window.addEventListener("pagehide", leaving);
     return () => {
       window.removeEventListener("pagehide", leaving);
       edits.stop();
     };
-  }, [edits]);
+  }, [edits, name, view]);
 
   useEffect(() => {
     view.setMenu(setMenu);

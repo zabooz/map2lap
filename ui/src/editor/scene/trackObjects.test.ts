@@ -5,6 +5,13 @@ import {objectsOf} from "./view.fixture";
 
 const VERGE = "nocol_road_edge_dirt_0_0";
 
+test("discarding the track invalidates the inspector's scenery counts", () => {
+  const objects = objectsOf({});
+  const revision = objects.countsRevision();
+  objects.clear();
+  expect(objects.countsRevision()).toBeGreaterThan(revision);
+});
+
 test("tree count covers unloaded and imported roots, excludes bushes, child parts, deletion and thinning", () => {
   const data = {objects: {tile: {kinds: ['tree', 'bush', 'tree', 'tree', 'tree'],
     sorts: ['spruce', 'shrub', 'spruce', 'oak', 'pine'], parents: [-1, -1, 0, -1, -1], faces: [[], [], [], [], []]}}};

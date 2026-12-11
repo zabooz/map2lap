@@ -39,3 +39,15 @@ test("other tiles finishing cannot restart the selected texture request or erase
   await expect(page.locator("#inspect-appearance")).toContainText("Fine grass", {timeout: 1500});
   expect(requests).toBe(1);
 });
+
+test("load progress reuses the scenery counts until the tree stock changes", async ({page}) => {
+  await page.evaluate(() => { location.hash = "scenery"; });
+  await page.addScriptTag({content: script});
+  await expect(page.getByRole("heading", {name: "Trees: 2"})).toBeVisible();
+  const scans = await page.locator("body").getAttribute("data-scans");
+  await page.locator("#progress").click();
+  await expect(page.locator("#progress")).toHaveText("Progress 1");
+  expect(await page.locator("body").getAttribute("data-scans")).toBe(scans);
+  await page.locator("#trees").click();
+  await expect(page.getByRole("heading", {name: "Trees: 3"})).toBeVisible();
+});

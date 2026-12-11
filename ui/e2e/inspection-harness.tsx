@@ -2,8 +2,10 @@
 import {useState} from "react";
 import {createRoot} from "react-dom/client";
 import {Inspector} from "../src/editor/inspector/Inspector";
-import type {EditState} from "../src/editor/state/edits";
+import {SceneryControls} from "../src/editor/inspector/SceneryControls";
+import {TrackEdits, type EditState} from "../src/editor/state/edits";
 import type {Hovered, Picked} from "../src/editor/types";
+import {objectsOf} from "../src/editor/scene/view.fixture";
 import type {TrackView} from "../src/editor/scene/view";
 
 const surfaces = [{mesh: 0, u: .25, v: -.5, revision: "source"}];
@@ -29,4 +31,20 @@ function Harness() {
       onMaterialOpen={ignore} textureRevision={revision} /></>;
 }
 
-createRoot(document.getElementById("root")!).render(<Harness />);
+function SceneryHarness() {
+  const [progress, update] = useState(0);
+  const [edits] = useState(() => new TrackEdits("alpha"));
+  const [objects] = useState(() => {
+    const index = objectsOf({});
+    index.countTrees = () => {
+      document.body.dataset.scans = String(Number(document.body.dataset.scans ?? 0) + 1);
+      return index.countsRevision() + 2;
+    };
+    return index;
+  });
+  return <><button id="progress" onClick={() => update(n => n + 1)}>Progress {progress}</button>
+    <button id="trees" onClick={() => objects.countsChanged()}>Change tree stock</button>
+    <SceneryControls kind="trees" name="alpha" state={edits.state()} edits={edits} objects={objects} selection={() => []} /></>;
+}
+
+createRoot(document.getElementById("root")!).render(location.hash === "#scenery" ? <SceneryHarness /> : <Harness />);

@@ -649,6 +649,70 @@ test("accepting a driven line and either reset is one persistent history step", 
   }
 });
 
+test("the Editor restores compact saved lists and waits for visible geometry before loading the bound Undo history", async () => {
+  let release = () => {}, histories = 0;
+  const firstPart = new Promise<void>(resolve => { release = resolve; });
+  const model = {id: "instance_a", at: [0, 0, 0] as [number, number, number], asset: "bush", replaces: null, collision: "none" as const};
+  const edits = new TrackEdits("t", async (url) => {
+    if (url.includes("/history?")) {
+      histories++;
+      expect(url).toContain("base=b&revision=3");
+      return json({history: {revision: 3, past: ["u"], future: [], entries: {u: {}}, items: {}}});
+    }
+    return json({base: "b", revision: 3, deleted: [], models: [model], placed: [], history_pending: true,
+      saved: {at: 1, deleted: [], heights: [], object_sorts: [], placed: [], from_draft: ["models"]}});
+  });
+  edits.bind("b");
+  const loading = edits.start(() => firstPart);
+  await settle();
+  expect(edits.state().models).toEqual([model]);
+  expect(histories).toBe(0);
+  expect(edits.canEdit()).toBe(false);
+  release(); await loading;
+  expect(histories).toBe(1);
+  expect(isCurrent(edits.state())).toBe(true);
+  expect(edits.state().canUndo).toBe(true);
+  edits.undo();
+  expect(edits.state().models).toEqual([]);
+  expect(isCurrent(edits.state())).toBe(false);
+  edits.redo();
+  expect(isCurrent(edits.state())).toBe(true);
+  edits.stop();
+});
+
+test("saved status reuses the result across renders and status updates, then checks changed model data", async () => {
+  const {edits} = await started();
+  let reads = 0;
+  const model = {id: "a", asset: "x", at: [0, 0, 0] as [number, number, number], replaces: null, collision: "none" as const};
+  const counted = {...model, get asset() { reads++; return "x"; }};
+  const state = {...edits.state(), models: [counted], recipe: {at: 1, deleted: [], heights: [], placed: [], objectSorts: [], models: [model]}};
+  expect(isCurrent(state)).toBe(true);
+  const once = reads;
+  expect(isCurrent({...state, inTurn: 1})).toBe(true);
+  expect(reads).toBe(once);
+  expect(isCurrent({...state, models: [{...model, asset: "y"}]})).toBe(false);
+  edits.stop();
+});
+
+test("a draft changed before Undo arrived reopens at the new revision", async () => {
+  let opened = 0, histories = 0;
+  const edits = new TrackEdits("t", async url => {
+    if (url.includes("/history?")) {
+      histories++;
+      return json({error: "draft changed"}, 409);
+    }
+    opened++;
+    return json({base: "b", revision: opened, deleted: opened === 1 ? [tree(0)] : [tree(1)], history_pending: opened === 1});
+  });
+  edits.bind("b"); await edits.start(async () => {});
+  expect(histories).toBe(1);
+  expect(edits.state().keptRevision).toBe(2);
+  expect(edits.state().removed).toEqual([tree(1)]);
+  expect(edits.state().canUndo).toBe(false);
+  expect(edits.canEdit()).toBe(true);
+  edits.stop();
+});
+
 test("fitting a railing and hiding the old concrete are one undoable edit", async () => {
   const {edits} = await started();
   const cut: SurfaceCut = {mesh: "1WALL_deck_con_0_0", faces: [[2, 8]]};

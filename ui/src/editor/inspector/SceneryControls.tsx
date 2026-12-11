@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState, useSyncExternalStore} from "react";
+import {useEffect, useMemo, useRef, useState, useSyncExternalStore} from "react";
 import {post} from "../../api";
 import {serverEdit} from "../state/serverEdit";
 import {useToasts, type Posted} from "../../components/toastStore";
@@ -25,13 +25,19 @@ export function SceneryControls({kind, name, edits, state, objects, selection, v
     const timer = setTimeout(() => setNotice(null), 5000);
     return () => clearTimeout(timer);
   }, [notice]);
-  useSyncExternalStore(objects.subscribeCounts, objects.countsRevision);
+  const stockRevision = useSyncExternalStore(objects.subscribeCounts, objects.countsRevision);
+  const {removed, treeSpacing, carDensity, objectSorts} = state;
+  const stock = useMemo(() => {
+    const hidden = [...removed.map(r => r.id), ...(treeSpacing?.hidden ?? []), ...(carDensity?.hidden ?? [])];
+    const count = (ids: string[], sorts: string[]) => trees ? objects.countTrees(ids, sorts) : objects.countCars(ids, sorts);
+    const original = count([], []);
+    return {original, remaining: hidden.length || objectSorts.length ? count(hidden, objectSorts) : original, hidden: new Set(hidden)};
+    // The scene owns the indexed objects and TreeFX placements. Their revision changes when either list changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [objects, stockRevision, trees, removed, treeSpacing, carDensity, objectSorts]);
   const selected = selection(), targets = selected.length ? selected : null;
-  const removed = [...state.removed.map(r => r.id), ...(state.treeSpacing?.hidden ?? []), ...(state.carDensity?.hidden ?? [])];
-  const hidden = new Set(removed);
-  const count = targets ? targets.filter(id => !hidden.has(id)).length : trees
-    ? objects.countTrees(removed, state.objectSorts) : objects.countCars(removed, state.objectSorts);
-  const original = trees ? objects.countTrees([], []) : objects.countCars([], []);
+  const count = targets ? targets.filter(id => !stock.hidden.has(id)).length : stock.remaining;
+  const original = stock.original;
   const toastId = trees ? "tree-spacing-toast" : "car-density-toast";
   const operation = trees ? "tree spacing" : "car density";
   const apply = (next: number) => {

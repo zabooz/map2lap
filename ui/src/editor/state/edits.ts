@@ -254,6 +254,7 @@ export class TrackEdits {
   private sending = false;
   private stopped = false;
   private held = false;         // (the track is being written from these edits: hold)
+  private opening?: AbortController;
   private asked = 0;            // a new number: what an older read still answers is dropped
   private sent = 0;             // the saves sent so far, and of them the last one answered
   private answered = 0;
@@ -356,13 +357,15 @@ export class TrackEdits {
     if (this.canEdit() && !this.isSaved() && !this.sending) { clearTimeout(this.timer); this.timer = setTimeout(() => void this.flush(), SAVE_AFTER_MS); }
   }
 
-  async start() {
+  async start(firstPart?: (signal: AbortSignal) => Promise<void>, retryHistory = true): Promise<void> {
+    this.opening?.abort();
+    const controller = this.opening = new AbortController();
     this.stopped = false;
     const asked = ++this.asked;
     clearTimeout(this.timer);
     this.set({save: "loading", error: null});
     try {
-      const r = await this.send(this.url);
+      const r = await this.send(this.url, firstPart ? {headers: {"X-Map2Lap-Edits": "compact"}, signal: controller.signal} : undefined);
       const d = await r.json();
       if (asked !== this.asked) return;
       if (!r.ok) throw new Error(d.error ?? `${r.status}`);
@@ -372,19 +375,42 @@ export class TrackEdits {
                      heights: (d.heights ?? []) as HeightChange[], placed: (d.placed ?? []) as Placement[], copies: (d.copies ?? []) as ObjectCopy[], paints: (d.paints ?? []) as string[], models: (d.models ?? []) as ModelInstance[],
                      surfaces: (d.surfaces ?? []) as SurfaceCut[], trees: (d.trees ?? []) as AddedTree[], houses: d.houses ?? [], walls: (d.walls ?? []) as WallEdit[],
                      kerbs: (d.kerbs ?? []) as KerbEdit[], aiCorrections: (d.aiCorrections ?? []) as AiCorrection[], aiLine: d.aiLine ?? null, aiMargins: (d.aiMargins ?? []) as AiMargin[], stitches: (d.stitches ?? []) as StitchEdit[], treeSpacing: (d.tree_spacing ?? null) as TreeSpacing | null, carDensity: (d.car_density ?? null) as CarDensity | null};
+      const s = d.saved;
+      const shared: ("models" | "placed")[] = s?.from_draft ?? [];
+      const recipeOf = (current: Edits): Recipe | null => s ? {
+        at: s.at, deleted: s.deleted, objectSorts: s.object_sorts, heights: s.heights ?? [],
+        placed: shared.includes("placed") ? current.placed : s.placed ?? [],
+        models: shared.includes("models") ? current.models : s.models ?? [],
+        copies: s.copies ?? [], paints: s.paints ?? [], surfaces: s.surfaces ?? [], trees: s.trees ?? [],
+        houses: s.houses ?? [], walls: s.walls ?? [], kerbs: s.kerbs ?? [], stitches: s.stitches ?? [], aiCorrections: s.aiCorrections ?? [],
+        aiLine: s.aiLine ?? null, aiMargins: s.aiMargins ?? [], treeSpacing: s.tree_spacing ?? null,
+        carDensity: s.car_density ?? null, needsSave: !!s.needs_save,
+      } : null;
       const taken = handed?.name === this.name && sameEdits(handed.edits, edits) ? handed : null;
+      if (!taken && d.history_pending) {
+        this.set({...edits, recipe: recipeOf(edits), keptRevision: d.revision, canUndo: false, canRedo: false});
+        await firstPart?.(controller.signal);
+        if (asked !== this.asked) return;
+        const query = new URLSearchParams({base: d.base, revision: String(d.revision)});
+        const response = await this.send(this.url + "/history?" + query, {signal: controller.signal});
+        if (asked !== this.asked) return;
+        if (retryHistory && response.status === 409) return this.start(firstPart, false);
+        const result = await response.json();
+        if (asked !== this.asked) return;
+        if (!response.ok) throw new Error(result.error ?? `${response.status}`);
+        d.history = result.history;
+      }
       handed = null;
       this.history = new HistoryKeys();
       // (steps of another draft revision than this one are not its steps)
       const kept = !taken && d.history?.revision === d.revision ? this.history.restore<Edits>(d.history as HistoryChange, edits) : null;
       if (kept) Object.assign(edits, kept.current);
       else if (!taken) this.history.none();
+      const recipe = recipeOf(edits);
       this.past = taken?.past ?? kept?.past ?? [];
       this.future = taken?.future ?? kept?.future ?? [];
       this.onServer = edits;
       this.unanswered = [];
-      const s = d.saved;
-      const recipe = s ? {at: s.at, deleted: s.deleted, objectSorts: s.object_sorts, heights: s.heights ?? [], placed: s.placed ?? [], copies: s.copies ?? [], paints: s.paints ?? [], models: s.models ?? [], surfaces: s.surfaces ?? [], trees: s.trees ?? [], houses: s.houses ?? [], walls: s.walls ?? [], kerbs: s.kerbs ?? [], stitches: s.stitches ?? [], aiCorrections: s.aiCorrections ?? [], aiLine: s.aiLine ?? null, aiMargins: s.aiMargins ?? [], treeSpacing: s.tree_spacing ?? null, carDensity: s.car_density ?? null, needsSave: !!s.needs_save} : null;
       this.set({...edits, keptRevision: d.revision, recipe, canUndo: this.past.length > 0, canRedo: this.future.length > 0, save: "saved"});
       this.savedEdits = recipe && !hasUnsavedChanges(this.now) ? edits : null;
       this.compare();
@@ -396,6 +422,7 @@ export class TrackEdits {
   stop() {
     this.stopped = true;
     this.asked++;
+    this.opening?.abort();
     this.saveNow(true);
   }
 

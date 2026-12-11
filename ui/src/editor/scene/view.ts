@@ -171,6 +171,8 @@ export class TrackView {
   private materialAreas = new Map<number, MaterialRegions>();
   private byNumber = new Map<number, THREE.Mesh>();     // the loaded meshes by number
   private trackName = "";
+  private firstPartFor?: string;
+  private firstPartEvents?: EventTarget;
   private heightsVersion = 0;           // a new number: the server hands out other meshes than a request on its way will bring
   private onViewFailed: (text: string | null) => void = () => {};
   private refreshes = oneByOne(PARALLEL);
@@ -286,6 +288,7 @@ export class TrackView {
   }
 
   dispose() {
+    this.markFirstPart();
     this.raceCars?.dispose();
     this.token++;
     this.loading.abort();
@@ -474,10 +477,35 @@ export class TrackView {
     return {material: point.stitchId ? "Stitch surface" : point.roadTop ? "Road surface" : this.data.materials[info.material].name, truncated: false, tiles: [], meshes};
   }
 
+  /** Resolve when the first source mesh is attached or this opening ends (also on failure or cancellation).
+      A named wait can be registered before open() switches away from the previous track. */
+  whenFirstPart(signal: AbortSignal, name = this.trackName) {
+    if (signal.aborted || (name && this.firstPartFor === name)) return Promise.resolve();
+    const events = this.firstPartEvents ??= new EventTarget();
+    return new Promise<void>(resolve => {
+      const finish = () => {
+        signal.removeEventListener("abort", finish);
+        events.removeEventListener("part", check);
+        resolve();
+      };
+      const check = () => { if (!name || this.firstPartFor === name) finish(); };
+      signal.addEventListener("abort", finish, {once: true});
+      events.addEventListener("part", check);
+    });
+  }
+
+  private markFirstPart() {
+    if (!this.trackName || this.firstPartFor === this.trackName) return;
+    this.firstPartFor = this.trackName;
+    this.firstPartEvents?.dispatchEvent(new Event("part"));
+  }
+
   /** Show the track name; say(text) gets the progress or the fault. Returns when all is loaded (or another track was asked
       for: what the older one still says or fails with is nobody's business any more). */
   async open(name: string, say: Say) {
     const mine = ++this.token;
+    if (this.trackName !== name) this.markFirstPart();
+    this.firstPartFor = undefined;
     this.loading.abort();
     this.loading = new AbortController();
     const {signal} = this.loading;
@@ -500,6 +528,7 @@ export class TrackView {
       this.loading.abort();
       say(`Could not load this track: ${(e as Error).message}`, undefined, {failed: (e as Error).message});
     } finally {
+      if (mine === this.token) this.markFirstPart();
       if (this.redraw.end(mine)) this.dirty = true;
     }
   }
@@ -510,13 +539,12 @@ export class TrackView {
     this.data = data;
     this.place = trackPlace(data.anchor);
     this.applyLight();
-    if (data.models?.length) { this.ensureModelLight(); await this.modelDraw.sync(data.models, data.model_assets ?? {}, data.model_matrices ?? {}); }
-    if (mine !== this.token) return;
+    const hasModels = !!data.models?.length;
+    let modelsReady = !hasModels;
     if (data.paint_errors?.length) this.onViewFailed(`Some material edits could not be shown: ${data.paint_errors.join("; ")}. Original textures are shown for affected areas. Use Undo to remove the texture change.`);
     this.objects.index(data.objects);
     this.objects.setWallHidden(data.wall_hidden ?? []);
     this.objects.rewant();                  // (the sorts named before the list was there; no mesh is loaded yet)
-    if (data.treefx) void this.loadTrees();
     this.onIndexed(data.revision);
     this.navigation.placeCamera(data);
     this.renderer.domElement.focus({preventScroll: true});     // (W A S D work at once, not in the track's dropdown)
@@ -544,64 +572,96 @@ export class TrackView {
     const tiles = new Set(data.meshes.map(m => m.approach_strip ? null : groundTile(m.name)).filter((tile): tile is string => tile !== null && available.has(tile)));
     const neededImages = new Set(data.meshes.filter(m => !m.model).flatMap((m: MeshInfo) => materialImages(data.materials[m.material])));
     const textureCount = neededImages.size;
-    const tasks = total + textureCount + tiles.size;
+    const tasks = total + textureCount + tiles.size + Number(hasModels);
     let preparedDone = 0, meshesReady = false;
     const report = () => {
-      if (mine !== this.token) return;
+      if (mine !== this.token || signal.aborted) return;
       const text = !meshesReady ? `Loading: ${done + copiedDone} of ${total} parts`
         : texturesDone < textureCount && !this.overLimit ? `Loading textures: ${texturesDone} of ${textureCount}`
-        : `Preparing selection: ${preparedDone} of ${prepared.size} (${done + copiedDone} parts)`;
+        : !modelsReady ? "Loading library models…" : `Preparing selection: ${preparedDone} of ${prepared.size} (${done + copiedDone} parts)`;
       // Task counts describe work done, not time remaining. Only the final status ends the loading indicator.
-      say(text, Math.min(1, (done + copiedDone + texturesDone + preparedDone) / Math.max(1, tasks)));
+      say(text, Math.min(1, (done + copiedDone + texturesDone + preparedDone + Number(hasModels && modelsReady)) / Math.max(1, tasks)));
     };
     this.textures.setLoaded(() => { texturesDone++; report(); });
-    const copied = data.meshes.some((m: MeshInfo) => m.copy) ? this.syncCopies(data).then(() => {
-      copiedDone = data.meshes.filter((m: MeshInfo) => m.copy).length;
-      report();
-    }) : Promise.resolve();
     report();
+    const attach = async (info: MeshInfo, buffer: ArrayBuffer, asked: number) => {
+      const geometry = await this.prepareGeometry(data, info, buffer, signal);
+      if (mine !== this.token || signal.aborted) return;
+      this.addMesh(name, data, info, geometry);
+      if (!done) this.markFirstPart();
+      const tile = info.approach_strip ? null : groundTile(info.name);
+      if (tile && available.has(tile) && !prepared.has(tile)) {
+        prepared.add(tile);
+        waiting.push(info);
+        if (!sending) {
+          const preparation = prepareWaiting();
+          preparing.push(preparation);
+          // Attach a rejection handler immediately, before the source queue finishes; load reports the error below.
+          void preparation.catch(() => {});
+        }
+      }
+      if (asked !== this.heightsVersion) void this.refresh(info.i);      // (changed on its way)
+      done++;
+      report();
+    };
     const worker = async () => {
-      while (queue.length && mine === this.token) {
+      while (queue.length && mine === this.token && !signal.aborted) {
         if (performance.now() - sortedWhen > RESORT_EVERY_MS && sortedAt.distanceTo(this.camera.position) > RESORT_M) {
           queue = nearestLast<MeshInfo>(queue, this.camera.position.toArray());
-          sortedAt = this.camera.position.clone();
-          sortedWhen = performance.now();
+          sortedAt = this.camera.position.clone(); sortedWhen = performance.now();
         }
-        const info = queue.pop()!;
-        if (this.byNumber.has(info.i)) continue;
-        if (!fits(this.usedBytes, COPIES * meshBytes(info), this.settings.memoryGb)) {
-          this.overLimit = true;
-          queue.length = 0;
-          return;
-        }
-        this.usedBytes += COPIES * meshBytes(info);
-        const asked = this.heightsVersion;
-        const buf = await fetchBytes(meshUrl(name, data, info, this.assetApi), signal);
-        if (mine !== this.token) return;
-        const geometry = await this.prepareGeometry(data, info, buf, signal);
-        if (mine !== this.token) return;
-        this.addMesh(name, data, info, geometry);
-        const tile = info.approach_strip ? null : groundTile(info.name);
-        if (tile && available.has(tile) && !prepared.has(tile)) {
-          prepared.add(tile);
-          waiting.push(info);
-          if (!sending) {
-            const preparation = prepareWaiting();
-            preparing.push(preparation);
-            // Attach a rejection handler immediately, before the source queue finishes; load reports the error below.
-            void preparation.catch(() => {});
+        // Start nearest parts immediately. Then amortize the local HTTP requests while keeping camera reordering responsive.
+        const limit = done ? data.mesh_batch ?? 1 : 1;
+        const batch: MeshInfo[] = [];
+        let size = 0;
+        while (queue.length && batch.length < limit) {
+          const info = queue[queue.length - 1], bytes = meshBytes(info);
+          if (batch.length && size + bytes > 2 * 1024 * 1024) break; // server's maximum aggregate response
+          queue.pop();
+          if (this.byNumber.has(info.i)) continue;
+          if (!fits(this.usedBytes, COPIES * bytes, this.settings.memoryGb)) {
+            this.overLimit = true; queue.length = 0; break;
           }
+          this.usedBytes += COPIES * bytes;
+          size += bytes; batch.push(info);
         }
-        if (asked !== this.heightsVersion) void this.refresh(info.i);      // (changed on its way)
-        done++;
-        report();
+        if (!batch.length) continue;
+        const asked = this.heightsVersion;
+        const url = batch.length === 1 ? meshUrl(name, data, batch[0], this.assetApi)
+          : `${this.assetApi}/${encodeURIComponent(name)}/meshes/${batch.map(m => m.i).join(",")}?r=${data.revision}`;
+        const buffer = await fetchBytes(url, signal);
+        if (mine !== this.token || signal.aborted) return;
+        if (buffer.byteLength !== size) throw new Error("Incomplete track geometry");
+        let offset = 0;
+        for (const info of batch) {
+          if (mine !== this.token || signal.aborted) return;
+          const end = offset + meshBytes(info);
+          await attach(info, batch.length === 1 ? buffer : buffer.slice(offset, end), asked);
+          offset = end;
+        }
       }
     };
-    await Promise.all(Array.from({length: PARALLEL}, worker));
-    await copied;
+    // Give the nearest source meshes the first network slots. Library GLBs and TreeFX can then arrive independently.
+    const source = Array.from({length: PARALLEL}, worker);
+    const copied = data.meshes.some(m => m.copy) ? this.syncCopies(data).then(() => {
+      copiedDone = data.meshes.filter(m => m.copy).length;
+      report();
+    }) : Promise.resolve();
+    const geometry = Promise.all([...source, copied]).then(() => {
+      meshesReady = true; report();
+    });
+    if (data.treefx) void this.loadTrees();
+    const models = async () => {
+      if (!data.models?.length) return;
+      this.ensureModelLight();
+      await this.modelDraw.sync(data.models, data.model_assets ?? {}, data.model_matrices ?? {});
+      if (mine !== this.token || signal.aborted) return;
+      modelsReady = true;
+      this.dirty = true; this.hoverDue = true;
+      report();
+    };
+    await Promise.all([geometry, models()]);
     if (mine !== this.token) return;
-    meshesReady = true;
-    report();
     await this.textures.settled();
     if (mine !== this.token) return;
     if (preparedDone < prepared.size) report();
@@ -842,7 +902,8 @@ export class TrackView {
 
   /** Reload only generated meshes and object ids, keeping the camera and the source track's meshes. */
   private async syncCopies(initial?: TrackIndex, retries = 2): Promise<void> {
-    if (this.data?.models?.length || initial?.models?.length) { await this.reloadModels(); return; }
+    // Opening already has the complete copy layout and starts its model sync separately.
+    if (!initial && this.data?.models?.length) { await this.reloadModels(); return; }
     ++this.modelTransformVersion;
     const mine = this.token, asked = ++this.copyVersion;
     this.copyLoading?.abort();

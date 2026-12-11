@@ -114,6 +114,7 @@ export interface MaterialInfo {
 }
 
 export interface TrackIndex {
+  mesh_batch?: number;              // maximum source meshes per request when the server supports batching
   wall_hidden?: [number, number, number][];
   models?: ModelInstance[];
   model_assets?: Record<string, {url: string; name?: string; native_tree?: {file: string}}>;

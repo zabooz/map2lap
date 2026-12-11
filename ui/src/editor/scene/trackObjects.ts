@@ -148,6 +148,7 @@ export class TrackObjects {
     this.wallHidden = [];
     this.objectPieces = new Map();
     this.belonging = new Map();
+    this.countsChanged();
   }
 
   /** The objects with these ids ("<mesh as built>#<number>", "trees#<number>") and those of objectSorts (a listed sort or a tree's

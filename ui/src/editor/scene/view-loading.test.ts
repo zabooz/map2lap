@@ -75,6 +75,83 @@ test("obsolete model mesh descriptors never start a download or a retry", async 
   } finally { globalThis.fetch = before; }
 });
 
+test("opening a track batches nearby source parts and attaches every complete buffer before reporting ready", async () => {
+  const before = globalThis.fetch, requests: string[] = [], attached: number[] = [];
+  const meshes = Array.from({length: 48}, (_, i) => info(i, 3 * (1 + i % 4)));
+  globalThis.fetch = (async input => {
+    const url = String(input); requests.push(url);
+    if (url.endsWith("/index")) return Response.json({revision: "source", mesh_batch: 16,
+      meshes, objects: {}, materials: [], textures: [], route: [], start: null});
+    const ids = /\/mesh(?:es)?\/([0-9,]+)/.exec(url);
+    return new Response(new Blob(ids![1].split(",").map(i => bytes(meshes[Number(i)].vertices))));
+  }) as typeof fetch;
+  const view = Object.create(TrackView.prototype);
+  Object.assign(view, {token: 1, trackName: "alpha", loading: new AbortController(), camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(),
+    renderer: {domElement: {focus() {}}}, applyLight() {}, settings: {memoryGb: 8}, usedBytes: 0,
+    heightsVersion: 0, byNumber: new Map(), objects: objectsOf(view), textures: plainTextures(), onIndexed() {},
+    addMesh(_name: string, _data: unknown, part: {i: number; vertices: number}, geometry: {buffer: ArrayBuffer}) {
+      expect(new Uint8Array(geometry.buffer)).toEqual(new Uint8Array(bytes(part.vertices)));
+      attached.push(part.i);
+    }});
+  sceneModules(view);
+  const statuses: string[] = [];
+  try {
+    await view.load("alpha", 1, view.loading.signal, (s: string) => statuses.push(s));
+    expect(attached.sort((a, b) => a - b)).toEqual(meshes.map(m => m.i));
+    expect(statuses.at(-1)).toBe("48 parts loaded");
+    expect(requests.length).toBeLessThan(20);
+  } finally { globalThis.fetch = before; }
+});
+
+test("a held library GLB lets the camera and first road appear while loading remains pending", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(r => { release = r; });
+  const original = globalThis.fetch;
+  const requests: string[] = [];
+  globalThis.fetch = (async input => {
+    requests.push(String(input));
+    if (!String(input).endsWith("/index")) return new Response(bytes(3));
+    return Response.json({revision: "source", copy_revision: "saved", meshes: [info(0, 3), info(1, 3, true)],
+      objects: {}, materials: [], textures: [], route: [], start: null, models: [{id: "plant", asset: "deferred"}]});
+  }) as typeof fetch;
+  const view = Object.create(TrackView.prototype);
+  let attached = false, indexed = false, done = false, copies = 0, syncs = 0;
+  const statuses: string[] = [];
+  Object.assign(view, {token: 1, trackName: "alpha", loading: new AbortController(), camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(),
+    renderer: {domElement: {focus() {}}}, applyLight() {}, ensureModelLight() {}, modelDraw: {sync: () => { syncs++; return gate; }},
+    applyCopies() { copies++; }, copyVersion: 0, modelTransformVersion: 0, onViewFailed() {},
+    settings: {memoryGb: 8}, usedBytes: 0, heightsVersion: 0, meshes: [], grounds: [], byNumber: new Map(),
+    objects: objectsOf(view), textures: plainTextures(), onIndexed() { indexed = true; }, addMesh() { attached = true; }});
+  sceneModules(view);
+  try {
+    const loading = view.load("alpha", 1, view.loading.signal, (s: string) => statuses.push(s)).then(() => { done = true; });
+    await view.whenFirstPart(AbortSignal.timeout(1500), "alpha");
+    expect(indexed).toBe(true);
+    expect(attached).toBe(true);
+    expect(done).toBe(false);
+    expect(statuses.at(-1)).not.toMatch(/^\d+ parts loaded$/);
+    release(); await loading;
+    expect(requests.filter(url => url.endsWith("/index"))).toHaveLength(1);
+    expect(requests[1]).toContain("mesh/0");
+    expect(copies).toBe(1); expect(syncs).toBe(1);
+    expect(statuses.at(-1)).toMatch(/^\d+ parts loaded$/);
+  } finally { release(); globalThis.fetch = original; }
+});
+
+test("first terrain can be awaited before open, after attachment, on another track, or until abort", async () => {
+  const view = Object.create(TrackView.prototype), initial = new AbortController();
+  const first = view.whenFirstPart(initial.signal, "alpha");
+  view.trackName = "alpha"; view.markFirstPart();
+  await first;
+  await view.whenFirstPart(initial.signal, "alpha");
+  const abort = new AbortController();
+  let another = false;
+  const later = view.whenFirstPart(abort.signal, "beta").then(() => { another = true; });
+  await Promise.resolve();
+  expect(another).toBe(false);
+  abort.abort(); await later;
+});
+
 test("parts are ready only after the loaded ground's selection index is prepared; late preparation cannot change another track", async () => {
   let release!: () => void, arrived!: () => void;
   const gate = new Promise<void>(r => { release = r; }), preparing = new Promise<void>(r => { arrived = r; });
