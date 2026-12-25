@@ -775,6 +775,9 @@ def create(ac, name, now, body):
     """Prepare placement or an atomic group replacement; the page commits bindings and poses in one Undo step."""
     if "instances" in body:
         return _mixture(ac, name, now, body["instances"])
+    if "rail" in body:                  # (drawn by hand: the Editor's Guard rail tool)
+        from app import editorrailings
+        return editorrailings.drawn(ac, name, now, body)
     if "railing" in body:
         from app import editorrailings
         return editorrailings.replace(ac, name, now, body)

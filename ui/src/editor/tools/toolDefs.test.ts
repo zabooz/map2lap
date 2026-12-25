@@ -1,7 +1,7 @@
 import {expect, test} from "bun:test";
 import {globalKey, offeredOn, TOOL_DEFS, TOOLS, toolDef, toolOfKey, type Tool} from "./toolDefs";
 
-const ALL: Tool[] = ["select", "edit", "delete", "camera", "move", "copy", "elevation", "smooth", "separate", "bank", "kerb", "stitch", "ai-move", "ai-redraw", "ai-margin", "ai-corner", "ai-braking", "ai-speed-limit", "model", "group"];
+const ALL: Tool[] = ["select", "edit", "delete", "camera", "move", "copy", "elevation", "smooth", "separate", "bank", "kerb", "rail", "stitch", "ai-move", "ai-redraw", "ai-margin", "ai-corner", "ai-braking", "ai-speed-limit", "model", "group"];
 
 test("each tool has one definition with its name, help and selection rule; keys are unique", () => {
   expect(TOOL_DEFS.map(t => t.tool).sort()).toEqual([...ALL].sort());
@@ -18,7 +18,7 @@ test("the panel lists the keyed tools by group; Groups comes from the Library an
   expect(TOOLS.map(t => t.tool)).not.toContain("group");
   expect(toolDef("group").key).toBeNull();
   expect(toolDef("model").library).toBe(true);
-  expect(TOOLS.filter(t => t.group === "road").map(t => t.tool)).toEqual(["smooth", "separate", "bank", "kerb", "stitch"]);
+  expect(TOOLS.filter(t => t.group === "road").map(t => t.tool)).toEqual(["smooth", "separate", "bank", "kerb", "rail", "stitch"]);
   expect(TOOLS.filter(t => t.group === "ai").map(t => [t.tool, t.label, t.key])).toEqual([["ai-move", "Move line", "1"], ["ai-redraw", "AI waypoint", "2"], ["ai-margin", "Danger zone", "3"],
     ["ai-corner", "Corner speed", "4"], ["ai-braking", "Braking", "5"], ["ai-speed-limit", "Speed limit", "6"]]);
 });
@@ -36,7 +36,7 @@ test("Select, Road camera and the AI line tools also work on a track that cannot
   expect(TOOL_DEFS.filter(t => t.selection === "select").map(t => t.tool)).toEqual(["select"]);
   expect(TOOL_DEFS.filter(t => t.selection === "multi").map(t => t.tool).sort()).toEqual(["camera", "move"]);
   expect(TOOL_DEFS.filter(t => t.selection === "delete").map(t => t.tool)).toEqual(["delete"]);
-  expect(TOOL_DEFS.filter(t => t.selection === "none").map(t => t.tool).sort()).toEqual(["ai-braking", "ai-corner", "ai-margin", "ai-move", "ai-redraw", "ai-speed-limit", "bank", "kerb", "separate", "smooth", "stitch"]);
+  expect(TOOL_DEFS.filter(t => t.selection === "none").map(t => t.tool).sort()).toEqual(["ai-braking", "ai-corner", "ai-margin", "ai-move", "ai-redraw", "ai-speed-limit", "bank", "kerb", "rail", "separate", "smooth", "stitch"]);
 });
 
 test("AI tools have a single number shortcut and release their old letters", () => {

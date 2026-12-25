@@ -44,6 +44,7 @@ from app import (window, acplugin, ailanejobs, builtroad, csp, debugapp, feedbac
                  trackdetail, trackinspect, trackpaint, trackview, updater, version, weather)
 from app.paths import ROOT, SRC  # noqa: E402
 import usermarks  # noqa: E402  (engine: on the path through the imports above)
+import raildetect  # noqa: E402
 import widthmeasure  # noqa: E402
 from track import songpresets  # noqa: E402
 from app import garage, garagebench, garagebodydecals, garagesidewall, musicsource, musictrack, multiplayer, official, racecarassets, raceview, sitefeed  # noqa: E402
@@ -2675,6 +2676,12 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             elif self.path == "/api/aerial":          # the aerial photo of a place, for the map
                 try:
                     got = widthmeasure.aerial(body.get("at"), os.path.join(ROOT, "cache"))
+                except ValueError as e:
+                    return self._send(200, {"error": str(e)})
+                self._send(200, got)
+            elif self.path == "/api/rails":           # where the route probably has guard rails
+                try:
+                    got = raildetect.for_route(body.get("route"), os.path.join(ROOT, "cache"))
                 except ValueError as e:
                     return self._send(200, {"error": str(e)})
                 self._send(200, got)

@@ -7,6 +7,8 @@ What the user marks along the route on New track, built into the track.
 - **Guard rails** become Forest rows beside the mapped road in each road tile (`blockworker._user_rails`). Side `none`
   takes the map data's rails away there too (`usermarks.cleared`).
   A mark `found: "map"` only shows a rail of the map data: it is built by the map's own rows (`usermarks.built`).
+- **Finding rails** (`engine/raildetect.py`, `POST /api/rails`) proposes marks where the map data has a guard rail or the
+  terrain falls more than 2 m beside the road. A fall behind a wall or a fence reads the same.
 - **Sidewalks** (`kind: "walk"`, side left/right/both/none): once the route has one, the roads along it have sidewalks
   only where a mark gives a side, over the map's tags and the inferred ones (`usermarks.sidewalks`, in `build_tile`).
   One `none` over the whole route is a road without any. Separately mapped footways and other streets stay.
@@ -25,5 +27,7 @@ What the user marks along the route on New track, built into the track.
   warp put their meshes.
 - **Room.** A move ends before the place as near to another part of the route (a hairpin's other leg, the middle of a
   tight turn), and a widening is as much smaller as that room asks for.
+
+- **The Editor's Guard rail tool** places one railing model along clicked points (`editorrailings.drawn`).
 
 Limits: the warp is not tried in AC; parked cars stay where they were; guard rails skip bridges and tunnels.
