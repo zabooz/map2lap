@@ -19,6 +19,7 @@ import queue
 import re
 import secrets
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -265,6 +266,17 @@ def tidy_interrupted():
     tidy(m["name"], m.get("clean", True), m.get("started", 0.0), pid=pid)
     _unmark()
     log("Done.")
+
+
+pages = window.Pages()      # the app windows open (their /api/alive)
+
+
+def _working():
+    """Whether something is being written that closing the window must not cut off."""
+    with lock:
+        if job["state"] in ("running", "stopping") or running["clearing"]:
+            return True
+    return trackcopy.busy() or ailanejobs.busy() or updater.state["state"] in ("downloading", "restarting")
 
 
 class _TooLarge(ValueError):
@@ -1805,6 +1817,13 @@ def clear_build_files():
 class Server(ThreadingHTTPServer):
     # (the 5 of socketserver: a burst finds the queue full, and Windows refuses the connection: the page's "Failed to fetch")
     request_queue_size = 128
+    # Windows gives SO_REUSEADDR a port another process listens on: two Map2Lap on one, the requests going to either
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequestHandler):
@@ -2304,6 +2323,8 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                 self._send(200, (folder / "map.png").read_bytes(), "image/png", headers={"Cache-Control": "no-store"})
             else:
                 self._send(404, {"error": "No installed stage map for this song"})
+        elif self.path == "/api/alive":       # (the app window holds it open: its end is the window closing)
+            self._alive()
         elif self.path == "/api/status":
             with lock:
                 st = dict(job)
@@ -2827,20 +2848,47 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
         except Exception as e:
             self._send(500, {"error": str(e)})
 
+    def _alive(self):
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+        if host not in LOCAL_HOSTS or self.headers.get("Sec-Fetch-Site") != "same-origin":
+            return self._send(403, {"error": "Only the Map2Lap page can do that"})
+        self.close_connection = True
+        pages.open(time.monotonic())
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(b"retry: 1000\n\n")
+            while True:             # (writing is how a connection the other side closed shows)
+                self.wfile.write(b":\n\n")
+                self.wfile.flush()
+                time.sleep(1.0)
+        except OSError:
+            pass
+        finally:
+            pages.close(time.monotonic())
+
     def log_message(self, fmt, *args):      # (no line per status request in the terminal)
         pass
 
 
 if __name__ == "__main__":
     system.trust_windows_certificates()
-    srv = Server(("127.0.0.1", PORT), Handler)
-    tidy_interrupted()
+    # (--no-browser: the start after an update, whose window waits on the usual port)
+    srv, taken = window.serve(lambda port: Server(("127.0.0.1", port), Handler), PORT,
+                              wait_s=10.0 if "--no-browser" in os.sys.argv else 0.0)
+    alone = not any(window.is_map2lap(port) for port in taken)
+    if alone:       # (another Map2Lap's build is running, not cut off)
+        tidy_interrupted()
     _retire_route_layouts(settings.ac_path())
     _resume_best()
     if settings.ac_path() and multiplayer.pending(Path(race_ini())):
         multiplayer.watch(Path(race_ini()))
     try:
-        trackcopy.tidy(settings.ac_path() or "")
+        if alone:
+            trackcopy.tidy(settings.ac_path() or "")
     except OSError:
         pass                            # (AC folder not reachable: the next try makes its own room)
     updater.drop_old()
@@ -2848,9 +2896,11 @@ if __name__ == "__main__":
         debugapp.sync(settings.ac_path(), settings.load()["debug_app"])
     except OSError:
         pass
-    print(f"Map2Lap: http://localhost:{PORT}  (stop with Ctrl+C)", flush=True)
+    url = f"http://localhost:{srv.server_port}"
+    print(f"Map2Lap: {url}  (closing its window stops it, or Ctrl+C)", flush=True)
     if "--no-browser" not in os.sys.argv:
-        window.show(f"http://localhost:{PORT}")
+        window.show(url + "/#app")
+    threading.Thread(target=window.watch, args=(pages, _working, srv.shutdown), daemon=True).start()
     try:
         srv.serve_forever()
     finally:

@@ -40,6 +40,13 @@ def track(model):
         return slot
 
 
+def busy():
+    """Whether an AI line is being calculated or a track changed."""
+    with _registry_lock:
+        slots = list(_tracks.values())
+    return any(slot.writing or slot.work is not None for slot in slots)
+
+
 @contextmanager
 def changing(model, *, drain=False):
     """Invalidate work before a Save or Rebuild replaces the installed model."""
