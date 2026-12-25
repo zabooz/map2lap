@@ -24,6 +24,9 @@ AI_PREFIX = "M2L5-"          # older apps would generate the AI line during the 
 SIDEWALK_PREFIX = "M2L6-"
 DIGITS = 6                  # decimals of a coordinate (11 cm)
 MAX_CHARS = 20000           # a pasted code longer than this is no code
+MAX_BYTES = 1 << 20         # ... or one that inflates to more (200 points and 200 marks are some tens of kB)
+MAX_POINTS = 200
+MIN_WIDTH, MAX_WIDTH = 30, 400      # m: the page's corridor slider (useNewTrack WIDTH_RANGE)
 
 
 class BadCode(ValueError):
@@ -71,7 +74,13 @@ def decode(code):
         raise BadCode("not a Map2Lap track code")
     body = code[len(prefix):]
     try:
-        d = json.loads(zlib.decompress(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))).decode("utf-8"))
+        inflate = zlib.decompressobj()
+        raw = inflate.decompress(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)), MAX_BYTES)
+        if not inflate.eof:
+            raise ValueError("size")
+        d = json.loads(raw.decode("utf-8"))
+        if not isinstance(d, dict):
+            raise ValueError("object")
         if "k" in d and (d["k"] != "circuit" or "a" in d):
             raise ValueError("kind")
         out = {"track_version": d.get("v"), "title": str(d.get("t") or ""),
@@ -86,10 +95,13 @@ def decode(code):
             out["area"] = [s, w, n, e]
         else:
             pts = [[float(a), float(b)] for a, b in d["p"]]
-            if len(pts) < 2 or not all(-90 <= a <= 90 and -180 <= b <= 180 for a, b in pts):
+            if not 2 <= len(pts) <= MAX_POINTS or not all(-90 <= a <= 90 and -180 <= b <= 180 for a, b in pts):
                 raise ValueError("points")
-            out["points"], out["width"] = pts, float(d["w"])
+            width = float(d["w"])
+            if not MIN_WIDTH <= width <= MAX_WIDTH:     # (NaN fails it too)
+                raise ValueError("width")
+            out["points"], out["width"] = pts, width
             out["kind"] = d.get("k", "route")
         return out
-    except (ValueError, TypeError, KeyError, zlib.error) as e:
+    except (ValueError, TypeError, KeyError, OverflowError, RecursionError, zlib.error) as e:
         raise BadCode("the track code is damaged") from e

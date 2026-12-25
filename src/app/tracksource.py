@@ -103,25 +103,33 @@ def _of_folder(source, ac):
 
 def named(ac):
     """The sources the tracks in the AC folder ac name in their recipes."""
+    return _named(ac)[0]
+
+
+def _named(ac):
+    """named(ac), and whether every recipe there could be read."""
     tracks = os.path.join(ac, "content", "tracks")
-    out = set()
+    out, whole = set(), True
     for name in os.listdir(tracks):
         info = mytracks.load(os.path.join(tracks, name)) if os.path.exists(os.path.join(tracks, name, mytracks.FILE)) else None
+        whole &= info is not None or not os.path.exists(os.path.join(tracks, name, mytracks.FILE))
         source = ((info or {}).get("edits") or {}).get("source")
         if source:
             out.add(source)
-    return out
+    return out, whole
 
 
 def tidy(ac):
     """The sources of the AC folder ac no track names any more go, and what a Map2Lap ended in the middle of making one left. An AC
     folder not there (its drive not plugged in, Steam moving it) says nothing about the tracks, and another one nothing about those
     of the folder used before: their sources stay. (AC moved: a source given up afterwards stays too, a few GB, no harm.) Not while a
-    track is saved: trackcopy's lock."""
+    track is saved: trackcopy's lock. While a recipe cannot be read, nothing goes: it may name any of them."""
     if not os.path.isdir(root()):
         return
     known = os.path.isdir(os.path.join(ac, "content", "tracks"))
-    keep = named(ac) if known else set()
+    keep, whole = _named(ac) if known else (set(), True)
+    if not whole:
+        return
     for source in os.listdir(root()):
         if source.startswith(NEW) or (known and source not in keep and _of_folder(source, ac)):
             drop(source)

@@ -15,6 +15,8 @@ have the file: while their work folder is still there (out/tracks/<name>/tiles/a
 """
 import json
 import os
+import threading
+import time
 
 from app import buildoptions, trackcode, version
 from app.paths import ROOT
@@ -37,8 +39,22 @@ def thin(latlon, n=LINE_MAX):
 
 
 def save(root, info):
-    with open(os.path.join(root, FILE), "w", encoding="utf-8") as f:
-        json.dump(info, f, ensure_ascii=False)
+    path = os.path.join(root, FILE)
+    new = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"  # (own name per saver; renamed when whole)
+    try:
+        with open(new, "w", encoding="utf-8") as f:
+            json.dump(info, f, ensure_ascii=False)
+        for attempt in range(20):
+            try:
+                os.replace(new, path)
+                break
+            except PermissionError:     # (Windows: not while another process has the file open)
+                if attempt == 19:
+                    raise
+                time.sleep(0.05)
+    finally:
+        if os.path.exists(new):
+            os.remove(new)
 
 
 def circuit_timing(timing):
@@ -47,12 +63,14 @@ def circuit_timing(timing):
 
 
 def load(track_dir):
-    """The track's saved settings (or filled in from its work folder); None: none."""
+    """The track's saved settings (or filled in from its work folder); None: none, or a file that cannot be read."""
     try:
         with open(os.path.join(track_dir, FILE), encoding="utf-8") as f:
             return json.load(f)
-    except (OSError, ValueError):
+    except FileNotFoundError:
         pass
+    except (OSError, ValueError):
+        return None             # (there but unreadable: filling it in would overwrite the Editor's recipe)
     info = _from_work(track_dir)
     if info is not None:
         try:

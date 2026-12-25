@@ -845,8 +845,6 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
         (Path(root) / tracknative.SOURCE_FILE).unlink(missing_ok=True)
         if not route_race.ac_running():
             aihints.install(Path(root), None)
-        for old in glob.glob(os.path.join(root, "*.kn5")):
-            os.remove(old)
         log("Writing kn5 ...")              # (our own writer instead of Blender + ksEditor, see obj_to_kn5.py)
         return model
 
@@ -855,6 +853,10 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
     # A refused placement must leave the installed track intact, including during a Rebuild.
     progress("kn5", 0, 0)
     kn5_path = obj_to_kn5.convert(obj_path, None, anchor_path, log=log, parts=kn5_parts, prepare_output=prepare_output)
+    # An earlier build's other kn5s go only now: until the new one is whole the installed kn5 stays.
+    for old in glob.glob(os.path.join(os.path.dirname(kn5_path), "*.kn5")):
+        if os.path.normcase(old) != os.path.normcase(kn5_path):
+            os.remove(old)
     from app import trackedits
     trackedits.clear(name)   # The installed KN5 now owns the Editor's object IDs and model bindings.
     if anc.get("auto_stitch"):          # (before the AI line, which drives the stitched road)

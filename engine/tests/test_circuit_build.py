@@ -200,6 +200,45 @@ class CircuitBuildTest(unittest.TestCase):
                               0, lambda msg: None, lambda *progress: None, False, None)
         converted.assert_called_once()
 
+    def test_a_failed_kn5_write_keeps_the_installed_kn5(self):
+        anchor = {"kind": "circuit", "route": [[0., 0.], [0., 100.], [50., 50.], [0., 0.]], "lat": 46.65, "lon": 14.62,
+                  "tiles": [[0, 0]], "points": PINS, "width": 120, "length_m": 242.0,
+                  "timing": {"start_m": 0.0, "twice": SAVED_TIMING["twice"]}}
+        self.anchor.parent.mkdir(parents=True)
+        self.anchor.write_text(json.dumps(anchor), encoding="utf-8")
+        (self.installed / "data").mkdir(parents=True)
+        previous, other = self.installed / "test.kn5", self.installed / "stale.kn5"
+        previous.write_bytes(b"installed track")
+        other.write_bytes(b"stale")
+
+        def finish(convert):
+            with (mock.patch.object(generator.farview, "build", return_value=None),
+                  mock.patch.object(generator, "where", return_value=("", "")),
+                  mock.patch.object(generator.settings, "load", return_value={"debug_app": False}),
+                  mock.patch.object(generator.make_track_folder, "make", return_value=str(self.installed)),
+                  mock.patch.object(generator.obj_to_kn5, "convert", side_effect=convert),
+                  mock.patch.object(generator.fastlane, "regenerate"),
+                  mock.patch.object(generator.dnfparking, "install")):
+                generator._finish("test", "Test", self.work, anchor, np.asarray(anchor["route"]), COORDS, [], (0, 0, 0),
+                                  0, lambda msg: None, lambda *progress: None, False, None)
+
+        def full(*args, prepare_output, **kwargs):
+            prepare_output(False, 20)
+            raise OSError("disk full")
+
+        with self.assertRaisesRegex(OSError, "disk full"):
+            finish(full)
+        self.assertEqual(b"installed track", previous.read_bytes())
+
+        def written(*args, prepare_output, **kwargs):
+            model = Path(prepare_output(False, 20))
+            model.write_bytes(b"new kn5")
+            return str(model)
+
+        finish(written)
+        self.assertEqual(b"new kn5", previous.read_bytes())
+        self.assertFalse(other.exists(), "another kn5 of the old build stays")
+
     def test_result_tells_whether_the_ai_line_was_made(self):
         """A skipped AI line (fastlane.regenerate False: no driveable road at a metre, ...) leaves the track installed;
         the result says so, for the page's build steps."""
@@ -302,7 +341,7 @@ class CircuitBuildTest(unittest.TestCase):
         request = json.dumps(body).encode()
         handler = object.__new__(server.Handler)
         handler.command, handler.path = "POST", path
-        handler.headers = {"Content-Length": str(len(request))}
+        handler.headers = {"Host": "127.0.0.1", "Content-Type": "application/json", "Content-Length": str(len(request))}
         handler.rfile, handler.wfile = io.BytesIO(request), io.BytesIO()
         handler.send_response, handler.send_header, handler.end_headers = mock.Mock(), mock.Mock(), mock.Mock()
         with (mock.patch.object(server.settings, "ac_path", return_value=str(self.root)),

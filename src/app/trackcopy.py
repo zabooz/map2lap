@@ -259,6 +259,8 @@ def _written(ac, name, edits, own, source, objects, trees, copy_to, title):
         source = tracksource.make(ac, name, own, source_objects, trees)
         path = tracksource.kn5_of(source)
     info, new = mytracks.load(folder), copy_to or name
+    if info is None:
+        raise Refused("This track's data/map2lap.json cannot be read: close what holds it, or repair it")
     kind = mytracks._kind(info)
     if not title:
         title = info["title"]

@@ -21,7 +21,7 @@ class RoutePreviewTest(unittest.TestCase):
         request = json.dumps({"points": self.points, **fields}).encode("utf-8")
         handler = object.__new__(server.Handler)
         handler.command, handler.path = "POST", "/api/route"
-        handler.headers = {"Content-Length": str(len(request))}
+        handler.headers = {"Host": "127.0.0.1", "Content-Type": "application/json", "Content-Length": str(len(request))}
         handler.rfile, handler.wfile = io.BytesIO(request), io.BytesIO()
         handler.send_response, handler.send_header, handler.end_headers = mock.Mock(), mock.Mock(), mock.Mock()
         handler.do_POST()
