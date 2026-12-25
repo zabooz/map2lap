@@ -104,3 +104,18 @@ test("with the sun down no shadow pass is drawn, and the sun stays set to throw"
   expect(drawn).toHaveLength(0);
   expect(sun.castShadow).toBe(true);    // (a change would rebuild every shader: the clock would stutter at dusk)
 });
+
+test("a moving camera redraws the shadow map a few times a second, and once more when it stops", () => {
+  // The pass walks the whole scene and every house: at each frame of a drag it halved a town's frame rate.
+  const {renderer, drawn} = stubRenderer(), sun = sunLight(), camera = new THREE.PerspectiveCamera();
+  sun.intensity = 1;
+  const shadows = new SunShadows(renderer, new THREE.Scene(), sun);
+  shadows.draw(camera, 20, 1000);
+  shadows.draw(camera, 20, 1010);
+  expect(drawn).toHaveLength(1);
+  expect(shadows.due(1010)).toBe(false);
+  expect(shadows.due(1300)).toBe(true);
+  shadows.draw(camera, 20, 1300);
+  expect(drawn).toHaveLength(2);
+  expect(shadows.due(2000)).toBe(false);
+});

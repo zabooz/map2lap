@@ -6,6 +6,7 @@ const THROWS = /_bld(?!col)/;       // houses, as the build names them (make_obj
 const CAST_LAYER = 30, PASS_LAYER = 31;
 // The two maps cover the view from the camera out to this depth. Near the ground CSP's own distance (smart_shadows.ini, 200 m); from
 // above the ground lies further off, so it grows: at 45 degrees down and at the picture's edge the ground is about 3 heights away.
+const EVERY_MS = 200;       // between two draws of the map: its CPU cost is the whole scene's, and it stands still in the world
 const RANGE_M = 200, RANGE_PER_HEIGHT = 3;
 const RANGE_MOST_M = 3000;          // (3 km over 1,024 texels of the far map: a house still covers a few of them; beyond, none would)
 // How far a point steps off its surface before it looks up the map: over a near texel of 13 cm and a far one of 44 cm, so a wall
@@ -48,15 +49,22 @@ export function sunLight() {
 
 /** Draws the sun's shadow map of a frame once, ahead of the scenes that read it: edited ground comes first and has no houses of its own. */
 export class SunShadows {
+  private last = -Infinity;
+  private stale = false;        // a frame was drawn with an older map
   constructor(private renderer: THREE.WebGLRenderer, private scene: THREE.Scene, private sun: SunLight) {
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.autoUpdate = false;
   }
 
+  /** Whether a skipped map is to be drawn now (ms): the view then draws a frame though nothing changed. */
+  due(now: number) { return this.stale && now - this.last >= EVERY_MS; }
+
   /** The map for this camera, at a height over the ground in m. A plain render: three.js draws the map only inside one; on the
    * pass's layer the camera sees the sun and no mesh, so no colour is drawn. */
-  draw(camera: THREE.Camera, height: number) {
-    if (!this.sun.intensity) return;
+  draw(camera: THREE.Camera, height: number, now = performance.now()) {
+    this.stale = !!this.sun.intensity && now - this.last < EVERY_MS;
+    if (!this.sun.intensity || this.stale) return;
+    this.last = now;
     this.sun.shadow.camera.far = shadowRange(height);
     const seen = camera.layers.mask;
     camera.layers.set(PASS_LAYER);

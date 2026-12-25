@@ -26,7 +26,6 @@ import tempfile
 import threading
 import time
 import traceback
-import webbrowser
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -41,7 +40,7 @@ import generator  # noqa: E402
 import numpy as np  # noqa: E402
 import plancache  # noqa: E402  (the engine's: generator put it on the path)
 
-from app import (acplugin, ailanejobs, builtroad, csp, debugapp, feedback, mapcache, materiallibrary, objectlibrary, modeldata, mytracks, railbridges, roadbend, roadnet, roadregion, roadseparation, settings, sidewalkcuts, system, trackband, trackcode, trackcopy, trackedits, trackheights, trackkerbs, tracknative, trackstitch, tracksource, tracksurfaces,  # noqa: E402
+from app import (window, acplugin, ailanejobs, builtroad, csp, debugapp, feedback, mapcache, materiallibrary, objectlibrary, modeldata, mytracks, railbridges, roadbend, roadnet, roadregion, roadseparation, settings, sidewalkcuts, system, trackband, trackcode, trackcopy, trackedits, trackheights, trackkerbs, tracknative, trackstitch, tracksource, tracksurfaces,  # noqa: E402
                  trackdetail, trackinspect, trackpaint, trackview, updater, version, weather)
 from app.paths import ROOT, SRC  # noqa: E402
 from track import songpresets  # noqa: E402
@@ -2739,7 +2738,7 @@ if __name__ == "__main__":
         pass
     print(f"Map2Lap: http://localhost:{PORT}  (stop with Ctrl+C)", flush=True)
     if "--no-browser" not in os.sys.argv:
-        webbrowser.open(f"http://localhost:{PORT}")
+        window.show(f"http://localhost:{PORT}")
     try:
         srv.serve_forever()
     finally:

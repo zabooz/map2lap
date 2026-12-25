@@ -77,7 +77,7 @@ test("many repeated model parts draw in spatial instance batches while logical r
   expect(batch.count).toBe(200); expect(draw.instance("0")).toBeDefined();
   const hidden = new THREE.Matrix4(); draw.visible("0", false); draw.flush(); batch.getMatrixAt(0, hidden);
   expect(new THREE.Vector3().setFromMatrixScale(hidden).length()).toBe(0); expect(batch.count).toBe(200);
-  draw.transforms({"1": new THREE.Matrix4().makeTranslation(1000, 0, 0).toArray()}); draw.flush();
+  draw.transforms({"1": new THREE.Matrix4().makeTranslation(5000, 0, 0).toArray()}); draw.flush();
   expect(scene.children.filter(m => m instanceof THREE.InstancedMesh)).toHaveLength(2);
   draw.dispose(); expect(scene.children).toHaveLength(0);
 });
@@ -86,7 +86,7 @@ test("a moved or hidden model rebuilds only the batches it leaves or joins", asy
   const source = new THREE.Group(); source.add(new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial()));
   const scene = new THREE.Scene(), draw = new ModelDraw(scene, async () => source);
   const at = (x: number) => new THREE.Matrix4().makeTranslation(x, 0, 0).toArray();
-  await draw.sync([{id: "a", asset: "tree"}, {id: "b", asset: "tree"}, {id: "c", asset: "tree"}], {tree: {url: "tree"}}, {a: at(0), b: at(1), c: at(600)});
+  await draw.sync([{id: "a", asset: "tree"}, {id: "b", asset: "tree"}, {id: "c", asset: "tree"}], {tree: {url: "tree"}}, {a: at(0), b: at(1), c: at(3000)});
   const batches = () => scene.children.filter(m => m instanceof THREE.InstancedMesh) as THREE.InstancedMesh[];
   const far = batches().find(b => b.count === 1)!, version = far.instanceMatrix.version;
   draw.nudge("a", [0, 0, 0], new THREE.Matrix4().makeTranslation(2, 0, 0)); draw.flush();
@@ -388,5 +388,15 @@ test("selection warms only the chosen library instance's opaque and blended part
   draw.setTint(new Set()); draw.flush();
   opaque.getColorAt(1, colour); expect(colour.equals(new THREE.Color(1, 1, 1))).toBe(true);
   expect(glass.parent).toBeNull();
+  draw.dispose();
+});
+
+test("copies of a model a few streets apart share one draw call", async () => {
+  // Cells cull what is far off screen. Small ones cost a draw call per model part and cell: a town had 7,000 batches.
+  const source = new THREE.Group(); source.add(new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshStandardMaterial()));
+  const scene = new THREE.Scene(), draw = new ModelDraw(scene, async () => source);
+  await draw.sync([{id: "a", asset: "house"}, {id: "b", asset: "house"}], {house: {url: "house"}},
+    {a: new THREE.Matrix4().makeTranslation(10, 0, 10).toArray(), b: new THREE.Matrix4().makeTranslation(900, 0, 900).toArray()});
+  expect(scene.children.filter(m => m instanceof THREE.InstancedMesh).map(m => (m as THREE.InstancedMesh).count)).toEqual([2]);
   draw.dispose();
 });
