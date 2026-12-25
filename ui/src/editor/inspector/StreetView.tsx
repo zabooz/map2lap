@@ -26,7 +26,7 @@ export function StreetView({at, seen, onSeen, onMoved}: {at: () => Spot | null; 
     const box = e.currentTarget.parentElement!.parentElement!.getBoundingClientRect();
     setSize({width: Math.max(SMALLEST.width, e.clientX - box.left + 10), height: Math.max(SMALLEST.height, box.bottom - e.clientY + 10)});
   };
-  if (!seen) return <button type="button" className={styles.open} onClick={show}>Street View</button>;
+  if (!seen) return <button type="button" className={styles.open} data-view-overlay onClick={show}>Street View</button>;
   return <aside className={styles.panel} style={size} aria-label="Street View">
     <div className={styles.bar}>
       <button type="button" onClick={show}>Look here</button>
