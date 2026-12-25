@@ -42,6 +42,8 @@ import type {LibraryModel} from "../library/ModelLibrary";
 import {modelLight} from "./modelLighting";
 import {NightSky} from "./nightSky";
 import {SKY_BOX, SongSky} from "./songSky";
+import {compassHeading} from "../inspector/streetViewUrl";
+import {carReference} from "./carReference";
 import {SunShadows, sunLight, takeShadows} from "./sunShadows";
 import {LampCones, NightGlow, isLampGlass, lampsOn} from "./nightGlow";
 import {lightAt, moonDirection, MOON_COLOUR, sunDirection, sunHeight, trackPlace} from "./sun";
@@ -54,7 +56,7 @@ import {PlacementGhost} from "./ghost";
 import {ObjectMover} from "./mover";
 import {Pointing} from "./pointing";
 import {Selection, ROAD} from "./selection";
-import {COPIES, fits, nearestLast, objectIndex, routeMetre} from "./inspect";
+import {COPIES, fits, latLonOf, nearestLast, objectIndex, routeMetre} from "./inspect";
 import {DEFAULT_WEATHER, effectiveSeason, weatherAppearance, type WeatherOptions} from "./weather";
 import {WeatherPreview} from "./weatherPreview";
 import {LoadingDraw} from "./loadingDraw";
@@ -1357,6 +1359,30 @@ export class TrackView {
   home() { this.navigation.home(); }
   get songProfile() { return this.data?.song; }
   seekRide(metre: number) { this.navigation.seekRide(metre); }
+  /** The ground point in the middle of the view (else under the camera) and the camera's compass heading; null when the
+      track has no place on earth. */
+  lookedAt() {
+    if (!this.data?.anchor) return null;
+    const forward = this.camera.getWorldDirection(new THREE.Vector3());
+    const {x, y, z} = this.groundAlong(this.camera.position, forward)?.point ?? this.camera.position;
+    return {latLon: latLonOf(this.data.anchor, x, y, z), heading: compassHeading(forward.x, forward.z)};
+  }
+
+  private car: THREE.Group | null = null;
+  /** A car of real size on the ground the camera looks at (on), or none. Whether it stands now. */
+  standCar(on: boolean) {
+    if (this.car) {
+      this.scene.remove(this.car);
+      this.car.traverse(o => { if (o instanceof THREE.Mesh) { o.geometry.dispose(); o.material.dispose(); } });
+      this.car = null;
+    }
+    const forward = this.camera.getWorldDirection(new THREE.Vector3());
+    const hit = on ? this.groundAlong(this.camera.position, forward) : undefined;
+    if (hit) this.scene.add(this.car = carReference(hit.point, compassHeading(forward.x, forward.z)));
+    this.dirty = true;
+    return !!this.car;
+  }
+
   updateFreePosition() { if (!this.navigation.ride) this.navigation.tellRideMetre(); }
   setRide(speed: number, height: number) { this.navigation.setRide(speed, height); }
   setRideWatch(onMoving: (moving: boolean) => void, onMetre: (metre: number | null) => void) { this.navigation.setRideWatch(onMoving, onMetre); }
@@ -1588,6 +1614,7 @@ export class TrackView {
   }
 
   private clear() {
+    this.standCar(false);
     this.kerbHighlight.clear();
     this.meshPreparer?.dispose();
     this.meshPreparer = undefined;

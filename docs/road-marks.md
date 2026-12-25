@@ -28,6 +28,10 @@ What the user marks along the route on New track, built into the track.
 - **Room.** A move ends before the place as near to another part of the route (a hairpin's other leg, the middle of a
   tight turn), and a widening is as much smaller as that room asks for.
 
+- **Stages** (`kind: "layout"` with a name, a start and a finish) are finished after the track from its own tile parts (same road,
+  rails and trees) with their own route, gates and AI line, and moved in as AC layouts (`track/layouts.py`: `models_stage<n>.ini`, `stage<n>/`, `ui/stage<n>/`).
+  A finish before the start runs the road the other way. A stage that fails is left out,
+  with its reason in the log. The Editor changes the track, not its stages.
 - **The Editor's Guard rail tool** places one railing model along clicked points (`editorrailings.drawn`).
 
-Limits: the warp is not tried in AC; parked cars stay where they were; guard rails skip bridges and tunnels.
+Limits: the stages and the warp are not tried in AC; parked cars stay where they were; guard rails skip bridges and tunnels.

@@ -67,6 +67,17 @@ class RecipeTest(unittest.TestCase):
             mytracks.save(str(self.track), {"title": "new"})
         self.assertEqual(mytracks.load(str(self.track)), {"title": "new"})
 
+    def test_tidy_removes_what_a_killed_stage_left(self):
+        import server
+        with tempfile.TemporaryDirectory() as temp:
+            left = [Path(temp, "ac/content/tracks/road__stage1_tmp"), Path(temp, "out/tracks/road__stage2_tmp")]
+            kept = [Path(temp, "ac/content/tracks/road__stage1_tmpx"), Path(temp, "out/tracks/road2__stage1_tmp")]
+            for folder in left + kept:
+                folder.mkdir(parents=True)
+            with mock.patch.object(server, "ROOT", temp), mock.patch.object(server.settings, "ac_path", return_value=str(Path(temp, "ac"))):
+                server._tidy_stages("road")
+            self.assertEqual([f.exists() for f in left + kept], [False, False, True, True])
+
     def test_tidy_deletes_nothing_while_a_recipe_cannot_be_read(self):
         source = Path(tracksource.root()) / "t_1"
         source.mkdir(parents=True)

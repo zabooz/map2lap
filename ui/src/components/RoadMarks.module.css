@@ -1,0 +1,10 @@
+.row { display: flex; gap: 6px; align-items: center; justify-content: space-between; font-size: 13px; }
+.row > button:not(.x) { flex: 1; }
+.row > button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.row input { flex: 1; min-width: 0; }
+.x { flex: none; width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 7px; background: var(--raised);
+     color: var(--muted); cursor: pointer; }
+.list { font-size: 13px; }
+.list summary { cursor: pointer; margin-bottom: 6px; }
+.list > div { margin-top: 4px; }
+.undo { padding: 0; border: 0; background: none; color: var(--accent); font-size: 12px; cursor: pointer; }

@@ -10,3 +10,9 @@
 .car span { color: #fff; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .player { background: var(--map-route); }
 .ai { background: #5d6670; }
+.markEnd { background: #fff; border: 3px solid #c0392b; border-radius: 50%; cursor: grab; }
+.stageStart.stageStart, .stageFinish.stageFinish { border: 2px solid #fff; border-radius: 5px; color: #fff; font: 700 11px/14px sans-serif;
+  text-align: center; background: #26a654; box-shadow: 0 1px 4px #0006; }
+.stageFinish.stageFinish { background: #e0243a; }
+.railTag.railTag { border: 1px solid #c0392b; border-radius: 9px; background: #fff; color: #7a1f16; font: 700 11px/16px sans-serif; text-align: center;
+  white-space: nowrap; box-shadow: 0 1px 4px #0005; }

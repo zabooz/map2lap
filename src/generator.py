@@ -24,6 +24,7 @@ from pathlib import Path
 import numpy as np
 
 from track import build_tiles     # (first: sets the asphalt mesh switches and the server path)
+from track import layouts  # noqa: E402
 from app import buildoptions, circuitlap, debugapp, mapcache, mytracks, raceway, settings, system, trackcode, version
 from app.paths import ROOT
 from scenery import dryness, farview, gates
@@ -855,6 +856,7 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
                 f.write(f"anchor {lat0:.8f} {lon0:.8f}\n" + "".join(f"{e_:.2f} {-n_:.2f}\n" for e_, n_ in xy))
         if settings.load()["debug_app"]:        # (Settings; again on every build: the app of this release)
             debugapp.sync(make_track_folder.AC, True)
+        layouts.remove(root)
         model = os.path.join(root, name + ".kn5")
         dnfparking.remove(model)
         route_race.remove_generated_files(model)
@@ -918,6 +920,8 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
         ai_line = bool(fastlane.regenerate(kn5_path, circuit=circuit, log=log, previous=previous_lane))
     if not area:
         dnfparking.install(Path(kn5_path))
+    if not area and not circuit:
+        _build_stages(anc, name, title, work, parts, root, clean, log, progress)
     progress("clean", 0, 0)
     if cache_gb is not None:
         mapcache.trim(cache_gb, log=log)
@@ -929,6 +933,54 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
             "area_m": list(size) if area else None, "kn5_bytes": os.path.getsize(kn5_path),
             "objects": n_obj, "verts": n_verts, "tris": tris, "seconds": took,
             **({"kind": "circuit"} if circuit else {}), **({"ai_line": ai_line} if ai_line is not None else {})}
+
+
+def _build_stages(anc, name, title, work, parts, root, clean, log, progress):
+    """The stages marked on the route (usermarks "layout"), each finished from the track's own tile parts with its route
+    along the track's line, and added to the track as a layout (track/layouts). A stage that can't be made is left out,
+    with its reason in the log."""
+    stages = [m for m in anc.get("marks", []) if m["kind"] == "layout"]
+    if not stages:
+        return
+    frame = geodesy.EnuFrame(anc["lat"], anc["lon"])
+    line = np.asarray((anc.get("timing") or {}).get("approach", []) + anc["route"], float)
+    arc = np.r_[0.0, np.linalg.norm(np.diff(line, axis=0), axis=1).cumsum()]
+
+    def along(point):
+        e, n, _ = frame.geodetic_to_enu(np.array([point[0]]), np.array([point[1]]), np.zeros(1))
+        a, d = line[:-1], np.diff(line, axis=0)
+        t = np.clip(((np.r_[e, n] - a) * d).sum(1) / np.maximum((d * d).sum(1), 1e-12), 0.0, 1.0)
+        i = int(np.argmin(np.linalg.norm(a + t[:, None] * d - np.r_[e, n], axis=1)))
+        return float(arc[i] + t[i] * (arc[i + 1] - arc[i]))
+    for number, mark in enumerate(stages, 1):
+        temporary = slug(f"{name}__stage{number}_tmp")
+        stage_work = os.path.join(os.path.dirname(work), temporary)
+        log(f"Stage {number} of {len(stages)}: {mark['name']} ...")
+        try:
+            stage = layouts.cut(line, along(mark["start"]), along(mark["end"]))
+            xy, end = stage["xy"], stage["end"]
+            la, lo, _ = frame.enu_to_geodetic(*xy[:end + 1].T, np.zeros(end + 1))
+            pts = np.column_stack((la, lo)).tolist()
+            head = resample(xy, 5.0)
+            direction = head[min(6, len(head) - 1)] - head[0]
+            shutil.rmtree(stage_work, ignore_errors=True)
+            shutil.copytree(work, stage_work)
+            record = {**anc, "title": f"{title} - {mark['name']}", "points": [pts[0], pts[-1]], "line": pts,
+                      "route": xy.round(2).tolist(), "length_m": stage["finish_m"],
+                      "marks": [m for m in anc["marks"] if m["kind"] != "layout"],
+                      "start": {"x": float(xy[0, 0]), "y": float(xy[0, 1]), "heading": math.atan2(direction[1], direction[0])},
+                      "timing": {"start_m": 0.0, "finish_m": stage["finish_m"], "approach": stage["approach"].round(2).tolist()}}
+            with open(os.path.join(stage_work, "tiles", "anchor.json"), "w", encoding="utf-8") as f:
+                json.dump(record, f)
+            _finish(temporary, record["title"], stage_work, record, np.asarray(record["route"]), pts,
+                    [os.path.join(stage_work, os.path.relpath(p, work)) for p in parts], (None, None, None),
+                    time.perf_counter(), log, progress, False, None)
+            layouts.add(root, os.path.join(os.path.dirname(root), temporary), number, title, mark["name"])
+        except Exception as error:      # (the track itself is installed: a stage never takes it back)
+            log(f"Stage {mark['name']} left out: {error}")
+            shutil.rmtree(os.path.join(os.path.dirname(root), temporary), ignore_errors=True)
+        finally:
+            shutil.rmtree(stage_work, ignore_errors=True)
 
 
 def main():

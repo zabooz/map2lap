@@ -211,6 +211,7 @@ def tidy(name, clean, started, say=log, pid=None):
     work = os.path.join(ROOT, "out", "tracks", name)
     if clean and os.path.isdir(work):
         generator.clean_up(work, say)
+    _tidy_stages(name)
     if pid:
         plancache.drop_runs(os.path.join(ROOT, "cache"), pid)
     root = os.path.join(settings.ac_path(), "content", "tracks", name)
@@ -226,6 +227,17 @@ def tidy(name, clean, started, say=log, pid=None):
     if os.path.isdir(root) and touched and not done:
         shutil.rmtree(root, ignore_errors=True)
         say("Incomplete track removed from AC")
+
+
+def _tidy_stages(name):
+    """The folders a build's stage left when it was killed (generator._build_stages): in AC and among the work folders."""
+    own = re.compile(re.escape(name) + r"__stage\d+_tmp")
+    for folder, ours in ((os.path.join(ROOT, "out", "tracks"), lambda _root: True),
+                         (os.path.join(settings.ac_path(), "content", "tracks"), _ours)):
+        for entry in os.listdir(folder) if os.path.isdir(folder) else ():
+            root = os.path.join(folder, entry)
+            if own.fullmatch(entry) and ours(root):
+                shutil.rmtree(root, ignore_errors=True)
 
 
 def _tidy_failed(name, clean, started, pid=None):

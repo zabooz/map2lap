@@ -6,6 +6,7 @@ recipe ("edits": source, ids, sorts, height changes, placements, the kn5 written
 can come back. No build from the map replaces such a track (generator, server); a copy built from its route has none of this.
 """
 import contextlib
+import glob
 import os
 import shutil
 import threading
@@ -82,15 +83,18 @@ def _copy_folder(source, target, skip):
 
 def _ui_title(root, title):
     """The new title for Content Manager and AC's own list."""
-    path = os.path.join(root, "ui", "ui_track.json")
-    try:
-        with open(path, encoding="utf-8") as f:
-            ui = trackedits.json.load(f)
-    except (OSError, ValueError):
-        return
-    ui["name"] = title
-    with open(path, "w", encoding="utf-8") as f:
-        trackedits.json.dump(ui, f, ensure_ascii=False, indent=2)
+    # (and each stage's, "<title> - <stage>": track/layouts)
+    for path in (os.path.join(root, "ui", "ui_track.json"), *glob.glob(os.path.join(root, "ui", "stage*", "ui_track.json"))):
+        try:
+            with open(path, encoding="utf-8") as f:
+                ui = trackedits.json.load(f)
+        except (OSError, ValueError):
+            continue
+        stage = os.path.basename(os.path.dirname(path)) != "ui"
+        label = str(ui.get("name", "")).rpartition(" - ")[2]
+        ui["name"] = f"{title} - {label}" if stage and label else title
+        with open(path, "w", encoding="utf-8") as f:
+            trackedits.json.dump(ui, f, ensure_ascii=False, indent=2)
 
 
 def busy():
@@ -248,7 +252,8 @@ def _written(ac, name, edits, own, source, objects, trees, copy_to, title):
         extra += trackdetail.binding_size(ac, name, path, textures.values(), source_scan)
     except (ValueError, OSError) as error:
         raise Refused(str(error)) from error
-    _check_room(os.path.dirname(folder), os.path.getsize(path), not (source or tracksource.exists(tracksource.id_of(name, own))), extra)
+    stages = sum(map(os.path.getsize, glob.glob(os.path.join(folder, "*_stage*.kn5"))))     # (copied as they are)
+    _check_room(os.path.dirname(folder), os.path.getsize(path), not (source or tracksource.exists(tracksource.id_of(name, own))), extra + (stages if copy_to else 0))
     try:                            # (before a source is made: refused, nothing is left behind)
         change = trackplace.changed(path, scan, objects, edits["heights"], edits["placed"])
         from track import groundnormals
