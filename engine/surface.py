@@ -245,7 +245,8 @@ ROAD_EDGE_M = 1.0    # m past a carriageway's edge its material reaches: a squar
                      # on dirt; the grain beyond lies under the edge decal, roads.EDGE_DECAL)
 
 
-def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, extra=(), left_hand=False):
+def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, extra=(), left_hand=False,
+                sidewalk_marks=()):
     """idx (material per sample, [row, col], as classify gives it) with the roads of feats_list (the
     "roads" Features of the cells around) drawn in at their width: ROAD_MATERIAL by surface kind.
     lat / lon: the samples' positions; square: m between samples; urban_fn: as roads.road_specs (the
@@ -279,6 +280,9 @@ def paint_roads(idx, lat, lon, feats_list, square, urban_fn=None, widths=None, e
             dst[1].append(np.full(len(c) - 1, half / square))
 
     def line(x, y, spec, aisle):
+        if sidewalk_marks:          # (the user's: no paved apron beside a route marked to have no sidewalk)
+            import usermarks
+            spec = usermarks.painted_spec(spec, x, y, sidewalk_marks)
         width, kind = spec.width, roadsmod.surface_material_kind(spec)
         if aisle:
             width += 2 * AISLE_STALLS_M         # the stalls either side (parking.aisle_spots): no grass under cars

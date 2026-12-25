@@ -740,7 +740,18 @@ def mapped_road_features(paths, log):
             except (AttributeError, KeyError, OverflowError, TypeError, ValueError) as error:
                 log(f"Skipping junction feature {index} in {os.path.basename(path)}: {error}")
                 continue
-            yield from ((geometry, width, feature) for geometry in geometries if len(geometry) >= 2)
+            for n, geometry in enumerate(geometries):
+                if len(geometry) < 2:
+                    continue
+                along = feature.get("widths")           # (marked road widths: per point of each line, widthwarp)
+                if not along or len(along[n]) != len(geometry):
+                    yield geometry, width, feature
+                    continue
+                steps = np.rint(np.asarray(along[n], float) * 2) / 2
+                # one piece per width: a piece ends on the point the next one starts with
+                cuts = np.r_[0, np.flatnonzero(np.diff(steps[:-1])) + 1, len(steps) - 1]
+                for a, b in zip(cuts[:-1], cuts[1:]):
+                    yield geometry[a:b + 1], float(steps[a]), feature
 
 
 def _junction_geometry(roads):

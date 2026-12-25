@@ -101,9 +101,12 @@ class TileList:
         self.parked = []
         self.treefx = []                    # (TreeFX placements: no triangles, numbered over the track by collect_treefx)
         self.spans, self.poles = {}, {}     # (a span's two ends, a pole's place: linked says which belongs to which)
+        self.warp = None                    # (the marked road widths, widthwarp.Warp: objects stand where meshes went)
 
     def new(self, kind, x, y, z, parent=-1, sort=None, details=None):
         """A new object at (x east, y north, z up); its number. sort: its finest name, if finer than its kind."""
+        if self.warp is not None:
+            x, y = self.warp.apply(np.array([[x, y]], np.float64))[0]
         self.kinds.append(kind)
         self.sorts.append(sort or kind)
         self.at.append([round(float(x), 3), round(float(z), 3), round(float(-y), 3)])

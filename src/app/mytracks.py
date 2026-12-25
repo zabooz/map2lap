@@ -118,7 +118,8 @@ def _from_work(track_dir):
     kn5 = os.path.join(track_dir, name + ".kn5")
     info = {"title": ui.get("name") or name, "points": anc["points"] or [], "width": None if area else anc.get("width"),
             "area": area, "length_m": anc.get("length_m", 0.0), "area_m": area_m, "tiles": len(anc["tiles"]),
-            "built": os.path.getmtime(kn5) if os.path.exists(kn5) else None, "line": line, **buildoptions.checked(anc)}
+            "built": os.path.getmtime(kn5) if os.path.exists(kn5) else None, "line": line, **buildoptions.checked(anc),
+            **({"marks": anc["marks"]} if anc.get("marks") else {})}
     if _kind(anc) == "circuit":
         info.update(kind="circuit", route_end=len(anc["route"]) - 1, timing=circuit_timing(anc.get("timing")))
     return info
@@ -165,7 +166,8 @@ def _same(info):
     kind = _kind(info)
     if kind == "area":
         return ("area", *options) + tuple(round(float(v), 5) for v in info["area"])
-    return (kind, *options, round(float(info.get("width") or 0), 1)) + tuple(
+    marks = json.dumps(info.get("marks") or [], sort_keys=True)     # (other guard rails: another track)
+    return (kind, *options, round(float(info.get("width") or 0), 1), marks) + tuple(
         (round(a, 5), round(b, 5)) for a, b in info["points"])
 
 

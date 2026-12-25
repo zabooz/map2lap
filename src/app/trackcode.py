@@ -14,7 +14,10 @@ import json
 import zlib
 
 from app import buildoptions
-from app.buildoptions import terrain_cell
+from app.paths import include_engine
+
+include_engine()
+import usermarks  # noqa: E402
 
 PREFIX = "M2L1-"
 GRID_PREFIX = "M2L2-"       # older apps must refuse new build choices rather than silently ignoring them
@@ -22,6 +25,7 @@ HD_PREFIX = "M2L3-"          # source ground textures require HD-aware apps
 STITCH_PREFIX = "M2L4-"      # Auto-Stitch requires apps that build it (all of them HD-aware)
 AI_PREFIX = "M2L5-"          # older apps would generate the AI line during the build
 SIDEWALK_PREFIX = "M2L6-"
+MARKS_PREFIX = "M2L7-"         # older apps would drop marked guard rails or another asphalt
 DIGITS = 6                  # decimals of a coordinate (11 cm)
 MAX_CHARS = 20000           # a pasted code longer than this is no code
 MAX_BYTES = 1 << 20         # ... or one that inflates to more (200 points and 200 marks are some tens of kB)
@@ -46,6 +50,8 @@ def encode(info):
         d["c"] = False
     if options["tree_spacing_m"]:
         d["s"] = options["tree_spacing_m"]
+    if options["asphalt"] != "standard":
+        d["r"] = options["asphalt"]
     if options["ground_quality"] == "hd":
         d["q"] = "hd"
     if options["auto_stitch"]:
@@ -59,8 +65,10 @@ def encode(info):
         d["w"] = round(float(info.get("width") or 0), 1)
         if info.get("kind") == "circuit":
             d["k"] = "circuit"
+        if info.get("marks"):
+            d["m"] = info["marks"]
     raw = json.dumps(d, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    prefix = (SIDEWALK_PREFIX if not options["infer_sidewalks"] else
+    prefix = (MARKS_PREFIX if "m" in d or "r" in d else SIDEWALK_PREFIX if not options["infer_sidewalks"] else
               AI_PREFIX if not options["generate_ai_line"] else STITCH_PREFIX if options["auto_stitch"] else HD_PREFIX if options["ground_quality"] == "hd"
               else GRID_PREFIX if options != buildoptions.DEFAULTS else PREFIX)
     return prefix + base64.urlsafe_b64encode(zlib.compress(raw, 9)).decode("ascii").rstrip("=")
@@ -69,7 +77,7 @@ def encode(info):
 def decode(code):
     """The track version, title and build settings of a code, with kind for points codes. BadCode if invalid. Pure."""
     code = "".join(str(code or "").split())        # (pasted with line breaks or spaces)
-    prefix = next((p for p in (PREFIX, GRID_PREFIX, HD_PREFIX, STITCH_PREFIX, AI_PREFIX, SIDEWALK_PREFIX) if code.startswith(p)), None)
+    prefix = next((p for p in (PREFIX, GRID_PREFIX, HD_PREFIX, STITCH_PREFIX, AI_PREFIX, SIDEWALK_PREFIX, MARKS_PREFIX) if code.startswith(p)), None)
     if prefix is None or len(code) > MAX_CHARS:
         raise BadCode("not a Map2Lap track code")
     body = code[len(prefix):]
@@ -85,7 +93,7 @@ def decode(code):
             raise ValueError("kind")
         out = {"track_version": d.get("v"), "title": str(d.get("t") or ""),
                **buildoptions.checked({"infer_sidewalks": d.get("f", True), "terrain_cell_m": d.get("g", 2), "parked_cars": d.get("c", True),
-                                       "tree_spacing_m": d.get("s", 0), "ground_quality": d.get("q", "sd"),
+                                       "tree_spacing_m": d.get("s", 0), "ground_quality": d.get("q", "sd"), "asphalt": d.get("r", "standard"),
                                        "auto_stitch": d.get("j", False), "generate_ai_line": d.get("i", True),
                                        "area": d.get("a")})}
         if "a" in d:
@@ -102,6 +110,8 @@ def decode(code):
                 raise ValueError("width")
             out["points"], out["width"] = pts, width
             out["kind"] = d.get("k", "route")
+            if d.get("m"):
+                out["marks"] = usermarks.checked(d["m"])
         return out
     except (ValueError, TypeError, KeyError, OverflowError, RecursionError, zlib.error) as e:
         raise BadCode("the track code is damaged") from e
