@@ -1,6 +1,8 @@
 """app/window.py: the page in a window of its own, with a graphics card."""
 import sys
+import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
@@ -63,6 +65,40 @@ class Closing(unittest.TestCase):
         window.watch(pages, lambda: next(busy), lambda: ended.append(True), clock=lambda: float(next(ticks)), sleep=lambda s: None)
         self.assertEqual(ended, [True])
         self.assertIsNone(next(busy, None))             # (it asked until nothing was being written)
+
+
+class Second(unittest.TestCase):
+    def test_only_the_first_server_of_a_folder_is_alone_whatever_its_port(self):
+        with tempfile.TemporaryDirectory() as folder:
+            first, alone = window.hold(folder, 8801)
+            self.assertTrue(alone)
+            second, alone = window.hold(folder, 8800)
+            self.assertFalse(alone)
+            second.close()
+            first.close()
+            third, alone = window.hold(folder, 8800)    # (8801's file is left behind, no longer locked)
+            self.assertTrue(alone)
+            third.close()
+
+    def test_installs_and_hosting_keep_the_server_running(self):
+        import server
+        self.assertFalse(server._working())
+        with mock.patch.object(server.csp, "busy", return_value=True):
+            self.assertTrue(server._working())
+        with mock.patch.dict(server.official_state, state="downloading"):
+            self.assertTrue(server._working())
+        with mock.patch.object(server, "_feed_busy", return_value=True):
+            self.assertTrue(server._working())
+
+
+class NoWindow(unittest.TestCase):
+    def test_a_computer_that_slept_does_not_end_a_server_that_never_had_a_window(self):
+        times = iter([0.0, 3600.0] + [3600.0 + n for n in range(1, 30)])
+        window_pages, ended = window.Pages(), []
+        with self.assertRaises(StopIteration):
+            window.watch(window_pages, lambda: False, lambda: ended.append(True), clock=lambda: next(times), sleep=lambda s: None)
+        self.assertEqual(ended, [])
+        self.assertFalse(window_pages.gone())
 
 
 if __name__ == "__main__":

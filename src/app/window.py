@@ -56,13 +56,42 @@ def serve(make, port, wait_s=0.0):
                 raise
 
 
-def is_map2lap(port):
-    """Whether what listens on the port is a Map2Lap server (another one: its build and its Saves are not ours to tidy)."""
+def is_closing(port):
+    """Whether what listens on the port is a Map2Lap whose window is closed, so the port comes free in a moment."""
+    try:        # (no proxy: HTTP_PROXY would take even 127.0.0.1)
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"http://127.0.0.1:{port}/api/status", timeout=1) as answer:
+            return json.load(answer).get("closing") is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def hold(folder, port):
+    """(file, alone): this server's lock file in folder, kept open while it runs, and whether no other server of this
+    folder holds one (another one's build and Saves are not ours to tidy)."""
+    os.makedirs(folder, exist_ok=True)
+    own = os.path.join(folder, f"server-{port}.lock")
+    mine, alone = open(own, "a+b"), True
+    _locked(mine)
+    for name in os.listdir(folder):
+        path = os.path.join(folder, name)
+        if path != own and name.startswith("server-") and name.endswith(".lock"):
+            with open(path, "a+b") as other:
+                alone = _locked(other) and alone
+    return mine, alone
+
+
+def _locked(f):
+    """Lock f's first byte; False if another open file holds it. Closing f lets go."""
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=1) as answer:
-            status = json.load(answer)
-        return {"state", "log"} <= set(status)
-    except (OSError, ValueError, TypeError):
+        f.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
         return False
 
 
@@ -82,6 +111,15 @@ class Pages:
             if not self._open:
                 self._left = now
 
+    def gone(self):
+        """Whether there was a window and none is connected now."""
+        with self._lock:
+            return self._left is not None
+
+    def seen(self):
+        with self._lock:
+            return self._open > 0 or self._left is not None
+
     def abandoned(self, now):
         """Whether there was a window and none has been there for GRACE_S."""
         with self._lock:
@@ -94,7 +132,7 @@ def watch(pages, busy, end, clock=time.monotonic, sleep=time.sleep):
     while True:
         sleep(1.0)
         now = clock()
-        if now - last > GRACE_S:        # (the computer slept: the page gets its time to come back)
+        if now - last > GRACE_S and pages.seen():     # (the computer slept: the page gets its time to come back)
             pages.open(now)
             pages.close(now)
         last = now

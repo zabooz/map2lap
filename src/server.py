@@ -276,7 +276,8 @@ def _working():
     with lock:
         if job["state"] in ("running", "stopping") or running["clearing"]:
             return True
-    return trackcopy.busy() or ailanejobs.busy() or updater.state["state"] in ("downloading", "restarting")
+    return (trackcopy.busy() or ailanejobs.busy() or updater.state["state"] in ("downloading", "restarting")
+            or csp.busy() or official_state["state"] == "downloading" or _feed_busy())    # (a hosted lobby too)
 
 
 class _TooLarge(ValueError):
@@ -1768,7 +1769,7 @@ def _install(rel):
     updater.state["state"] = "restarting"
     time.sleep(2)                   # (the page's next poll sees "restarting")
     shutdown()
-    os._exit(updater.RESTART)
+    os._exit(0 if pages.gone() else updater.RESTART)     # (window closed: the next start installs it)
 
 
 def clear_cache():
@@ -2329,6 +2330,7 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             with lock:
                 st = dict(job)
             st["elapsed"] = ((st["ended"] or time.time()) - st["started"]) if st["started"] else None
+            st["closing"] = pages.gone()       # (a new start waits for this port)
             self._send(200, st)
         elif self.path == "/api/settings":
             self._send(200, settings_view())
@@ -2877,9 +2879,9 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
 if __name__ == "__main__":
     system.trust_windows_certificates()
     # (--no-browser: the start after an update, whose window waits on the usual port)
-    srv, taken = window.serve(lambda port: Server(("127.0.0.1", port), Handler), PORT,
-                              wait_s=10.0 if "--no-browser" in os.sys.argv else 0.0)
-    alone = not any(window.is_map2lap(port) for port in taken)
+    wait = "--no-browser" in os.sys.argv or window.is_closing(PORT)
+    srv, _ = window.serve(lambda port: Server(("127.0.0.1", port), Handler), PORT, wait_s=10.0 if wait else 0.0)
+    held, alone = window.hold(os.path.join(ROOT, "out"), srv.server_port)     # (held: locked while this runs)
     if alone:       # (another Map2Lap's build is running, not cut off)
         tidy_interrupted()
     _retire_route_layouts(settings.ac_path())
