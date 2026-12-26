@@ -1,0 +1,11 @@
+.row { display: flex; gap: 6px; align-items: center; }
+.row > button { flex: 1; }
+.x { flex: none; width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 7px; background: var(--raised); color: var(--muted); cursor: pointer; }
+.editor { display: flex; gap: 6px; align-items: center; font-size: 14px; }
+.editor b { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
+.editor > button:not(.x) { flex: 1; }
+.list .stretch { display: flex; gap: 8px; align-items: center; width: 100%; margin-top: 2px; padding: 3px 6px; border: 1px solid transparent;
+  border-radius: 6px; background: none; color: var(--text); font-size: 13px; cursor: pointer; text-align: left; }
+.list .stretch[aria-pressed="true"] { border-color: var(--accent); }
+.list { max-height: 220px; overflow-y: auto; }
+.dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }

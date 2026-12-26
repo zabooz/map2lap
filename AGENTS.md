@@ -13,6 +13,7 @@ Read only the references needed for the task; the topic guides link to their imp
 - Before writing a probe, consult the [tool catalogue](tools/README.md); each tool has `--help`.
 - Frontend changes: [ui/AGENTS.md](ui/AGENTS.md). Editor data flow, saving and topic index: [docs/editor.md](docs/editor.md).
 - Physics, materials or kn5 writing: [docs/ac-rules.md](docs/ac-rules.md). Song tracks: [docs/music.md](docs/music.md).
+- Guard rails and road widths marked on New track: [docs/road-marks.md](docs/road-marks.md).
 - Buildings: [docs/buildings.md](docs/buildings.md). The native AC plugin: [docs/ac-plugins.md](docs/ac-plugins.md).
 - Reports or marks from AC: [docs/ac-reports.md](docs/ac-reports.md).
 - Rust: [docs/rust.md](docs/rust.md). Releases or Linux: [docs/release.md](docs/release.md).

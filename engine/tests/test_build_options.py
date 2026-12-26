@@ -127,7 +127,8 @@ class BuildGridTest(unittest.TestCase):
         with mock.patch.object(server.threading, "Thread") as thread:
             status, _ = server.start_build("stitch", "Stitch", [(46, 14), (47, 15)], 100, None, auto_stitch=True)
         self.assertEqual(status, 200)
-        self.assertEqual(thread.call_args.kwargs["kwargs"], {"auto_stitch": True, "generate_ai_line": True, "infer_sidewalks": True})
+        self.assertEqual(thread.call_args.kwargs["kwargs"], {"auto_stitch": True, "generate_ai_line": True, "infer_sidewalks": True,
+                                                               "asphalt": "standard"})
         with mock.patch.object(server.threading, "Thread") as thread:
             self.assertEqual(server.start_build("stitch", "Stitch", [(46, 14), (47, 15)], 100, None, auto_stitch=1)[0], 400)
             thread.assert_not_called()
@@ -154,7 +155,7 @@ class BuildGridTest(unittest.TestCase):
         self.assertIsNone(server.job["progress"])
         self.assertEqual(server.job["plan"], {"title": "Grid", "phases": server.generator.AREA_PHASES,
                          "options": {"terrain_cell_m": 1, "ground_quality": "hd", "tree_spacing_m": 0,
-                                     "auto_stitch": False, "parked_cars": True, "generate_ai_line": True, "infer_sidewalks": True}})
+                                     "auto_stitch": False, "parked_cars": True, "generate_ai_line": True, "infer_sidewalks": True, "asphalt": "standard"}})
 
     def test_car_and_tree_options_are_captured_per_build_and_shared_in_codes(self):
         with mock.patch.object(server.threading, "Thread") as thread:

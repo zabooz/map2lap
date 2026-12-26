@@ -381,7 +381,8 @@ def build(frame, aid, tx, ty, g, dem, zoom, depth, md, tex_src, gc_dir, out_tex,
         if feats:
             opened = blockworker._open_tunnels(g, keep)
             idx = surfacemod.paint_roads(idx, keep["lat"], keep["lon"], feats, CELL, s.surface.urban, s.widths,
-                                         opened, left_hand=left_hand)
+                                         opened, left_hand=left_hand,
+                                         sidewalk_marks=getattr(s.surface, "sidewalk_marks", ()))
         if hasattr(s.surface, "lots"):
             idx = surfacemod.paint_lots(idx, keep["lat"], keep["lon"], s.surface.lots(keep["lat"], keep["lon"]))
         if getattr(s.surface, "gas_pads", False):          # gas station forecourts (make_obj._init_scenery)

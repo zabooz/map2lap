@@ -3,6 +3,12 @@ import {fmtLatLon, shortName} from "../format";
 import {type MapMove, type NewTrack, type Point} from "../hooks/useNewTrack";
 import type {Mode, Place} from "../types";
 import {CodeField} from "./CodeField";
+import {RoadMarks} from "./RoadMarks";
+import {Section} from "./Section";
+import {Sidewalks} from "./Sidewalks";
+import {Stages} from "./Stages";
+import {Projects} from "./Projects";
+import {Widths} from "./Widths";
 import styles from "./NewTrackPane.module.css";
 import {SearchField} from "./SearchField";
 import {Seg} from "./Seg";
@@ -10,12 +16,13 @@ import {Seg} from "./Seg";
 const MODES: readonly (readonly [Mode, string])[] = [["route", "Route"], ["circuit", "Circuit"], ["area", "Area"]];
 
 /** One pin field of a route or circuit. */
-function StopRow({index, last, point, onPick, onRemove, label, circuit}: {
+function StopRow({index, last, point, onPick, onRemove, onMove, label, circuit}: {
   index: number;
   last: number;
   point: Point | null;
   onPick: (p: Place) => void;
   onRemove?: () => void;
+  onMove?: (from: number) => void;
   label?: string;
   circuit: boolean;
 }) {
@@ -24,7 +31,14 @@ function StopRow({index, last, point, onPick, onRemove, label, circuit}: {
   const tag = label ? "+" : kind ? kind[0] : circuit ? index + 1 : index;
   const style = label ? "" : kind === "Start" ? styles.start : kind === "Finish" ? styles.finish : "";
   return (
-    <div className={styles.stop}>
+    <div className={styles.stop} onDragOver={onMove && (e => e.preventDefault())}
+         onDrop={onMove && (e => {
+           e.preventDefault();
+           const from = e.dataTransfer.getData("text/x-pin");
+           if (from) onMove(Number(from));
+         })}>
+      {onMove && <span className={styles.grip} draggable title="Drag to reorder" aria-label="Drag to reorder"
+                       onDragStart={e => { e.dataTransfer.setData("text/x-pin", String(index)); e.dataTransfer.effectAllowed = "move"; }}>☰</span>}
       <span className={`${styles.tag} ${style}`} title={what}>{tag}</span>
       <SearchField value={point ? point.label || fmtLatLon(point.lat, point.lon) : ""} ariaLabel={what}
                    placeholder={circuit && label ? "Next pin: search or click the map" : `${what}: search a place or click the map`} onPick={onPick} />
@@ -48,12 +62,11 @@ function Stops({track, disabled}: {track: NewTrack; disabled: boolean}) {
 
   return (
     <div className="field">
-      <div className="label-row"><span>{circuit ? "Circuit" : "Route"}</span></div>
       <div className={styles.stopList}>
         <div className={styles.stops} ref={box}>
           {points.map((p, i) => (
             <StopRow key={p.id} index={i} last={last} point={p} circuit={circuit} onPick={place => track.movePlace(p.id, place)}
-                     onRemove={() => track.removePoint(p.id)} />
+                     onRemove={() => track.removePoint(p.id)} onMove={from => track.movePin(from, i)} />
           ))}
           {points.length < 2 && <StopRow key={`new-${points.length}`} index={points.length} last={last} point={null}
                                         circuit={circuit} onPick={track.addPlace} label={circuit ? "Next pin" : undefined} />}
@@ -65,6 +78,7 @@ function Stops({track, disabled}: {track: NewTrack; disabled: boolean}) {
       </div>
       <div className={styles.stopActions}>
         <button className="add-stop clear" disabled={disabled} onClick={track.clear}>Clear all</button>
+        <button className="add-stop clear" disabled={disabled || points.length < 2} onClick={track.reverse}>Reverse</button>
         {circuit && <button className={`add-stop clear ${styles.closeCircuit}`}
                             disabled={disabled || points.length < 2 || !track.canCloseCircuit}
                             onClick={track.closeCircuit}>Close circuit</button>}
@@ -93,17 +107,36 @@ export function NewTrackPane({track, off, busy, onMove}: {track: NewTrack; off: 
   return (
     <div className={`${styles.pane}${off ? ` ${styles.off}` : ""}`}>
       <Seg choices={MODES} value={mode} onChoose={track.setMode} />
-      <div className="field">
-        <div className="label-row"><span>Track name</span></div>
-        <input id="title" data-testid="track-name" type="text" value={track.title} spellCheck={false} aria-label="Track name"
-               onChange={e => track.setTitle(e.target.value)} />
-      </div>
-      <div className="field">
-        <label className="label-row" htmlFor={codeId}>Track code</label>
-        <CodeField id={codeId} code={track.code} onPaste={track.pasteCode} />
-      </div>
+      <Section id="track" title="Track">
+        <div className="field">
+          <div className="label-row"><span>Track name</span></div>
+          <input id="title" data-testid="track-name" type="text" value={track.title} spellCheck={false} aria-label="Track name"
+                 onChange={e => track.setTitle(e.target.value)} />
+        </div>
+        <div className="field">
+          <label className="label-row" htmlFor={codeId}>Track code</label>
+          <CodeField id={codeId} code={track.code} onPaste={track.pasteCode} />
+        </div>
+        <Projects track={track} />
+      </Section>
       <div className={styles.block} hidden={mode === "area"}>
-        <Stops track={track} disabled={nothing} />
+        <Section id="route" title={mode === "circuit" ? "Circuit" : "Route"}>
+          <Stops track={track} disabled={nothing} />
+        </Section>
+        {track.routeCoords && (mode === "route" || track.circuitClosed) && <>
+          <Section id="widths" title="Road width" note={track.marks.filter(m => m.kind === "width").length}>
+            <Widths track={track} />
+          </Section>
+          <Section id="rails" title="Guard rails" note={track.marks.filter(m => m.kind === "rail").length}>
+            <RoadMarks track={track} />
+          </Section>
+          <Section id="walks" title="Sidewalks" note={track.marks.some(m => m.kind === "walk") ? "only where added" : "automatic"}>
+            <Sidewalks track={track} />
+          </Section>
+          {mode === "route" && <Section id="stages" title="Stages" note={track.marks.filter(m => m.kind === "layout").length}>
+            <Stages track={track} />
+          </Section>}
+        </>}
       </div>
       <div className={styles.block} hidden={mode !== "area"}>
         <div className="field">

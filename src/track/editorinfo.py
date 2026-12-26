@@ -46,6 +46,7 @@ class Paint:
 
     def __init__(self, part, tx, ty, size):
         self.path = side_file(part)
+        self.warp = None        # (the marked road widths, widthwarp.Warp)
         self.temp = self.path + ".tmp"
         self.zip = zipfile.ZipFile(self.temp, "w", compression=zipfile.ZIP_DEFLATED)
         self.data = {"schema": SCHEMA, "tile": [tx, ty], "size": size, "layers": [], "features": []}
@@ -93,6 +94,13 @@ class Paint:
                 tags.update({k: osm[k] for k in ("surface", "bridge", "tunnel", "layer", "lanes", "width", "oneway", "junction", "highway", "natural", "landuse") if k in osm})
             except (ValueError, TypeError):
                 pass
+        spec = facts.get("spec")
+        if self.warp is not None and spec and spec.get("width"):
+            got = [self.warp.widths(np.asarray(ring)[:, :2], float(spec["width"])) for ring in rings if len(ring) > 1]
+            if len(got) == len(rings) and any(got):
+                pairs = [g or (np.asarray(ring)[:, :2], np.full(len(ring), float(spec["width"]))) for g, ring in zip(got, rings)]
+                rings = [line for line, _ in pairs]
+                facts["widths"] = [np.round(widths, 2).tolist() for _, widths in pairs]
         self.data["features"].append({"id": str(source.ids[i]), "layer": source.layer, "tags": tags,
                                       "geometry": [np.c_[ring[:, 0], -ring[:, 1]].round(3).tolist() for ring in rings], **facts})
 
@@ -147,7 +155,7 @@ def guardrail_roads(features, row, group, median_gap):
         spec = feature.get("spec")
         if not spec or not feature.get("geometry"):
             continue
-        width = float(spec.get("width") or 0)
+        width = max([float(spec.get("width") or 0), *(v for line in feature.get("widths") or () for v in line)])
         if width <= 0:
             continue
         for line in feature["geometry"]:

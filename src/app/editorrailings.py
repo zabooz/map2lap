@@ -135,6 +135,52 @@ def selected(path, revision, body):
             [{"mesh": name, "faces": sidewalkcuts._ranges(numbers)}], stations)
 
 
+STATION_M = 2.0          # m between a drawn rail's stations: its posts' bay
+
+
+def stations(line, flip):
+    """bridgerails' stations [x, y, z, inward x, inward z, height] along a kerb-like line [[x, y, z, ...], ...] (AC
+    coordinates): the beam faces left of the way the line runs, flip: right. Pure."""
+    points = np.asarray(line, float)[:, :3]
+    arc = np.r_[0.0, np.linalg.norm(np.diff(points[:, [0, 2]], axis=0), axis=1).cumsum()]
+    at = np.linspace(0.0, arc[-1], max(2, int(round(arc[-1] / STATION_M)) + 1))
+    rows = np.column_stack([np.interp(at, arc, points[:, k]) for k in range(3)])
+    way = np.gradient(rows[:, [0, 2]], axis=0)
+    way /= np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-9)
+    inward = np.column_stack((way[:, 1], -way[:, 0])) * (-1 if flip else 1)
+    return np.column_stack((rows, inward, np.full(len(rows), roadmesh.PARAPET_H))).tolist()
+
+
+def _asset(style, rows, tone=0):
+    """A library record of the railing of style along rows (relative to its place), stored for the draft: its asset."""
+    from app import builtinobjects, trackmodels
+    template = next((a for a in builtinobjects.catalogue(objectlibrary.ROOT) if a["builtin"]["name"] == style), None)
+    if template is None:
+        raise ValueError("The bridge railing catalogue is unavailable")
+    _, record = trackmodels.snapshot_description(template)
+    texture = catalogue.railing_texture(style, tone)
+    raw = builtinobjects._glb([(*builtinobjects._enu(bridgerails.build(style, rows)), bridgerails.material(style))], texture)
+    record.update(geometry=objectlibrary._summary(modeldata.load(raw)), rail_stations=rows, concrete_tone=tone,
+                  model={**record["model"], "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)})
+    return trackmodels._store_snapshot(record["library"], raw, trackmodels._digest(record), record)[0]
+
+
+def drawn(ac, name, now, body):
+    """A guard rail along the points the user clicked ([x, z, y]), following the ground, as one placed model."""
+    from app import trackedits, trackkerbs
+    style = body.get("rail")
+    if style not in bridgerails.TITLES or type(body.get("flip", False)) is not bool:
+        raise ValueError("Choose a guard rail")
+    path, scan = trackview._scan_of(ac, name, now["base"])
+    # (heights as built: the draft's height changes move a placed object themselves)
+    line = trackkerbs.free_line(path, scan, body.get("points"), 0.3, trackedits.moved_without(ac, name, now["base"], None))
+    rows = np.array(stations(line, body.get("flip", False)))
+    anchor = rows[0, :3].copy()
+    rows[:, :3] -= anchor
+    model = {"id": "instance_" + secrets.token_hex(12), "at": anchor.tolist(), "collision": "mesh", "replaces": None}
+    return {"model": {**model, "asset": _asset(style, rows.tolist())}, "cuts": []}
+
+
 def replace(ac, name, now, body):
     """Prepare a fitted and portable replacement with its source mask for one editor history entry."""
     from app import builtinobjects, trackedits, trackheights, trackmodels, tracksurfaces
@@ -180,13 +226,4 @@ def replace(ac, name, now, body):
         stations = local.tolist()
         anchor[1] -= float(trackheights.Field(now["heights"]).at(anchor[0], anchor[2])[0])
         model = {"id": "instance_" + secrets.token_hex(12), "at": anchor.tolist(), "collision": "mesh", "replaces": None}
-    template = next((a for a in builtinobjects.catalogue(objectlibrary.ROOT) if a["builtin"]["name"] == style), None)
-    if template is None:
-        raise ValueError("The bridge railing catalogue is unavailable")
-    _, record = trackmodels.snapshot_description(template)
-    texture = catalogue.railing_texture(style, tone)
-    raw = builtinobjects._glb([(*builtinobjects._enu(bridgerails.build(style, stations)), bridgerails.material(style))], texture)
-    record.update(geometry=objectlibrary._summary(modeldata.load(raw)), rail_stations=stations, concrete_tone=tone,
-                  model={**record["model"], "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)})
-    asset, _ = trackmodels._store_snapshot(record["library"], raw, trackmodels._digest(record), record)
-    return {"model": {**model, "asset": asset}, "cuts": cuts}
+    return {"model": {**model, "asset": _asset(style, stations, tone)}, "cuts": cuts}

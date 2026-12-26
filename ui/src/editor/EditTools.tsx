@@ -3,6 +3,7 @@ import {createPortal} from "react-dom";
 import type {TimedMode, TrackBuildOptions} from "../types";
 import {useKerbs} from "./tools/useKerbs";
 import {useStitch} from "./tools/useStitch";
+import {useRail} from "./tools/useRail";
 import {ToolToasts, useToolToasts} from "./tools/ToolToasts";
 import {useCamera} from "./tools/Camera";
 import {HouseDialog} from "./tools/HouseDialog";
@@ -166,6 +167,7 @@ export function EditTools({name, title, routeTrack, kunos = false, loaded, timed
   const kerbs = useKerbs({name, view, edits, kerbs: state.kerbs, enabled: working("kerb"),
     highlightId: tool === "select" ? picked?.kerbId ?? null : null, onNote: setNote, onDelete: () => remove()});
   const stitch = useStitch({name, view, edits, stitches: state.stitches, enabled: working("stitch"), onNote: setNote});
+  const rail = useRail({name, view, edits, enabled: working("rail"), onNote: setNote});
   const inspectorKerb = state.kerbs.find(k => k.id === (tool === "kerb" ? kerbs.selected : picked?.kerbId)) ?? null;
   const camera = useCamera({view, enabled: tool === "camera", onNote: setNote});
   const move = useMove({name, view, edits, state, enabled: working("move"), picked, onNote: setNote});
@@ -289,7 +291,7 @@ export function EditTools({name, title, routeTrack, kunos = false, loaded, timed
   const controllers: ToolControllers = {
     edit: {click: p => { if (!editSelection(p)) setNote("Click a generated house, wall or editable surface."); }},
     select: select.controller, camera: camera.controller, smooth: band.controller, separate: separation.controller, bank: banking.controller, kerb: kerbs.controller,
-    stitch: stitch.controller, "ai-move": lineController, "ai-redraw": lineController, "ai-margin": hints,
+    stitch: stitch.controller, rail: rail.controller, "ai-move": lineController, "ai-redraw": lineController, "ai-margin": hints,
     "ai-corner": hints, "ai-braking": hints, "ai-speed-limit": hints, elevation: elevation.controller, move: move.controller, delete: remover.controller,
     copy: {...placing, options: <CopyTool key={copyTake} name={name} edits={edits} view={view} picked={picked} onWheel={setPlacingWheel} onFailed={setCopyFailed} />},
     // (Insert and Groups draw their bars themselves: they stay mounted with the Library)

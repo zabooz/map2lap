@@ -29,6 +29,7 @@ if exist "python\python.exe" (
   python src\server.py %ARGS%
 )
 if "%errorlevel%"=="75" (set "ARGS=--no-browser" & goto run)
+if "%errorlevel%"=="0" exit /b
 pause
 exit /b
 :update_failed

@@ -41,6 +41,7 @@ export function cursorFor(state: CursorState, pointed: Pointed | null): string {
     case "bank": return pointed.road ? "crosshair" : "";
     case "kerb": return pointed.road ? "crosshair" : "";
     case "stitch": return pointed.road ? "crosshair" : "";
+    case "rail": return "crosshair";
     default: return "";
   }
 }

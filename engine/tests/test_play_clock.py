@@ -654,7 +654,7 @@ class PlayAtAnHourTest(unittest.TestCase):
         """Create a POST handler with an in-memory request and response."""
         handler = object.__new__(server.Handler)
         handler.command, handler.path = "POST", "/api/play"
-        handler.headers = {"Content-Length": str(len(request))}
+        handler.headers = {"Host": "127.0.0.1", "Content-Type": "application/json", "Content-Length": str(len(request))}
         handler.rfile, handler.wfile = BytesIO(request), BytesIO()
         handler.send_response, handler.send_header, handler.end_headers = mock.Mock(), mock.Mock(), mock.Mock()
         return handler

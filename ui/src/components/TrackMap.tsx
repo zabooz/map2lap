@@ -2,9 +2,14 @@ import L from "leaflet";
 import iconUrl from "leaflet/dist/images/marker-icon.png";
 import iconRetinaUrl from "leaflet/dist/images/marker-icon-2x.png";
 import shadowUrl from "leaflet/dist/images/marker-shadow.png";
-import {useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore} from "react";
-import {MapContainer, Marker, Polyline, Rectangle, TileLayer, Tooltip, ZoomControl, useMap, useMapEvents} from "react-leaflet";
+import {Fragment, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore} from "react";
+import {CircleMarker, MapContainer, Marker, Polyline, Rectangle, TileLayer, Tooltip, ZoomControl, useMap, useMapEvents} from "react-leaflet";
 import {circuitLine, longitudeNear} from "../circuitLongitude";
+import {beside, cutRoute, type RoadMark} from "../roadMarks";
+import {MapStreetView} from "./MapStreetView";
+import {MapCar} from "./MapCar";
+import {EditBar} from "./EditBar";
+import {WidthBands} from "./WidthBands";
 import type {MapMove, NewTrack, Point} from "../hooks/useNewTrack";
 import type {Box, LatLon, Tab, Track} from "../types";
 import {arrowsAlong} from "./lapArrows";
@@ -15,12 +20,50 @@ const VIEW_KEY = "map2lap.view";
 const FIRST_VIEW = {center: [48.5, 11] as LatLon, zoom: 5};     // first visit: central Europe; then where the map was left
 const ROUTE_COLOR = "var(--map-route)";  // The map stays light in both appearances, so its route keeps a dark petrol.
 const PIN_ZOOM = 13;
+const ENDS_ZOOM = 15;      // farther out the guard rails' end dots heap up on the route
 const EARTH_M = 40075016;
 const BOX_STYLE = {color: ROUTE_COLOR, weight: 2, fillOpacity: 0.1};
 
 const pinGeometry = {iconSize: [25, 41], iconAnchor: [12, 41], tooltipAnchor: [16, -28]} satisfies L.BaseIconOptions;
 const pin = L.icon({iconUrl, iconRetinaUrl, shadowUrl, ...pinGeometry, shadowSize: [41, 41]});
 const handle = L.divIcon({className: styles.handle, iconSize: [14, 14]});
+const markEnd = L.divIcon({className: styles.markEnd, iconSize: [12, 12]});
+
+/** A stage's start (S) or finish (F) with its number. */
+const stageFlag = (number: number, end: "start" | "end") => L.divIcon({className: end === "start" ? styles.stageStart : styles.stageFinish,
+  iconSize: [24, 18], html: `${end === "start" ? "S" : "F"}${number}`});
+
+/** Shows the aerial photo of the ground under the route, to check widths and rails against. */
+function AerialButton({track}: {track: NewTrack}) {
+  const map = useMap();
+  return <button type="button" aria-pressed={track.aerial}
+                 onClick={() => { const {lat, lng} = map.getCenter().wrap(); void track.toggleAerial([lat, lng]); }}>
+    {track.aerial ? "Hide aerial photo" : "Aerial photo"}</button>;
+}
+
+/** A mark's number among those of its kind, as the sidebar lists them. Pure. */
+const numberOf = (marks: RoadMark[], at: number) => marks.slice(0, at + 1).filter(m => m.kind === marks[at].kind).length;
+
+const SIDE_TAG = {left: "L", right: "R", both: "L+R", none: "none"} as const;
+const RAIL_OFF_M = 5;       // m beside the route a rail is drawn, on its own side
+
+/** The guard rails, each on its side of the route (left and right as you drive) with its number in the sidebar's list. */
+function Rails({track, coords, shownAt}: {track: NewTrack; coords: LatLon[]; shownAt: (p: LatLon) => LatLon}) {
+  return <>{track.marks.map((m, i) => {
+    if (m.kind !== "rail") return null;
+    const line = cutRoute(coords, shownAt(m.start), shownAt(m.end), track.circuitClosed);
+    if (line.length < 2) return null;
+    const sides = m.side === "both" ? [RAIL_OFF_M, -RAIL_OFF_M] : [m.side === "left" ? RAIL_OFF_M : m.side === "right" ? -RAIL_OFF_M : 0];
+    const drawn = sides.map(off => off ? beside(line, off) : line);
+    const number = numberOf(track.marks, i);
+    return <Fragment key={i}>
+      {drawn.map((positions, k) => <Polyline key={k} positions={positions} interactive={false}
+        pathOptions={m.side === "none" ? {color: "#555", weight: 4, dashArray: "4 8"} : {color: "#c0392b", weight: 5, opacity: 0.85}} />)}
+      <Marker position={drawn[0][Math.floor(drawn[0].length / 2)]} interactive={false} keyboard={false}
+              icon={L.divIcon({className: styles.railTag, iconSize: [46, 18], html: `${number} ${SIDE_TAG[m.side]}`})} />
+    </Fragment>;
+  })}</>;
+}
 
 function savedView() {
   try {
@@ -123,13 +166,29 @@ function Route({track}: {track: NewTrack}) {
   useMapEvents({click: e => track.addPoint(e.latlng.lat, e.latlng.lng)});
   const n = track.points.length;
   const circuit = track.mode === "circuit";
+  const map = useMap();
+  const [zoom, setZoom] = useState(map.getZoom());
+  useMapEvents({zoomend: () => setZoom(map.getZoom())});
   const {routeCoords, routeKm} = track;
   const ref = useDisplayedLongitude(circuit ? routeCoords?.[0]?.[1] ?? track.points[0]?.lon : undefined);
   const coords = useMemo(() => routeCoords && ref !== undefined ? circuitLine(routeCoords, ref) : routeCoords, [routeCoords, ref]);
+  const shownAt = ([lat, lon]: LatLon): LatLon => [lat, ref === undefined ? lon : longitudeNear(lon, ref)];
   return (
     <>
       {coords && <Corridor coords={coords} width={track.width} />}
       {coords && <Polyline positions={coords} pathOptions={{color: ROUTE_COLOR, weight: 4}} />}
+      {coords && <WidthBands track={track} coords={coords} shownAt={shownAt} />}
+      {coords && <Rails track={track} coords={coords} shownAt={shownAt} />}
+      {coords && track.marks.flatMap((m, i) => m.kind === "walk" && m.side !== "none"
+        ? (m.side === "both" ? [8, -8] : [m.side === "left" ? 8 : -8]).map(off =>
+          <Polyline key={`${i} ${off}`} positions={beside(cutRoute(coords, shownAt(m.start), shownAt(m.end), track.circuitClosed), off)}
+                    interactive={false} pathOptions={{color: "#8d6e63", weight: 5}} />) : [])}
+      {coords && track.marks.flatMap((m, i) => m.kind === "layout" || (m.kind === "walk" && m.side !== "none" && zoom >= ENDS_ZOOM) || (m.kind === "rail" && zoom >= ENDS_ZOOM) || i === track.selected ? (["start", "end"] as const).map(end =>
+        <Marker key={`${i} ${end}`} position={shownAt(m[end])} draggable
+                icon={m.kind === "layout" ? stageFlag(numberOf(track.marks, i), end) : markEnd}
+                title={m.kind === "rail" ? `Guard rail ${numberOf(track.marks, i)}: drag its ${end}` : m.kind === "layout" ? `${m.name}: drag its ${end === "start" ? "start" : "finish"}` : m.kind === "walk" ? `Sidewalk: drag its ${end}` : `Width stretch: drag its ${end}`}
+                eventHandlers={{dragend: e => { const p = (e.target as L.Marker).getLatLng(); track.moveMark(i, end, p.lat, p.lng); }}} />) : [])}
+      {track.markStart && <CircleMarker center={shownAt(track.markStart)} radius={6} interactive={false} />}
       {track.circuitClosed && coords && routeKm !== undefined && <LapArrows coords={coords} lengthM={routeKm * 1000} />}
       {track.points.map((p, i) => (
         <PointMarker key={p.id} track={track} point={p} lon={ref === undefined ? p.lon : longitudeNear(p.lon, ref)}
@@ -276,7 +335,13 @@ export function TrackMap({tab, track, picked, move, cars, trail}: {tab: Tab; tra
       <ZoomControl position="bottomleft" />
       <TileLayer url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" maxZoom={19}
                  attribution="&copy; OpenStreetMap contributors" />
+      {tab === "new" && track.aerial && track.measure.tiles && <TileLayer key={track.measure.tiles} url={track.measure.tiles}
+        maxZoom={19} maxNativeZoom={19} attribution={track.measure.photo} />}
       <View move={move} />
+      {tab === "new" && track.routeCoords && <EditBar track={track} />}
+      {(tab === "new" || tab === "mine") && <MapCar route={tab === "new" ? track.routeCoords : picked?.line ?? null}>
+        {tab === "new" && <AerialButton track={track} />}</MapCar>}
+      <MapStreetView route={tab === "new" && track.mode !== "area" ? track.routeCoords : picked?.line ?? null} />
       {tab === "new" && track.mode !== "area" && <Route track={track} />}
       {tab === "new" && track.mode === "area" && <Area track={track} />}
       {(tab === "mine" || tab === "multiplayer") && picked && <Picked track={picked} />}

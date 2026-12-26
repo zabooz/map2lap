@@ -4,7 +4,7 @@
 import type {ScalarHint} from "../state/edits";
 
 import {hintSteps, type HintKind} from "../aiHints";
-export type Tool = "select" | "edit" | "delete" | "camera" | "move" | "copy" | "elevation" | "smooth" | "separate" | "bank" | "kerb" | "stitch" | "ai-move" | "ai-redraw" | "ai-margin" | "ai-corner" | "ai-braking" | "ai-speed-limit" | "model" | "group";
+export type Tool = "select" | "edit" | "delete" | "camera" | "move" | "copy" | "elevation" | "smooth" | "separate" | "bank" | "kerb" | "rail" | "stitch" | "ai-move" | "ai-redraw" | "ai-margin" | "ai-corner" | "ai-braking" | "ai-speed-limit" | "model" | "group";
 export type ToolGroup = "general" | "road" | "ai" | "terrain" | "objects";
 
 /** What a click's pick means while the tool is on (useSelection). select: the pinned selection of objects, ground surfaces and
@@ -79,6 +79,11 @@ export const TOOL_DEFS: ToolDef[] = [
       ["Ctrl + wheel", "width by 5 cm"], ["Alt + wheel", "physical height by 1 cm"], ["Ctrl + Alt + wheel", "flat, rounded or ribbed profile"],
       ["Click a kerb", "select its complete range to edit or delete it (Road)"],
       ["Ctrl+Z", "undo placement or an adjustment"]]},
+  {tool: "rail", group: "road", id: "edit-rail", label: "Guard rail", about: "Stands a guard rail along the points you click, following the ground. Cars hit it.", key: "G", selection: "none",
+    hint: "Click along where the guard rail should run, then Place it (G)",
+    help: [["G", "turn Guard rail on or off"], ["Click", "points of the rail, in order; its beam faces left of that way"],
+      ["Shift", "turn the beam to the other side"], ["Backspace", "remove the last point"], ["Enter or Place", "build the rail"],
+      ["Click a placed rail (Select)", "move it, change its style or delete it"], ["Ctrl+Z", "undo the rail"]]},
   {tool: "stitch", group: "road", id: "edit-stitch", label: "Stitch road", about: "Rebuilds the driving surface between two points as one even strip over the whole width of the road, also on a bridge deck or a tunnel floor.", key: "N", selection: "none",
     hint: "Click A and B on one road, also on a bridge deck or tunnel floor; Apply rebuilds the driving surface between them over its whole width (N)",
     help: [["N", "turn Stitch road on or off"], ["Click twice", "A and B on the same road: ground, deck or tunnel floor"],

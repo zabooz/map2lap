@@ -28,7 +28,8 @@ os.chdir(ENGINE)
 import blockworker          # noqa: E402
 import buildings            # noqa: E402
 import cdae                 # noqa: E402
-import geodesy              # noqa: E402
+import geodesy
+import widthwarp              # noqa: E402
 import medians              # noqa: E402
 import parking              # noqa: E402
 import roads as roadsmod    # noqa: E402
@@ -238,12 +239,17 @@ class Obj:
         self.nv = 0
         self.objects = 0
         self.editor = None
+        self.warp = None        # (the marked road widths: widthwarp.Warp, None where none)
         self.mesh_facts = []
         self.source_ownership = {}
 
     def add(self, name, mat, P, UV, T, N=None, owners=None, source_ids=None, exact_xy=None, first_part=0):
         """N: normals per vertex (ENU) or None (obj_to_kn5 makes them). owners: whose each triangle is, a number from self.listed
         or -1 for no one's."""
+        if self.warp is not None and "carcol" not in name:       # (their cars are placed apart)
+            P = self.warp.apply(P)
+            if exact_xy:            # (a set of (x, y): moved as the vertices they name are)
+                exact_xy = set(map(tuple, self.warp.apply(np.array(sorted(exact_xy), np.float64))))
         fault = objectlist.problem(name, owners is not None)
         if fault and os.environ.get(objectlist.STRICT):
             raise ValueError(fault)
@@ -745,6 +751,31 @@ def to_treefx(listed, items, wet, zone, country=None):
     listed.treefx += trees.placements(items, wet, zone, country)
 
 
+def _width_warp(tiles_dir, anc, frame):
+    """The sideways move that gives the route the marked widths (widthwarp.build), None without marks."""
+    if not anc.get("widths") or not anc.get("route"):
+        return None
+    roads = []
+    for path in glob.glob(os.path.join(tiles_dir, "roadw_*.json")):
+        with open(path, encoding="utf-8") as f:
+            roads += json.load(f)
+    stretches = []
+    for mark in anc["widths"]:
+        ll = np.asarray(mark["line"], np.float64).reshape(-1, 2)
+        if len(ll) > 1:
+            e, n, _ = frame.geodetic_to_enu(ll[:, 0], ll[:, 1], np.zeros(len(ll)))
+            stretches.append((np.column_stack((e, n)), mark["metres"]))
+    return widthwarp.build(anc["route"], stretches, roads)
+
+
+def _moved(warp, items):
+    """Plant rows (name, x, y, ...) moved with the road they stand beside."""
+    if warp is None or not items:
+        return items
+    xy = warp.apply(np.array([(row[1], row[2]) for row in items], np.float64))
+    return [(row[0], float(x), float(y), *row[3:]) for row, (x, y) in zip(items, xy)]
+
+
 def _init_scenery(tiles_dir, tex_dir):
     _terrain_borders.cache_clear()
     _structure_tile.cache_clear()
@@ -753,6 +784,8 @@ def _init_scenery(tiles_dir, tex_dir):
         anc = json.load(f)
     blockworker._s = blockworker._State(os.path.join(ROOT, "cache"), offline=False, roads=True, grading=True,
                                         road_widths=True, surface=True)
+    blockworker._s.surface.sidewalk_marks = [(np.asarray(mark["line"], np.float64).reshape(-1, 2), mark["side"])
+                                             for mark in anc.get("walks", [])]
     g, _ = blockworker._s.anchor(anc["aid"], anc["lat"], anc["lon"])
     frame = geodesy.EnuFrame(anc["lat"], anc["lon"])
     dem = blockworker._s.dem
@@ -785,7 +818,7 @@ def _init_scenery(tiles_dir, tex_dir):
     veg.dem = dem               # (rocks by slope)
     _ctx["dry"] = dryness.load(tiles_dir) if anc.get("ground_quality", "sd") == "sd" else None
     _ctx.update(anc=anc, tiles={tuple(t) for t in anc["tiles"]}, tiles_dir=tiles_dir, frame=frame, elev=elev, raw=raw,
-                veg=veg, g=g, tex_dir=tex_dir, walls=walls, stand_cuts=stand_cuts)
+                veg=veg, g=g, tex_dir=tex_dir, walls=walls, stand_cuts=stand_cuts, warp=_width_warp(tiles_dir, anc, frame))
 
 
 def main(tiles_dir=TILES, out_dir=OUT, log=print, progress=None):
@@ -1040,7 +1073,9 @@ def _scenery_tile(tx, ty, part_path):
     returns (objects, vertices, triangles per prefix, unknown materials, messages, printed textures)."""
     anc, tiles_dir, frame, elev, raw, veg = (_ctx[k] for k in ("anc", "tiles_dir", "frame", "elev", "raw", "veg"))
     obj = Obj(part_path, header=False, temp=True)
+    obj.warp = _ctx.get("warp")
     obj.editor = editorinfo.Paint(part_path, tx, ty, min(2048, ground.TEX_PX))
+    obj.listed.warp = obj.editor.warp = obj.warp
     unknown, tris, msgs = set(), {}, []
     log = msgs.append
     depth, wmesh, fmesh = water.water_tile(frame, blockworker._s.md, raw, tx, ty, CELL)
@@ -1333,12 +1368,12 @@ def _scenery_tile(tx, ty, part_path):
     extra = trees.clear_of_parking(trees.clear_of_buildings(extra, rings), plant_spots)
     zone = trees.tile_zone(frame, items + extra)
     country = anc.get("rules", {}).get("country")
-    to_treefx(obj.listed, items + extra, wet, zone, country)      # (rocks stay in items: rocks.meshes)
+    to_treefx(obj.listed, _moved(obj.warp, items + extra), wet, zone, country)      # (rocks stay in items: rocks.meshes)
     try:                        # cheap bushes in groups on shrubland (bushes.py)
         cheap = trees.clear_of_parking(
             trees.clear_of_buildings(bushes.tile_items(frame, blockworker._s, tx, ty, grid, items + extra, zone), rings),
             plant_spots)
-        to_treefx(obj.listed, cheap, wet, zone, country)
+        to_treefx(obj.listed, _moved(obj.warp, cheap), wet, zone, country)
     except Exception as e:      # (rather without them than without the tile)
         log(f"Cheap bushes, tile {tx},{ty}: {type(e).__name__}: {e}")
     places = {}

@@ -266,7 +266,7 @@ test("Circuit closes a lap through its numbered pins and builds it", async ({pag
   await expect(card(page).getByText("3.00 km", {exact: true})).toBeVisible();
 
   await page.getByTestId("nav-new-track").click();
-  await button(page, "Route").click();
+  await page.getByTestId("workspace-panel").getByRole("button", {name: "Route", exact: true}).click();
   await expect(pins(page)).toHaveCount(0);
   await expect(arrows).toHaveCount(0);
   await clickMap(page, .3, .3);

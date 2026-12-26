@@ -11,7 +11,9 @@ Built on the world generator of [BeamNG.Earth](https://github.com/TecnaGamer/Bea
 1. Download from [Releases](https://github.com/zabooz/map2lap/releases/latest) and unpack it:
    `Map2Lap-<version>-win64.zip` (Windows) or `Map2Lap-<version>-linux-x64.tar.gz` (Linux).
 2. Double-click **`Start Map2Lap.bat`** (Windows) or **`Map2Lap.desktop`** (Linux) – the generator page opens in
-   your browser.
+   a window of its own (Chrome, Edge or Brave; without one of them, your browser).
+   Closing that window stops Map2Lap (after a running build or Save). The title shows its port: 8800, or the next free
+   one when another program holds it.
 3. Click a start and a finish on the map, then **Build track**. When it's done, click **▶ Play**.
 
 **You need:** Windows 10/11 64-bit or a 64-bit Linux (glibc 2.35 or newer: Ubuntu 22.04, Fedora 36, Arch, SteamOS 3

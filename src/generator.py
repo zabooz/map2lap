@@ -24,6 +24,7 @@ from pathlib import Path
 import numpy as np
 
 from track import build_tiles     # (first: sets the asphalt mesh switches and the server path)
+from track import layouts  # noqa: E402
 from app import buildoptions, circuitlap, debugapp, mapcache, mytracks, raceway, settings, system, trackcode, version
 from app.paths import ROOT
 from scenery import dryness, farview, gates
@@ -31,6 +32,7 @@ from track import aicorrections, aihints, ailinestate, aimargins, dnfparking, ed
 
 blockworker = build_tiles.blockworker
 roadsmod = build_tiles.roadsmod
+import usermarks            # noqa: E402
 import furniture            # noqa: E402  (from the BeamNG.Earth server, path from build_tiles)
 import geodesy              # noqa: E402
 import borders  # noqa: E402
@@ -470,14 +472,14 @@ def _download(ex, lat0, lon0, order, progress, log):
         f"Map data: all from the cache ({took:.0f} s)")
 
 
-def _tile_job(lat0, lon0, tx, ty, tiles_dir, rules):
+def _tile_job(lat0, lon0, tx, ty, tiles_dir, rules, rails=(), sidewalks=()):
     """A road tile (blockworker._roads_tile) and its sign tile (speed limits everywhere, guide signs, exits and mile
     markers in the US: blockworker.signs_tile) under the country's road rules (road_rules)."""
     t0 = time.perf_counter()
     res = parallel.retry_locked(lambda: blockworker._roads_tile(
         build_tiles.AID, lat0, lon0, build_tiles.DEM_ZOOM, tx, ty, tiles_dir, "tiles", sidewalks=True, lift=0.0,
         buildings=True, left_hand=rules["left_hand"], mph=rules["mph"], q=None, gas_stations=True,
-        buried=rules["buried"], lamp_region=rules["lamp_region"], country=rules["country"]))
+        buried=rules["buried"], lamp_region=rules["lamp_region"], country=rules["country"], rails=rails, sidewalk_marks=sidewalks))
     # its gas stations' forecourts (gasstations.tile_sites pads): make_obj paints them into the ground as asphalt
     with open(os.path.join(tiles_dir, f"fuelpads_{tx}_{ty}.json"), "w", encoding="utf-8") as f:
         json.dump([[sid, [[np.asarray(la).tolist(), np.asarray(lo).tolist()] for la, lo in rings]]
@@ -485,6 +487,9 @@ def _tile_job(lat0, lon0, tx, ty, tiles_dir, rules):
     # the lines along its walls between two roads: make_obj cuts the ground there (scenery.wallcut)
     with open(os.path.join(tiles_dir, f"wallcuts_{tx}_{ty}.json"), "w", encoding="utf-8") as f:
         json.dump([{k: np.asarray(w[k]).tolist() for k in ("base", "low", "high", "toward")} for w in res[3]], f)
+    # the carriageways near it and their widths as built: what a marked width is measured against (widthwarp)
+    with open(os.path.join(tiles_dir, f"roadw_{tx}_{ty}.json"), "w", encoding="utf-8") as f:
+        json.dump(res[4], f)
     try:                        # (optional scenery: a sign tile that fails leaves the road tile)
         parallel.retry_locked(lambda: blockworker.signs_tile(
             build_tiles.AID, lat0, lon0, build_tiles.DEM_ZOOM, tx, ty, tiles_dir, "tiles", rules["left_hand"],
@@ -517,7 +522,7 @@ def _refuse_saved(name):
 
 
 def build(points, width, name, title=None, log=print, clean=False, area=None, progress=None, cache_gb=None, upto=None,
-          line=None, kind="route", circuit_timing=None, ai_corrections=None, ai_margins=None):
+          line=None, kind="route", circuit_timing=None, ai_corrections=None, ai_margins=None, marks=None):
     """The whole chain up to the track folder; returns a dict with paths and figures.
     progress(phase, done, total, downloaded=None): progress for the generator page (phases: PHASES; downloaded:
     build_progress's).
@@ -535,7 +540,7 @@ def build(points, width, name, title=None, log=print, clean=False, area=None, pr
     cache = os.path.join(ROOT, "cache")
     with overturebuild.for_build(cache, log), plancache.one_run(cache):
         return _build(points, width, name, title, log, clean, area, progress, cache_gb, upto, line, kind,
-                      circuit_timing, ai_corrections, ai_margins)
+                      circuit_timing, ai_corrections, ai_margins, marks=marks)
 
 
 def _log_blocked_sources(log):
@@ -546,7 +551,7 @@ def _log_blocked_sources(log):
             f"(data.openstreetmap.us did not answer at its last try)")
 
 
-def _build(points, width, name, title, log, clean, area, progress, cache_gb, upto, line, kind="route", circuit_timing=None, ai_corrections=None, ai_margins=None):
+def _build(points, width, name, title, log, clean, area, progress, cache_gb, upto, line, kind="route", circuit_timing=None, ai_corrections=None, ai_margins=None, marks=None):
     """build, its processes sharing their plans."""
     progress = progress or (lambda phase, done, total, **_: None)
     t_start = time.perf_counter()
@@ -688,6 +693,19 @@ def _build(points, width, name, title, log, clean, area, progress, cache_gb, upt
     rules = road_rules(lat0, lon0)
     log(f"Road rules: {rules['country'] or 'unknown country'}, traffic on the "
         f"{'left' if rules['left_hand'] else 'right'}, limits in {'mph' if rules['mph'] else 'km/h'}")
+    marks = [] if area else usermarks.checked(marks)
+    rails = [{"line": usermarks.stretch(pts, m["start"], m["end"], circuit), "side": m["side"],
+              **({"of": m["of"]} if "of" in m else {})} for m in marks if usermarks.built(m)]
+    walks = [{"line": usermarks.stretch(pts, m["start"], m["end"], circuit), "side": m["side"]}
+             for m in marks if m["kind"] == "walk"]
+    widths = [{"line": usermarks.stretch(pts, m["start"], m["end"], circuit), "metres": m["metres"]}
+              for m in marks if m["kind"] == "width"]
+    if rails:
+        log(f"Marked guard rails: {len(rails)} stretches")
+    if walks:
+        log("Sidewalks along the route: only where marked")
+    if widths:
+        log(f"Marked road widths: {len(widths)} stretches")
     n = parallel.workers(len(tiles))
     order = parallel.tile_order(tiles, os.environ.get(parallel.ORDER_ENV))
     with parallel.pool(n, _init_worker, (os.path.join(ROOT, "cache"),)) as ex:
@@ -696,7 +714,7 @@ def _build(points, width, name, title, log, clean, area, progress, cache_gb, upt
         log(f"Building tiles with {n} processes ({os.cpu_count()} cores) ...")
         progress("tiles", 0, len(tiles))
         t0 = time.perf_counter()
-        futs = [ex.submit(_tile_job, lat0, lon0, tx, ty, tiles_dir, rules) for tx, ty in order]
+        futs = [ex.submit(_tile_job, lat0, lon0, tx, ty, tiles_dir, rules, rails, walks) for tx, ty in order]
         for i, fut in enumerate(as_completed(futs), 1):
             tx, ty, dt = fut.result()
             progress("tiles", i, len(tiles))
@@ -711,6 +729,12 @@ def _build(points, width, name, title, log, clean, area, progress, cache_gb, upt
         anc["aiCorrections"] = ai_corrections
     if ai_margins:
         anc["aiMargins"] = ai_margins
+    if marks:
+        anc["marks"] = marks
+    if walks:                   # (make_obj paints the ground beside the road as they say)
+        anc["walks"] = walks
+    if widths:                  # (make_obj moves what lies along them: widthwarp)
+        anc["widths"] = widths
     if area:                # (without route and start: obj_to_kn5.start_empties takes the road nearest the anchor)
         anc["area"] = [float(v) for v in area]
     else:
@@ -832,6 +856,7 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
                 f.write(f"anchor {lat0:.8f} {lon0:.8f}\n" + "".join(f"{e_:.2f} {-n_:.2f}\n" for e_, n_ in xy))
         if settings.load()["debug_app"]:        # (Settings; again on every build: the app of this release)
             debugapp.sync(make_track_folder.AC, True)
+        layouts.remove(root)
         model = os.path.join(root, name + ".kn5")
         dnfparking.remove(model)
         route_race.remove_generated_files(model)
@@ -845,8 +870,6 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
         (Path(root) / tracknative.SOURCE_FILE).unlink(missing_ok=True)
         if not route_race.ac_running():
             aihints.install(Path(root), None)
-        for old in glob.glob(os.path.join(root, "*.kn5")):
-            os.remove(old)
         log("Writing kn5 ...")              # (our own writer instead of Blender + ksEditor, see obj_to_kn5.py)
         return model
 
@@ -855,6 +878,10 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
     # A refused placement must leave the installed track intact, including during a Rebuild.
     progress("kn5", 0, 0)
     kn5_path = obj_to_kn5.convert(obj_path, None, anchor_path, log=log, parts=kn5_parts, prepare_output=prepare_output)
+    # An earlier build's other kn5s go only now: until the new one is whole the installed kn5 stays.
+    for old in glob.glob(os.path.join(os.path.dirname(kn5_path), "*.kn5")):
+        if os.path.normcase(old) != os.path.normcase(kn5_path):
+            os.remove(old)
     from app import trackedits
     trackedits.clear(name)   # The installed KN5 now owns the Editor's object IDs and model bindings.
     if anc.get("auto_stitch"):          # (before the AI line, which drives the stitched road)
@@ -882,6 +909,9 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
     ai = {key: anc[key] for key in ("aiCorrections", "aiMargins") if anc.get(key)}
     if ai:
         info["edits"] = ai
+    if anc.get("marks"):
+        info["marks"] = anc["marks"]
+        info["code"] = trackcode.encode(info)
     mytracks.save(root, info)
     ai_line = None
     if generate_ai_line:
@@ -890,6 +920,8 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
         ai_line = bool(fastlane.regenerate(kn5_path, circuit=circuit, log=log, previous=previous_lane))
     if not area:
         dnfparking.install(Path(kn5_path))
+    if not area and not circuit:
+        _build_stages(anc, name, title, work, parts, root, clean, log, progress)
     progress("clean", 0, 0)
     if cache_gb is not None:
         mapcache.trim(cache_gb, log=log)
@@ -903,6 +935,54 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
             **({"kind": "circuit"} if circuit else {}), **({"ai_line": ai_line} if ai_line is not None else {})}
 
 
+def _build_stages(anc, name, title, work, parts, root, clean, log, progress):
+    """The stages marked on the route (usermarks "layout"), each finished from the track's own tile parts with its route
+    along the track's line, and added to the track as a layout (track/layouts). A stage that can't be made is left out,
+    with its reason in the log."""
+    stages = [m for m in anc.get("marks", []) if m["kind"] == "layout"]
+    if not stages:
+        return
+    frame = geodesy.EnuFrame(anc["lat"], anc["lon"])
+    line = np.asarray((anc.get("timing") or {}).get("approach", []) + anc["route"], float)
+    arc = np.r_[0.0, np.linalg.norm(np.diff(line, axis=0), axis=1).cumsum()]
+
+    def along(point):
+        e, n, _ = frame.geodetic_to_enu(np.array([point[0]]), np.array([point[1]]), np.zeros(1))
+        a, d = line[:-1], np.diff(line, axis=0)
+        t = np.clip(((np.r_[e, n] - a) * d).sum(1) / np.maximum((d * d).sum(1), 1e-12), 0.0, 1.0)
+        i = int(np.argmin(np.linalg.norm(a + t[:, None] * d - np.r_[e, n], axis=1)))
+        return float(arc[i] + t[i] * (arc[i + 1] - arc[i]))
+    for number, mark in enumerate(stages, 1):
+        temporary = slug(f"{name}__stage{number}_tmp")
+        stage_work = os.path.join(os.path.dirname(work), temporary)
+        log(f"Stage {number} of {len(stages)}: {mark['name']} ...")
+        try:
+            stage = layouts.cut(line, along(mark["start"]), along(mark["end"]))
+            xy, end = stage["xy"], stage["end"]
+            la, lo, _ = frame.enu_to_geodetic(*xy[:end + 1].T, np.zeros(end + 1))
+            pts = np.column_stack((la, lo)).tolist()
+            head = resample(xy, 5.0)
+            direction = head[min(6, len(head) - 1)] - head[0]
+            shutil.rmtree(stage_work, ignore_errors=True)
+            shutil.copytree(work, stage_work)
+            record = {**anc, "title": f"{title} - {mark['name']}", "points": [pts[0], pts[-1]], "line": pts,
+                      "route": xy.round(2).tolist(), "length_m": stage["finish_m"],
+                      "marks": [m for m in anc["marks"] if m["kind"] != "layout"],
+                      "start": {"x": float(xy[0, 0]), "y": float(xy[0, 1]), "heading": math.atan2(direction[1], direction[0])},
+                      "timing": {"start_m": 0.0, "finish_m": stage["finish_m"], "approach": stage["approach"].round(2).tolist()}}
+            with open(os.path.join(stage_work, "tiles", "anchor.json"), "w", encoding="utf-8") as f:
+                json.dump(record, f)
+            _finish(temporary, record["title"], stage_work, record, np.asarray(record["route"]), pts,
+                    [os.path.join(stage_work, os.path.relpath(p, work)) for p in parts], (None, None, None),
+                    time.perf_counter(), log, progress, False, None)
+            layouts.add(root, os.path.join(os.path.dirname(root), temporary), number, title, mark["name"])
+        except Exception as error:      # (the track itself is installed: a stage never takes it back)
+            log(f"Stage {mark['name']} left out: {error}")
+            shutil.rmtree(os.path.join(os.path.dirname(root), temporary), ignore_errors=True)
+        finally:
+            shutil.rmtree(stage_work, ignore_errors=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", required=True)
@@ -912,6 +992,7 @@ def main():
     mode.add_argument("--area", type=float, nargs=4, metavar=("S", "W", "N", "E"), help="area instead of a route")
     mode.add_argument("--circuit", action="store_true", help="close the lap from the last pin back to the first")
     ap.add_argument("--ai-source", help="reuse the saved AI line corrections and hint zones from this track")
+    ap.add_argument("--marks", help="a JSON file of the guard rails and widths marked on the route (usermarks)")
     ap.add_argument("--circuit-source", help="reuse this installed Circuit's full saved line for Rebuild")
     ap.add_argument("--clean", action="store_true", help="delete the temporary data afterwards")
     ap.add_argument("--result", action="store_true", help="a line RESULT <json> at the end (for server.py)")
@@ -934,10 +1015,11 @@ def main():
     if a.ai_source:
         source = Path(make_track_folder.AC) / "content" / "tracks" / slug(a.ai_source)
         moves, margins = aicorrections.recipe(source), aimargins.recipe(source)
+    marks = json.loads(Path(a.marks).read_text(encoding="utf-8")) if a.marks else []
     res = build(pts, a.width, a.name, a.title, clean=a.clean, area=a.area, progress=progress, line=line, circuit_timing=timing,
                 ai_corrections=moves, ai_margins=margins,
                 cache_gb=settings.load()["cache_gb"] if a.cache_gb is None else a.cache_gb,
-                kind="circuit" if a.circuit else "route")
+                kind="circuit" if a.circuit else "route", marks=marks)
     if a.result:
         print("RESULT " + json.dumps({k: v for k, v in res.items() if k != "tris"}, default=float), flush=True)
 

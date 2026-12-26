@@ -11,6 +11,18 @@ import roadmesh
 from track import kn5
 
 
+class DrawnRailTest(unittest.TestCase):
+    """A guard rail drawn by hand in the Editor: stations along the clicked line, from the line kerbs use."""
+
+    def test_stations_stand_on_the_line_with_the_beam_to_its_left_about_two_metres_apart(self):
+        line = [[0, 10, -i * 0.5, 2] for i in range(41)]            # 20 m north (AC z is south), 10 m up
+        got = np.array(editorrailings.stations(line, flip=False))
+        np.testing.assert_allclose(got[[0, -1], :3], [[0, 10, 0], [0, 10, -20]])
+        self.assertEqual(len(got), 11)
+        np.testing.assert_allclose(got[:, 3:5], [[-1, 0]] * 11, atol=1e-9)       # west: left of the way
+        np.testing.assert_allclose(np.array(editorrailings.stations(line, flip=True))[:, 3:5], [[1, 0]] * 11, atol=1e-9)
+
+
 class RailingTest(unittest.TestCase):
     def test_red_guardrail_has_steel_shape_and_red_atlas_colour(self):
         from scenery import bridgerails, catalogue

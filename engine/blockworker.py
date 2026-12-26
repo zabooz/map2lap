@@ -248,7 +248,8 @@ class _Parts:
 
 
 def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stations, buried, lamp_region, country,
-                q, rkey, centre, skin_margin=0.0, walks_raw=None, sidewalks_enabled=True):
+                q, rkey, centre, skin_margin=0.0, walks_raw=None, sidewalks_enabled=True, rails=(),
+                sidewalk_marks=()):
     """A road tile's parts in frame: tile (tx, ty) of an anchor, or a geotiles.GeoBox (its own frame, no anchor in
     it). g: the frame's grading.Grader view (None: no grading); q: the height quantum the sidewalks' curbs are put on
     (None: the ground as it is: a geotile's content); rkey: the railways' ground cache key; centre (lat, lon): the
@@ -319,6 +320,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     median_seams = []
     chunks = roadsmod.build_tile(frame, tx, ty, cells, elev, urban, walks=walks, median_seams=median_seams, deck_context=ctx, bridges=bridges, widths=_s.widths,
                                  walk_cuts=fuel_cuts,    # (the stations' made-up driveways: no sidewalk across them)
+                                 sidewalk_marks=_marked_lines(frame, sidewalk_marks),
                                  props=props, lines=lines, wires=wires, town=town, park=park,
                                  left_hand=left_hand, mph=mph, buried=buried, lamp_region=lamp_region, country=country,
                                  structures=buildingsmod.centres(items, tx, ty) if items else (),
@@ -397,6 +399,11 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     mark("guardrails")
     guardrail_rows = guardrail_rows + _median_rows(frame, near_roads, box, elev, left_hand, country, guardrail_rows,
                                                    tx, ty, deck_parts)
+    P.road_widths_near = [[np.round(np.asarray(pts)[:, :2], 2).tolist(), float(spec.width)]
+                          for _fid, spec, pts, *_ in near_roads if spec is not None and len(pts) > 1]
+    if rails:
+        guardrail_rows = _without_cleared(frame, rails, guardrail_rows)
+        guardrail_rows += _user_rails(frame, rails, near_roads, box, elev, guardrail_rows)
     guardrail_rows = roadsmod.tilt_rows_on_decks(guardrail_rows, deck_parts, bridges)
     if median_seams:
         import medians
@@ -482,7 +489,7 @@ def _approach_faces(frame, g, chunks, elev, box, bank_faces=None):
 
 
 def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, buildings, left_hand, mph, q,
-                gas_stations, buried=0.0, lamp_region=None, country=None):
+                gas_stations, buried=0.0, lamp_region=None, country=None, rails=(), sidewalk_marks=()):
     """An anchor's road tile (tx, ty) built and written (the anchor tiles: --geo-tiles off, an older mod)."""
     import roadmesh as roadmeshmod
     import roads as roadsmod
@@ -490,7 +497,8 @@ def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, 
     frame = geodesy.EnuFrame(lat, lon)
     g, _ = _s.anchor(aid, lat, lon)
     P = _tile_parts(mark, frame, (tx, ty), zoom, g, buildings, left_hand, mph, gas_stations, buried, lamp_region,
-                    country, q, (aid, lat, lon), (lat, lon), sidewalks_enabled=sidewalks)
+                    country, q, (aid, lat, lon), (lat, lon), sidewalks_enabled=sidewalks, rails=rails,
+                    sidewalk_marks=sidewalk_marks)
     P.road_owners = []
     banks = []
     approaches = _approach_faces(frame, g, P.chunks, P.elev, P.box, banks)
@@ -506,7 +514,7 @@ def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, 
                               guardrail_rows=P.guardrail_rows, garage_sound=P.garage_sound,
                               wells=P.wells, footprints=P.footprints, wall_objects=P.wall_objects,
                               walk_builder=P.walk_builder, deck_ownership=P.downers, joins=P.joins, junctions=P.pads,
-                              road_ownership=P.road_owners, stand_cuts=P.stand_cuts) + (P.fuel_pads, P.wall_cuts)
+                              road_ownership=P.road_owners, stand_cuts=P.stand_cuts) + (P.fuel_pads, P.wall_cuts, P.road_widths_near)
     mark("write")
     return out
 
@@ -550,6 +558,46 @@ def _median_rows(frame, near_roads, box, elev, left_hand, country, mapped, tx, t
     except Exception as ex:
         log.warning("median barriers: tile %s_%s: %s: %s", tx, ty, type(ex).__name__, ex)
         return []
+
+
+def _marked_lines(frame, marks):
+    """((line (k, 2) ENU m, side), ...) of marks ({"line": [[lat, lon], ...], "side": ...}, ...)."""
+    out = []
+    for mark in marks:
+        ll = np.asarray(mark["line"], np.float64).reshape(-1, 2)
+        e, n, _ = frame.geodetic_to_enu(ll[:, 0], ll[:, 1], np.zeros(len(ll)))
+        out.append((np.column_stack((e, n)), mark["side"]))
+    return out
+
+
+def _without_cleared(frame, rails, rows):
+    """rows without the map's rails along the stretches the user marked as having none."""
+    import usermarks
+    lines = []
+    for rail in rails:
+        if rail["side"] == "none":
+            ll = np.asarray(rail["line"], np.float64).reshape(-1, 2)
+            e, n, _ = frame.geodetic_to_enu(ll[:, 0], ll[:, 1], np.zeros(len(ll)))
+            lines.append((np.column_stack((e, n)), rail.get("of", "both")))
+    return usermarks.cleared(rows, lines)
+
+
+def _user_rails(frame, rails, near_roads, box, elev, mapped):
+    """The Forest rows of the guard rails the user marked (usermarks.rail_rows; rails: ({"line": [[lat, lon], ...],
+    "side": ...}, ...)), none where a rail already stands."""
+    import guardrails
+    import usermarks
+
+    def ground(xy):
+        la, lo, _ = frame.enu_to_geodetic(xy[:, 0], xy[:, 1], np.zeros(len(xy)))
+        return np.asarray(frame.geodetic_to_enu(la, lo, np.asarray(elev(la, lo), np.float64))[2], np.float64)
+    rows = []
+    for rail in rails:
+        ll = np.asarray(rail["line"], np.float64).reshape(-1, 2)
+        e, n, _ = frame.geodetic_to_enu(ll[:, 0], ll[:, 1], np.zeros(len(ll)))
+        more = usermarks.rail_rows(np.column_stack((e, n)), rail["side"], near_roads, box, ground)
+        rows += guardrails._drop_doubles(more, rows + mapped)      # (marks may overlap)
+    return rows
 
 
 PLAZA_GEO_MARGIN_M = 12.0    # m past a geotile's quad its skin's plazas are made (then cut exactly at the quad)

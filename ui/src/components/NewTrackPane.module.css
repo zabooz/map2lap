@@ -11,6 +11,7 @@
 .stops { --stop-height: 38px; --stop-gap: 6px; min-height: 0; overflow-y: auto; display: flex;
          flex-direction: column; gap: var(--stop-gap); max-height: calc(5 * var(--stop-height) + 4 * var(--stop-gap)); }
 .stop { flex: none; display: flex; gap: 6px; }
+.grip { flex: none; align-self: center; cursor: grab; color: var(--muted); user-select: none; }
 .stop input { flex: 1; min-width: 0; height: var(--stop-height); }
 .stop .tag { flex: none; align-self: center; width: 22px; height: 22px; border-radius: 50%; display: grid;
              place-items: center; font-size: 11px; font-weight: 700; background: var(--line); color: var(--muted); }

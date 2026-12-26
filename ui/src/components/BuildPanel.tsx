@@ -1,7 +1,10 @@
 import {WIDTH_RANGE} from "../hooks/useNewTrack";
-import type {BuildOptions} from "../types";
+import type {Asphalt, BuildOptions} from "../types";
 import {OptionSwitch} from "./OptionSwitch";
+import {useStored} from "../hooks/useStored";
 import styles from "./BuildPanel.module.css";
+
+const ASPHALT = [["new", "New"], ["standard", "Normal"], ["worn", "Worn"], ["broken", "Broken"]] as const;
 
 /** Generator settings for a new track or a rebuild. */
 export function BuildPanel({options, onOptions, corridor, disabled}: {
@@ -10,9 +13,15 @@ export function BuildPanel({options, onOptions, corridor, disabled}: {
 }) {
   const {terrain_cell_m: terrainCell, parked_cars: parkedCars, tree_spacing_m: treeSpacing, ground_quality: groundQuality,
          auto_stitch: autoStitch, generate_ai_line: generateAiLine} = options;
+  const [open, setOpen] = useStored<string>("map2lap.section.build", "1");
   return (
     <section className={styles.panel} data-testid="build-options" aria-labelledby="build-options-title">
-      <h2 id="build-options-title" data-testid="build-options-title" className={styles.title}>Build options</h2>
+      <div className={styles.head}>
+        <h2 id="build-options-title" data-testid="build-options-title" className={styles.title}>Build options</h2>
+        <button type="button" className={styles.fold} aria-expanded={open === "1"} aria-label={open === "1" ? "Fold build options" : "Show build options"}
+                onClick={() => setOpen(open === "1" ? "0" : "1")}>{open === "1" ? "▾" : "▸"}</button>
+      </div>
+      <div hidden={open !== "1"}>
       <div className={styles.row}>
         <div><b className={styles.label}>Terrain grid</b><span id="terrain-grid-hint" className={styles.detail}>
           {terrainCell === 2 ? "Standard mesh, smaller files" : "Finer mesh, larger files"}</span></div>
@@ -24,6 +33,13 @@ export function BuildPanel({options, onOptions, corridor, disabled}: {
           {groundQuality === "sd" ? "Standard textures, smaller files" : "Sharper ground, roads, paths and verges; more texture memory"}</span></div>
         <OptionSwitch label="HD ground textures" checked={groundQuality === "hd"} disabled={disabled} description="ground-quality-hint" off="SD" on="HD"
                       onToggle={() => onOptions({ground_quality: groundQuality === "sd" ? "hd" : "sd"})} />
+      </div>
+      <div className={`${styles.row} ${styles.cars}`}>
+        <label className={styles.label} htmlFor="asphalt" title="How the road looks. Grip stays the same.">Asphalt</label>
+        <select id="asphalt" className={styles.asphalt} value={options.asphalt} disabled={disabled}
+                onChange={e => onOptions({asphalt: e.target.value as Asphalt})}>
+          {ASPHALT.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+        </select>
       </div>
       <div className={`${styles.row} ${styles.cars}`}>
         <b className={styles.label}>Parked cars</b>
@@ -59,6 +75,7 @@ export function BuildPanel({options, onOptions, corridor, disabled}: {
         <input type="range" min={0} max={20} step={.5} value={treeSpacing} disabled={disabled}
                aria-label="Build tree minimum spacing" onChange={e => onOptions({tree_spacing_m: +e.target.value})} />
         <p className={styles.note}>Removed trees cannot be restored in the Editor.</p>
+      </div>
       </div>
     </section>
   );

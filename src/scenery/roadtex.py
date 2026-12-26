@@ -8,6 +8,7 @@
   bottom of the image depends on that, so the arrows sit at the top and mirrored in the bottom row.
 """
 import math
+import os
 import random
 
 from PIL import Image, ImageDraw, ImageStat
@@ -117,7 +118,28 @@ def _cobble(seed):
     return Image.fromarray(np.uint8(np.clip(col, 0, 255)))
 
 
-def make_surfaces(tex_dir, seed=31):
+# the asphalt's colour by its wear; cracks and patches repeat with the 4 m tile, as all of it
+ASPHALT_RGB = {"new": (60, 60, 64), "standard": (94, 94, 97), "worn": (112, 111, 109), "broken": (106, 102, 96)}
+
+
+def _asphalt(wear, seed):
+    """The asphalt tile of a wear (buildoptions.ASPHALT): one colour, worn with patches and hairline cracks, broken with
+    wide cracks, potholes and loose stones."""
+    from scenery import groundcover as gc
+    img = gc._base(ASPHALT_RGB[wear])
+    rng = random.Random(seed + 1)
+    if wear == "worn":
+        gc._dots(img, rng, [(100, 99, 98), (122, 121, 118)], 14, (30, 70))
+        gc._strokes(img, rng, [(72, 72, 74)], 40, (15, 55), 1)
+    elif wear == "broken":
+        gc._dots(img, rng, [(92, 88, 82), (120, 115, 106)], 18, (30, 80))
+        gc._strokes(img, rng, [(45, 43, 41)], 90, (20, 80), 3)
+        gc._dots(img, rng, [(58, 52, 45), (76, 68, 56)], 9, (14, 34))
+        gc._dots(img, rng, [(140, 132, 118), (80, 76, 70)], 400, (1, 4))
+    return img
+
+
+def make_surfaces(tex_dir, seed=31, wear=None):
     """The comic surfaces as road_<kind>.png into tex_dir (ground.ROAD_LOOKS)."""
     from scenery import groundcover as gc
     looks = {}
@@ -125,7 +147,8 @@ def make_surfaces(tex_dir, seed=31):
     # Asphalt and concrete in one colour; their blotches are added world-locked (ground.CALM). A first version had
     # blotches and light grains: grains below a pixel turned into noise and the blotches repeated every 4 m, which
     # looked like gravel in game, plus stripes depending on the viewing angle
-    looks["road_asphalt"] = gc._base((94, 94, 97))              # (slightly cool: beige under the warm sun otherwise)
+    wear = wear or os.environ.get("BNE_ASPHALT", "standard")
+    looks["road_asphalt"] = _asphalt(wear, seed)                 # (slightly cool: beige under the warm sun otherwise)
     looks["road_concrete"] = gc._base((172, 170, 165))
     img = gc._base((170, 160, 140))                             # gravel: lots of pebbles
     gc._dots(img, rng, [(150, 140, 122), (188, 180, 162), (134, 126, 112), (160, 150, 130)], 900, (6, 14))

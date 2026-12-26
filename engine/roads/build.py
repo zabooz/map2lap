@@ -211,7 +211,7 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                buried=0.0, lamp_region=None, country=None,
                walls=None, deck_context=None, ground=None, terrain_paint=True, cover_out=None, walk_cuts=(),
                signals=None, marks=None, roads_out=None, skin_margin=0.0, walks_raw=None, galleries=None,
-               aisles_out=None, wall_cuts=None, median_seams=None):
+               aisles_out=None, wall_cuts=None, median_seams=None, sidewalk_marks=()):
     """The chunks of one tile. wall_cuts: a list that gets the lines the ground is cut along (retaining_walls' cut_lines). cells: the mapgeom.Features of the "roads" layer of every cell touching
     the tile; elev(lat, lon) -> metres (the DEM); urban_fn: as road_specs. Features in several cells are
     taken once (by id). The carriageways, then each road's sidewalks / gutters / markings (extras), cut
@@ -292,6 +292,10 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                        else sp._replace(urban=False, median=None) if fid in short_apps
                        else sp),
                       pts, lon) for fid, sp, pts, lon in roads]
+    if sidewalk_marks:          # (the user's: usermarks.sidewalks)
+        import usermarks
+        roads, marked_cuts = usermarks.sidewalks(roads, sidewalk_marks)
+        walk_cuts = list(walk_cuts) + marked_cuts
     chunks = []
     if roads_out is not None:
         roads_out.extend(roads)

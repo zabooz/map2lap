@@ -8,6 +8,8 @@ import styles from "./EditorScene.module.css";
 import {EditTools} from "./EditTools";
 import {TrackView, type Say} from "./scene/view";
 import {PointerInfo} from "./inspector/PointerInfo";
+import {EditorStreetView} from "./inspector/StreetView";
+import {CarReference} from "./inspector/CarReference";
 import {InspectorPanel} from "./inspector/Inspector";
 import {FileButtons, ToolPanel} from "./tools/ToolPanel";
 import {TrackLoading} from "./TrackLoading";
@@ -82,6 +84,8 @@ export default function EditorScene({name, title, song, source = "built", routeT
           style={{left: rectangle.x, top: rectangle.y, width: rectangle.width, height: rectangle.height}} />}
         {view && readOnly && loaded === trackKey && <TrackPreview source={source} key={trackKey} view={view} song={song} visible={visible} sidebar={toolsHost} />}
         {view && name && !readOnly && <PointerInfo key={trackKey} view={view} />}
+        {view && name && !readOnly && loaded === trackKey && <EditorStreetView key={`street ${trackKey}`} view={view} />}
+        {view && name && !readOnly && loaded === trackKey && <CarReference key={`car ${trackKey}`} view={view} />}
       {view && name && !readOnly && <EditTools loaded={loaded === trackKey} routeTrack={routeTrack} kunos={kunos} key={`${name} ${built}`} name={name} title={title} timedMode={timedMode} visible={visible} taken={taken} view={view} fileHost={fileHost} savedHost={savedHost} toolsHost={toolsHost} elevationSpeed={controls.elevationSpeed}
                                   inspectorHost={inspectorHost} buildOptions={buildOptions}
                                   reopen={openTrack} onSaved={onSaved} onDelete={onDelete} />}

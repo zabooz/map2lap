@@ -191,7 +191,7 @@ export function App() {
   const installingPicked = official.installing && official.installing.id === pickedOfficial?.id ? official.installing : null;
   const options: BuildOptions = mine ? {infer_sidewalks: picked?.infer_sidewalks ?? true, terrain_cell_m: picked?.terrain_cell_m ?? 2, parked_cars: picked?.parked_cars ?? true,
     tree_spacing_m: picked?.tree_spacing_m ?? 0, ground_quality: picked?.ground_quality ?? "sd", auto_stitch: picked?.auto_stitch ?? false,
-    generate_ai_line: picked?.generate_ai_line ?? true, ...(picked ? rebuildOptions[picked.name] : {})} : track.options;
+    generate_ai_line: picked?.generate_ai_line ?? true, asphalt: picked?.asphalt ?? "standard", ...(picked ? rebuildOptions[picked.name] : {})} : track.options;
   const setOptions = (value: Partial<BuildOptions>) => {
     if (mine && picked) setRebuildOptions(old => ({...old, [picked.name]: {...old[picked.name], ...value}}));
     else track.setOptions(value);
@@ -337,7 +337,9 @@ export function App() {
   const feedback = useFeedback();
   const unread = feedback.reports.some(feedback.unread);
   const openFeedback = () => { setFeedbackOpen(true); void feedback.reload(true); };
-  const hint = !kunos && !songs && HINTS[tab === "new" ? track.mode : tab];
+  const hint = tab === "new" && track.editing === "widths" ? "Click a stretch of road to change its width"
+    : tab === "new" && track.markTool ? `Click where the ${track.markTool.kind === "layout" ? "stage" : track.markTool.kind === "walk" ? "sidewalk" : "guard rail"} ${track.markStart ? "ends" : "starts"}, on the route`
+    : !kunos && !songs && HINTS[tab === "new" ? track.mode : tab];
 
   return (
     <>

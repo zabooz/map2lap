@@ -2,8 +2,10 @@
 
     python -m track.kn5 <file.kn5>        # (in src/) overview + check that reading ends exactly at the end of the file
 """
+import os
 import struct
 import sys
+import time
 from collections import namedtuple
 from dataclasses import dataclass, field
 
@@ -565,17 +567,34 @@ def write_streamed(path, textures, materials, root, chunk_files, n_chunk_nodes, 
     (written by the worker processes) and are only appended; root.children follow after them. This way the main
     process never holds the whole track in memory (Vienna: a 9.9 GB kn5)."""
     import shutil
-    with open(path, "wb") as f:
-        for b in header_bytes(textures, materials, version):
-            f.write(b)
-        for b in node_bytes(root, children=n_chunk_nodes + len(root.children)):
-            f.write(b)
-        for p in chunk_files:
-            with open(p, "rb") as c:
-                shutil.copyfileobj(c, f, 16 << 20)
-        for ch in root.children:
-            for b in node_bytes(ch):
+    staged = str(path) + ".tmp"     # (not *.kn5: a failed or killed write leaves the installed track as it was)
+    try:
+        with open(staged, "wb") as f:
+            for b in header_bytes(textures, materials, version):
                 f.write(b)
+            for b in node_bytes(root, children=n_chunk_nodes + len(root.children)):
+                f.write(b)
+            for p in chunk_files:
+                with open(p, "rb") as c:
+                    shutil.copyfileobj(c, f, 16 << 20)
+            for ch in root.children:
+                for b in node_bytes(ch):
+                    f.write(b)
+        _swap_in(staged, path)
+    finally:
+        if os.path.exists(staged):
+            os.remove(staged)
+
+
+def _swap_in(staged, path, waits=(0.2, 0.4, 0.8, 1.6, 3.2)):
+    """os.replace, tried again while another program (an antivirus, Content Manager's preview) holds the old file open."""
+    for wait in (*waits, None):
+        try:
+            return os.replace(staged, path)
+        except PermissionError:
+            if wait is None:
+                raise
+            time.sleep(wait)
 
 
 def walk(n, depth=0):

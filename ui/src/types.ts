@@ -1,4 +1,5 @@
 // What the server (src/server.py) answers.
+import type {RoadMark} from "./roadMarks";
 export type LatLon = [number, number];
 /** [south, west, north, east] */
 export type Box = [number, number, number, number];
@@ -35,7 +36,8 @@ export interface SongChoice {
 }
 export type TrackGroup = "built" | "songs" | "official" | "kunos";
 export type TerrainCell = 1 | 2;
-export interface BuildOptions {infer_sidewalks: boolean; terrain_cell_m: TerrainCell; parked_cars: boolean; tree_spacing_m: number; ground_quality: "sd" | "hd"; auto_stitch: boolean; generate_ai_line: boolean;}
+export type Asphalt = "new" | "standard" | "worn" | "broken";
+export interface BuildOptions {infer_sidewalks: boolean; terrain_cell_m: TerrainCell; parked_cars: boolean; tree_spacing_m: number; ground_quality: "sd" | "hd"; auto_stitch: boolean; generate_ai_line: boolean; asphalt: Asphalt;}
 export interface BestLap {car: string; time_ms: number;}
 export interface TrackEditorState {draft: number; repair: boolean;}
 /** An official track (My tracks → Map2Lap): the catalog's version, the installed one (null: not installed). */
@@ -144,6 +146,7 @@ export interface CodeContent extends Partial<BuildOptions> {
   area?: Box;
   width?: number;
   points?: LatLon[];
+  marks?: RoadMark[];
 }
 /** Editor loading: unknown amount is null, no active load is undefined; otherwise a fraction of completed tasks. */
 /** What a track's loading says. progress: undefined when done, null while how far is not known.

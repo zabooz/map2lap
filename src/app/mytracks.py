@@ -15,6 +15,8 @@ have the file: while their work folder is still there (out/tracks/<name>/tiles/a
 """
 import json
 import os
+import threading
+import time
 
 from app import buildoptions, trackcode, version
 from app.paths import ROOT
@@ -37,8 +39,22 @@ def thin(latlon, n=LINE_MAX):
 
 
 def save(root, info):
-    with open(os.path.join(root, FILE), "w", encoding="utf-8") as f:
-        json.dump(info, f, ensure_ascii=False)
+    path = os.path.join(root, FILE)
+    new = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"  # (own name per saver; renamed when whole)
+    try:
+        with open(new, "w", encoding="utf-8") as f:
+            json.dump(info, f, ensure_ascii=False)
+        for attempt in range(20):
+            try:
+                os.replace(new, path)
+                break
+            except PermissionError:     # (Windows: not while another process has the file open)
+                if attempt == 19:
+                    raise
+                time.sleep(0.05)
+    finally:
+        if os.path.exists(new):
+            os.remove(new)
 
 
 def circuit_timing(timing):
@@ -47,12 +63,14 @@ def circuit_timing(timing):
 
 
 def load(track_dir):
-    """The track's saved settings (or filled in from its work folder); None: none."""
+    """The track's saved settings (or filled in from its work folder); None: none, or a file that cannot be read."""
     try:
         with open(os.path.join(track_dir, FILE), encoding="utf-8") as f:
             return json.load(f)
-    except (OSError, ValueError):
+    except FileNotFoundError:
         pass
+    except (OSError, ValueError):
+        return None             # (there but unreadable: filling it in would overwrite the Editor's recipe)
     info = _from_work(track_dir)
     if info is not None:
         try:
@@ -100,7 +118,8 @@ def _from_work(track_dir):
     kn5 = os.path.join(track_dir, name + ".kn5")
     info = {"title": ui.get("name") or name, "points": anc["points"] or [], "width": None if area else anc.get("width"),
             "area": area, "length_m": anc.get("length_m", 0.0), "area_m": area_m, "tiles": len(anc["tiles"]),
-            "built": os.path.getmtime(kn5) if os.path.exists(kn5) else None, "line": line, **buildoptions.checked(anc)}
+            "built": os.path.getmtime(kn5) if os.path.exists(kn5) else None, "line": line, **buildoptions.checked(anc),
+            **({"marks": anc["marks"]} if anc.get("marks") else {})}
     if _kind(anc) == "circuit":
         info.update(kind="circuit", route_end=len(anc["route"]) - 1, timing=circuit_timing(anc.get("timing")))
     return info
@@ -147,7 +166,8 @@ def _same(info):
     kind = _kind(info)
     if kind == "area":
         return ("area", *options) + tuple(round(float(v), 5) for v in info["area"])
-    return (kind, *options, round(float(info.get("width") or 0), 1)) + tuple(
+    marks = json.dumps(info.get("marks") or [], sort_keys=True)     # (other guard rails: another track)
+    return (kind, *options, round(float(info.get("width") or 0), 1), marks) + tuple(
         (round(a, 5), round(b, 5)) for a, b in info["points"])
 
 

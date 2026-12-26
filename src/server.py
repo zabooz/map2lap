@@ -19,6 +19,7 @@ import queue
 import re
 import secrets
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -26,7 +27,6 @@ import tempfile
 import threading
 import time
 import traceback
-import webbrowser
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -41,9 +41,12 @@ import generator  # noqa: E402
 import numpy as np  # noqa: E402
 import plancache  # noqa: E402  (the engine's: generator put it on the path)
 
-from app import (acplugin, ailanejobs, builtroad, csp, debugapp, feedback, mapcache, materiallibrary, objectlibrary, modeldata, mytracks, railbridges, roadbend, roadnet, roadregion, roadseparation, settings, sidewalkcuts, system, trackband, trackcode, trackcopy, trackedits, trackheights, trackkerbs, tracknative, trackstitch, tracksource, tracksurfaces,  # noqa: E402
+from app import (window, acplugin, ailanejobs, builtroad, csp, debugapp, feedback, mapcache, materiallibrary, objectlibrary, modeldata, mytracks, railbridges, roadbend, roadnet, roadregion, roadseparation, settings, sidewalkcuts, system, trackband, trackcode, trackcopy, trackedits, trackheights, trackkerbs, tracknative, trackstitch, tracksource, tracksurfaces,  # noqa: E402
                  trackdetail, trackinspect, trackpaint, trackview, updater, version, weather)
 from app.paths import ROOT, SRC  # noqa: E402
+import usermarks  # noqa: E402  (engine: on the path through the imports above)
+import raildetect  # noqa: E402
+import widthmeasure  # noqa: E402
 from track import songpresets  # noqa: E402
 from app import garage, garagebench, garagebodydecals, garagesidewall, musicsource, musictrack, multiplayer, official, racecarassets, raceview, sitefeed  # noqa: E402
 from app import kunosimport, kunostracks, kunosview, lobby, lobbydigest, lobbyfresh  # noqa: E402
@@ -90,6 +93,10 @@ SIDEWALK_PATH = re.compile(r"/api/editor/([^/]+)/(?:sidewalk|guardrail)")
 KERB_PATH = re.compile(r"/api/editor/([^/]+)/kerb/way")
 STITCH_PATH = re.compile(r"/api/editor/([^/]+)/stitch/way")
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
+# What the page POSTs: none of these can be sent by another site without asking first.
+POST_TYPES = ("application/json", "application/octet-stream", "application/x-map2lap-glb", "application/x-map2lap-image")
+MAX_POINTS = 200                # (pins of one build; a build asks the router for them)
+CORRIDOR_M = (30.0, 400.0)      # (the page's slider, ui/src/hooks/useNewTrack.ts WIDTH_RANGE)
 TITLE_MAX = 80                  # (a track's name as Save in the Editor takes it: longer ones are cut)
 WEB = os.path.join(SRC, "web")      # the page as built from ui/ (bun run build)
 WEB_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -111,18 +118,18 @@ def build_log(name, clean):
 
 
 def run_build(args, name, clean, started, terrain_cell_m=2, parked_cars=True, tree_spacing_m=0, ground_quality="sd",
-              auto_stitch=False, generate_ai_line=True, infer_sidewalks=True):
+              auto_stitch=False, generate_ai_line=True, infer_sidewalks=True, asphalt="standard"):
     model = Path(settings.ac_path(), "content", "tracks", name, name + ".kn5")
     with ailanejobs.changing(model, drain=True):
-        _run_build(args, name, clean, started, terrain_cell_m, parked_cars, tree_spacing_m, ground_quality, auto_stitch, generate_ai_line, infer_sidewalks)
+        _run_build(args, name, clean, started, terrain_cell_m, parked_cars, tree_spacing_m, ground_quality, auto_stitch, generate_ai_line, infer_sidewalks, asphalt)
 
 
-def _run_build(args, name, clean, started, terrain_cell_m, parked_cars, tree_spacing_m, ground_quality, auto_stitch, generate_ai_line, infer_sidewalks):
+def _run_build(args, name, clean, started, terrain_cell_m, parked_cars, tree_spacing_m, ground_quality, auto_stitch, generate_ai_line, infer_sidewalks, asphalt="standard"):
     code, result, keep, pid = None, None, None, None
     try:
         keep = build_log(name, clean)
         options = {"terrain_cell_m": terrain_cell_m, "parked_cars": parked_cars, "tree_spacing_m": tree_spacing_m, "ground_quality": ground_quality,
-                   "infer_sidewalks": infer_sidewalks, "auto_stitch": auto_stitch, "generate_ai_line": generate_ai_line}
+                   "infer_sidewalks": infer_sidewalks, "auto_stitch": auto_stitch, "generate_ai_line": generate_ai_line, "asphalt": asphalt}
         p = subprocess.Popen([named.exe("build"), "-u", os.path.join(SRC, "generator.py"), "--result", *args], cwd=ROOT,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                              errors="replace", env={**named.child_env(), "PYTHONIOENCODING": "utf-8",
@@ -184,24 +191,54 @@ def _unmark():
         pass
 
 
+def _ours(root):
+    """Whether the track folder root may be written over or removed: it has Map2Lap's settings, or its ui_track.json names
+    Map2Lap as author (older and half-built tracks), or it holds no file at all. Reads only."""
+    if os.path.exists(os.path.join(root, mytracks.FILE)):
+        return True
+    try:
+        with open(os.path.join(root, "ui", "ui_track.json"), encoding="utf-8") as f:
+            return json.load(f).get("author") in mytracks.AUTHORS
+    except (OSError, ValueError, AttributeError):
+        return not any(files for _, _, files in os.walk(root))
+
+
 def tidy(name, clean, started, say=log, pid=None):
     """What an aborted build (Stop, or the server ended halfway) left behind: its temporary data (if clean), the plans
     its processes shared (of build process pid: killed, it never removed them itself, plancache.drop_runs) and a
     half-built track in AC. Half-built: its kn5 is missing or from this build, and its settings (data/map2lap.json,
     written last by the build) are not (AC won't load such a track). An old track the build hadn't touched yet
-    (Rebuild before "Writing track folder") stays."""
+    (Rebuild before "Writing track folder") stays, as does any folder that is not ours (_ours)."""
     work = os.path.join(ROOT, "out", "tracks", name)
     if clean and os.path.isdir(work):
         generator.clean_up(work, say)
+    _tidy_stages(name)
     if pid:
         plancache.drop_runs(os.path.join(ROOT, "cache"), pid)
     root = os.path.join(settings.ac_path(), "content", "tracks", name)
     info, kn5 = os.path.join(root, mytracks.FILE), os.path.join(root, name + ".kn5")
     done = os.path.exists(info) and os.path.getmtime(info) >= started
+    if not _ours(root):
+        return
+    try:
+        os.remove(kn5 + ".tmp")     # (a killed build's kn5.write_streamed leaves it)
+    except OSError:
+        pass
     touched = not os.path.exists(kn5) or os.path.getmtime(kn5) >= started
     if os.path.isdir(root) and touched and not done:
         shutil.rmtree(root, ignore_errors=True)
         say("Incomplete track removed from AC")
+
+
+def _tidy_stages(name):
+    """The folders a build's stage left when it was killed (generator._build_stages): in AC and among the work folders."""
+    own = re.compile(re.escape(name) + r"__stage\d+_tmp")
+    for folder, ours in ((os.path.join(ROOT, "out", "tracks"), lambda _root: True),
+                         (os.path.join(settings.ac_path(), "content", "tracks"), _ours)):
+        for entry in os.listdir(folder) if os.path.isdir(folder) else ():
+            root = os.path.join(folder, entry)
+            if own.fullmatch(entry) and ours(root):
+                shutil.rmtree(root, ignore_errors=True)
 
 
 def _tidy_failed(name, clean, started, pid=None):
@@ -229,6 +266,29 @@ def tidy_interrupted():
     tidy(m["name"], m.get("clean", True), m.get("started", 0.0), pid=pid)
     _unmark()
     log("Done.")
+
+
+pages = window.Pages()      # the app windows open (their /api/alive)
+
+
+def _working():
+    """Whether something is being written that closing the window must not cut off."""
+    with lock:
+        if job["state"] in ("running", "stopping") or running["clearing"]:
+            return True
+    return (trackcopy.busy() or ailanejobs.busy() or updater.state["state"] in ("downloading", "restarting")
+            or csp.busy() or official_state["state"] == "downloading" or _feed_busy())    # (a hosted lobby too)
+
+
+class _TooLarge(ValueError):
+    """A body whose declared length no request of the page has: left unread."""
+
+
+def _track_name(value):
+    """The track folder a request means by value, or None: without a name generator.slug gives "route", another track. Pure."""
+    if not isinstance(value, str) or (generator.slug(value) == "route" and value.lower() != "route"):
+        return None
+    return generator.slug(value)
 
 
 def browse_folder(start):
@@ -397,16 +457,27 @@ def run_music_build(ac, song_id, started, kind, setting, lanes, mixed_lanes, pre
 
 
 def start_build(name, title, points, width, area, terrain_cell_m=2, parked_cars=True, tree_spacing_m=0, ground_quality="sd",
-                kind="route", *, circuit_source=None, ai_source=None, auto_stitch=False, generate_ai_line=True, infer_sidewalks=True):
+                kind="route", *, circuit_source=None, ai_source=None, auto_stitch=False, generate_ai_line=True, infer_sidewalks=True,
+                marks=None, asphalt="standard"):
     """Start a build (new and rebuild); returns (HTTP code, response)."""
     if not settings.is_ac(settings.ac_path()):
         return 400, {"error": "Assetto Corsa folder not found: set it in Settings"}
     if not area and len(points) < 2:
         return 400, {"error": "Set a start and a finish, or draw an area"}
+    if not area:
+        if len(points) > MAX_POINTS:
+            return 400, {"error": f"At most {MAX_POINTS} points"}
+        try:
+            corridor = float(width or 100)
+        except (TypeError, ValueError):
+            corridor = math.nan
+        if not CORRIDOR_M[0] <= corridor <= CORRIDOR_M[1]:
+            return 400, {"error": "The corridor width is %g to %g m" % CORRIDOR_M}
     try:
         options = buildoptions.checked({"terrain_cell_m": terrain_cell_m, "parked_cars": parked_cars,
                                         "tree_spacing_m": tree_spacing_m, "ground_quality": ground_quality,
-                                        "infer_sidewalks": infer_sidewalks, "auto_stitch": auto_stitch, "generate_ai_line": generate_ai_line, "area": area})
+                                        "infer_sidewalks": infer_sidewalks, "auto_stitch": auto_stitch, "generate_ai_line": generate_ai_line, "asphalt": asphalt, "area": area})
+        marks = [] if area else usermarks.checked(marks)
     except ValueError as e:
         return 400, {"error": str(e)}
     s = settings.load()
@@ -421,6 +492,11 @@ def start_build(name, title, points, width, area, terrain_cell_m=2, parked_cars=
                 args += ["--circuit-source", circuit_source]
         if ai_source:
             args += ["--ai-source", ai_source]
+        if marks:                   # (a file: the list may be longer than a command line)
+            path = os.path.join(ROOT, "out", "marks", f"{name}.json")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            Path(path).write_text(json.dumps(marks), encoding="utf-8")
+            args += ["--marks", path]
         args += ["--width", str(float(width or 100)), "--", *(f"{la},{lo}" for la, lo in points)]
     if clean:
         args.insert(0, "--clean")
@@ -433,12 +509,16 @@ def start_build(name, title, points, width, area, terrain_cell_m=2, parked_cars=
             return saved
         if Path(settings.ac_path(), "content/tracks", name, musictrack.MARKER).exists():
             return 409, {"error": "A music track already uses this name. Choose another track name."}
+        root = os.path.join(settings.ac_path(), "content", "tracks", name)
+        if os.path.exists(root) and not _ours(root):
+            return 409, {"error": f"Assetto Corsa already has a track in {name} that is not Map2Lap's. Choose another name."}
         job.update(new_job(title, area, width, options))
         started = job["started"]
         plan = job["plan"]
     threading.Thread(target=run_build, args=(args, name, clean, started, options["terrain_cell_m"],
                                            options["parked_cars"], options["tree_spacing_m"], options["ground_quality"]),
-                     kwargs={"infer_sidewalks": options["infer_sidewalks"], "auto_stitch": options["auto_stitch"], "generate_ai_line": options["generate_ai_line"]}, daemon=True).start()
+                     kwargs={"infer_sidewalks": options["infer_sidewalks"], "auto_stitch": options["auto_stitch"], "generate_ai_line": options["generate_ai_line"],
+                             "asphalt": options["asphalt"]}, daemon=True).start()
     return 200, {"ok": True, "plan": plan}
 
 
@@ -1126,7 +1206,8 @@ def lobby_build(lobby_id):
     status, answer = start_build(track, code["title"] or view.get("title") or track, code.get("points") or [],
                                  code.get("width"), code.get("area"), code["terrain_cell_m"], code["parked_cars"],
                                  code["tree_spacing_m"], code["ground_quality"], kind=code.get("kind", "route"),
-                                 infer_sidewalks=code["infer_sidewalks"], auto_stitch=code["auto_stitch"], generate_ai_line=code["generate_ai_line"])
+                                 infer_sidewalks=code["infer_sidewalks"], auto_stitch=code["auto_stitch"], generate_ai_line=code["generate_ai_line"], asphalt=code["asphalt"],
+                                 marks=code.get("marks"))
     if status != 200:
         raise multiplayer.Refused(answer.get("error") or "The build could not start.", status)
     # The build is already running locally. Its completion still needs a checksum and report after a timeout.
@@ -1688,7 +1769,7 @@ def _install(rel):
     updater.state["state"] = "restarting"
     time.sleep(2)                   # (the page's next poll sees "restarting")
     shutdown()
-    os._exit(updater.RESTART)
+    os._exit(0 if pages.gone() else updater.RESTART)     # (window closed: the next start installs it)
 
 
 def clear_cache():
@@ -1737,6 +1818,13 @@ def clear_build_files():
 class Server(ThreadingHTTPServer):
     # (the 5 of socketserver: a burst finds the queue full, and Windows refuses the connection: the page's "Failed to fetch")
     request_queue_size = 128
+    # Windows gives SO_REUSEADDR a port another process listens on: two Map2Lap on one, the requests going to either
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequestHandler):
@@ -1769,14 +1857,25 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
         self._send(200, compressed if encoded else gzip.decompress(compressed), ctype, headers)
 
     def _body(self):
-        n = int(self.headers.get("Content-Length", 0))
+        """The JSON body; ValueError without reading it for a length no request of the page has."""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if not 0 <= n <= trackedits.MAX_PUT_BYTES:      # (the largest limit a JSON request has)
+            self.close_connection = True
+            raise _TooLarge("The request is too large")
         return json.loads(self.rfile.read(n) or b"{}")
 
-    def _own_page(self, content_type="application/json"):
+    def _own_page(self, *content_types):
         """Whether a request can only come from the page itself: another site can't send this type without asking first (no
         answer to that here), nor reach this server under another name."""
         host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
-        return host in LOCAL_HOSTS and (self.headers.get("Content-Type") or "").split(";", 1)[0].strip() == content_type
+        sent = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip()
+        own = host in LOCAL_HOSTS and sent in (content_types or ("application/json",))
+        if not own:     # (its body stays unread: on a kept-alive connection it would be read as the next request)
+            self.close_connection = True
+        return own
 
     def _import_kunos(self):
         """Import a stock Kunos layout as a new track (kunosimport.run); the answer {name, title} comes when it is whole. One
@@ -2225,10 +2324,13 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                 self._send(200, (folder / "map.png").read_bytes(), "image/png", headers={"Cache-Control": "no-store"})
             else:
                 self._send(404, {"error": "No installed stage map for this song"})
+        elif self.path == "/api/alive":       # (the app window holds it open: its end is the window closing)
+            self._alive()
         elif self.path == "/api/status":
             with lock:
                 st = dict(job)
             st["elapsed"] = ((st["ended"] or time.time()) - st["started"]) if st["started"] else None
+            st["closing"] = pages.gone()       # (a new start waits for this port)
             self._send(200, st)
         elif self.path == "/api/settings":
             self._send(200, settings_view())
@@ -2301,6 +2403,8 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             self._send(400, {"error": str(error)})
 
     def do_POST(self):
+        if not self._own_page(*POST_TYPES):     # (for every route; some ask again for their own type)
+            return self._send(403, {"error": "Only the Map2Lap page can do that"})
         if self.path in ("/api/garage/preview", "/api/garage/export", "/api/garage/delete", "/api/garage/sidewall",
                          "/api/garage/decal", "/api/garage/caps", "/api/garage/bench", "/api/garage/bench/start", "/api/garage/bench/cancel"):
             if not self._own_page():
@@ -2562,6 +2666,9 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             return self._stitch_way(stitch[1])
         try:
             body = self._body()
+        except ValueError as error:
+            return self._send(413 if isinstance(error, _TooLarge) else 400, {"error": str(error)})
+        try:
             if self.path == "/api/route":
                 points = [tuple(p) for p in body["points"]]
                 try:
@@ -2594,6 +2701,25 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                     self._send(200, {"error": str(e)})
                 else:
                     self._send(200, {**got, "current": version.TRACK_VERSION})
+            elif self.path == "/api/widths":          # the road's width along the route, from aerial photos
+                try:
+                    got = widthmeasure.for_route(body.get("route"), body.get("division", 50),
+                                                 os.path.join(ROOT, "cache"), version.USER_AGENT)
+                except ValueError as e:
+                    return self._send(200, {"error": str(e)})
+                self._send(200, got)
+            elif self.path == "/api/aerial":          # the aerial photo of a place, for the map
+                try:
+                    got = widthmeasure.aerial(body.get("at"), os.path.join(ROOT, "cache"))
+                except ValueError as e:
+                    return self._send(200, {"error": str(e)})
+                self._send(200, got)
+            elif self.path == "/api/rails":           # where the route probably has guard rails
+                try:
+                    got = raildetect.for_route(body.get("route"), os.path.join(ROOT, "cache"))
+                except ValueError as e:
+                    return self._send(200, {"error": str(e)})
+                self._send(200, got)
             elif self.path == "/api/search":          # places for the start/finish/place fields
                 self._send(200, {"places": generator.search((body.get("q") or "").strip()[:200])})
             elif self.path == "/api/settings":
@@ -2646,9 +2772,11 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                                         body.get("width", 100), body.get("area"), body.get("terrain_cell_m", 2),
                                         body.get("parked_cars", True), body.get("tree_spacing_m", 0),
                                         body.get("ground_quality", "sd"), auto_stitch=body.get("auto_stitch", False),
-                                        infer_sidewalks=body.get("infer_sidewalks", True), generate_ai_line=body.get("generate_ai_line", True), **mode))
+                                        infer_sidewalks=body.get("infer_sidewalks", True), generate_ai_line=body.get("generate_ai_line", True), marks=body.get("marks"),
+                                        asphalt=body.get("asphalt", "standard"), **mode))
             elif self.path == "/api/rebuild":           # a track from "My tracks" with its settings,
-                name = generator.slug(body.get("name") or "")      # replaced or (copy) as a new one next to it
+                if not (name := _track_name(body.get("name"))):    # replaced or (copy) as a new one next to it
+                    return self._send(400, {"error": "No track named"})
                 info = mytracks.load(os.path.join(settings.ac_path(), "content", "tracks", name))
                 if info is None:
                     return self._send(404, {"error": "No saved build settings for this track"})
@@ -2668,7 +2796,9 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                                         body.get("ground_quality", info.get("ground_quality", "sd")),
                                         auto_stitch=body.get("auto_stitch", info.get("auto_stitch", False)),
                                         infer_sidewalks=body.get("infer_sidewalks", info.get("infer_sidewalks", True)),
-                                        generate_ai_line=body.get("generate_ai_line", info.get("generate_ai_line", True)), **mode))
+                                        generate_ai_line=body.get("generate_ai_line", info.get("generate_ai_line", True)),
+                                        marks=info.get("marks"),
+                                        asphalt=body.get("asphalt", info.get("asphalt", "standard")), **mode))
             elif self.path == "/api/kunos/play":
                 name, layout = body.get("name"), body.get("layout")
                 if not isinstance(name, str) or name not in kunostracks.LAYOUTS or not isinstance(layout, str):
@@ -2677,10 +2807,12 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                                  session=body.get("session"), laps=body.get("laps"), ai=body.get("ai"),
                                  grip=body.get("grip"), stock_layout=layout))
             elif self.path == "/api/play":
-                if body.get("hotlap", False) is not False:
+                if not (name := _track_name(body.get("name"))):
+                    self._send(400, {"error": "No track named"})
+                elif body.get("hotlap", False) is not False:
                     self._send(400, {"error": "Choose the session with the session field"})
                 else:
-                    self._send(*play(generator.slug(body.get("name") or ""), body.get("clock"), body.get("weather"),
+                    self._send(*play(name, body.get("clock"), body.get("weather"),
                                      body.get("car"), session=body.get("session"), laps=body.get("laps"), ai=body.get("ai"),
                                      grip=body.get("grip"), music_no_damage=body.get("music_no_damage", False),
                                      music_no_fuel=body.get("music_no_fuel", False), music_traffic=body.get("music_traffic", False),
@@ -2692,7 +2824,9 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             elif self.path == "/api/official/install":
                 self._send(*official_install(str(body.get("id") or "")))
             elif self.path == "/api/delete":
-                self._send(*delete_track(generator.slug(body.get("name") or ""), song_tracks=body.get("song_tracks") is True,
+                if not (name := _track_name(body.get("name"))):
+                    return self._send(400, {"error": "No track named"})
+                self._send(*delete_track(name, song_tracks=body.get("song_tracks") is True,
                                          song_file=body.get("song_file") is True))
             elif self.path == "/api/cache/clear":
                 self._send(*clear_cache())
@@ -2716,20 +2850,47 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
         except Exception as e:
             self._send(500, {"error": str(e)})
 
+    def _alive(self):
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+        if host not in LOCAL_HOSTS or self.headers.get("Sec-Fetch-Site") != "same-origin":
+            return self._send(403, {"error": "Only the Map2Lap page can do that"})
+        self.close_connection = True
+        pages.open(time.monotonic())
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(b"retry: 1000\n\n")
+            while True:             # (writing is how a connection the other side closed shows)
+                self.wfile.write(b":\n\n")
+                self.wfile.flush()
+                time.sleep(1.0)
+        except OSError:
+            pass
+        finally:
+            pages.close(time.monotonic())
+
     def log_message(self, fmt, *args):      # (no line per status request in the terminal)
         pass
 
 
 if __name__ == "__main__":
     system.trust_windows_certificates()
-    srv = Server(("127.0.0.1", PORT), Handler)
-    tidy_interrupted()
+    # (--no-browser: the start after an update, whose window waits on the usual port)
+    wait = "--no-browser" in os.sys.argv or window.is_closing(PORT)
+    srv, _ = window.serve(lambda port: Server(("127.0.0.1", port), Handler), PORT, wait_s=10.0 if wait else 0.0)
+    held, alone = window.hold(os.path.join(ROOT, "out"), srv.server_port)     # (held: locked while this runs)
+    if alone:       # (another Map2Lap's build is running, not cut off)
+        tidy_interrupted()
     _retire_route_layouts(settings.ac_path())
     _resume_best()
     if settings.ac_path() and multiplayer.pending(Path(race_ini())):
         multiplayer.watch(Path(race_ini()))
     try:
-        trackcopy.tidy(settings.ac_path() or "")
+        if alone:
+            trackcopy.tidy(settings.ac_path() or "")
     except OSError:
         pass                            # (AC folder not reachable: the next try makes its own room)
     updater.drop_old()
@@ -2737,9 +2898,11 @@ if __name__ == "__main__":
         debugapp.sync(settings.ac_path(), settings.load()["debug_app"])
     except OSError:
         pass
-    print(f"Map2Lap: http://localhost:{PORT}  (stop with Ctrl+C)", flush=True)
+    url = f"http://localhost:{srv.server_port}"
+    print(f"Map2Lap: {url}  (closing its window stops it, or Ctrl+C)", flush=True)
     if "--no-browser" not in os.sys.argv:
-        webbrowser.open(f"http://localhost:{PORT}")
+        window.show(url + "/#app")
+    threading.Thread(target=window.watch, args=(pages, _working, srv.shutdown), daemon=True).start()
     try:
         srv.serve_forever()
     finally:
