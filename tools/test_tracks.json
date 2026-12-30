@@ -780,7 +780,7 @@
   ],
   "width": 60.0,
   "reference": {
-   "road_obstructions": 5,
+   "road_obstructions": 0,
    "clearance_partial_m": 0.0,
    "clearance_missing_m": 0.0,
    "off_road_m": 0,

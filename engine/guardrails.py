@@ -601,8 +601,79 @@ def _self_doubles(rows, dist=0.9, dot=0.8, dz=1.5):
 
 
 
+# A barrier is mapped where it stands; a road is drawn at its lane count's or its class's width. Where the drawn road is
+# wider than the real one, the mapped line lies on the asphalt (Jalan Raya Puncak above Cisarua, -6.7021, 106.9810: a
+# trunk road drawn 9 m wide, its rails up to 1 m inside), and the car meets a wall in its lane. Such a module stands
+# at the drawn edge, on its own side of the road.
+ROAD_EDGE_CLEAR_M = 0.3         # m from a carriageway's edge to the barrier's line: the widest model's half width (the
+                                # jersey barrier's foot; a rail's beam stands 0.15 m off its line, and a 3 m module's
+                                # middle 0.1 m inside its ends' line on a bend of 11 m radius)
+ROAD_CENTRE_SHARE = 0.5         # of the half width: a barrier nearer the centre line than this divides the road (a
+                                # median on a road mapped as one line) and stays. Fails for an edge rail on a road drawn
+                                # at more than twice its width: it stays on the asphalt
+
+
+def _beside(points, line):
+    """Per point (n, 2) against a road's centre line (k, 2): its distance m, the unit direction from the line to it
+    (n, 2), and whether it lies past the line's end (the carriageway ends there: the rail across the head of a dead
+    end is not in it). Pure."""
+    a, d = line[:-1], np.diff(line, axis=0)
+    t = ((points[:, None, :] - a[None]) * d[None]).sum(2) / np.maximum((d * d).sum(1), 1e-12)[None]
+    off = points[:, None, :] - (a[None] + np.clip(t, 0.0, 1.0)[..., None] * d[None])
+    dist = np.hypot(off[..., 0], off[..., 1])
+    j = dist.argmin(1)
+    rows = np.arange(len(points))
+    dist, off, t = dist[rows, j], off[rows, j], t[rows, j]
+    past = ((j == 0) & (t < 0.0)) | ((j == len(a) - 1) & (t > 1.0))
+    return dist, off / np.maximum(dist, 1e-9)[:, None], past
+
+
+def clear_of_carriageways(points, carriageways, clear=ROAD_EDGE_CLEAR_M):
+    """points (n, 2) with those inside a carriageway moved straight out to clear m beyond its edge. carriageways:
+    [(centre line (k, 2), half width m)] of the ground roads as drawn. A point in a road's middle
+    (ROAD_CENTRE_SHARE) stays. One is moved out of the road it lies deepest in, and only where it then stands in no
+    other (between two carriageways drawn into each other it keeps its place). Pure."""
+    points = np.asarray(points, np.float64).reshape(-1, 2)
+    lines = [(np.asarray(xy, np.float64)[:, :2], float(half)) for xy, half in carriageways if len(xy) >= 2]
+    if not len(points) or not lines:
+        return points
+    reach = max(half for _xy, half in lines) + clear
+    lo, hi = points.min(0) - reach, points.max(0) + reach
+    lines = [(xy, half) for xy, half in lines if (xy.max(0) >= lo).all() and (xy.min(0) <= hi).all()]
+    if not lines:
+        return points
+    depth, out = [], []
+    for xy, half in lines:
+        dist, direction, past = _beside(points, xy)
+        edge = (dist < half + clear) & (dist >= ROAD_CENTRE_SHARE * half) & ~past
+        depth.append(np.where(edge, half + clear - dist, 0.0))
+        out.append(direction)
+    depth = np.stack(depth)
+    k, rows = depth.argmax(0), np.arange(len(points))
+    moved = points + depth[k, rows][:, None] * np.stack(out)[k, rows]
+    again = np.zeros(len(points), bool)
+    for xy, half in lines:              # (less 1 mm: a point moved to that distance is clear)
+        dist, _direction, past = _beside(moved, xy)
+        again |= (dist < half + clear - 1e-3) & ~past
+    return np.where(again[:, None], points, moved)
+
+
+def _clear_placements(placements, carriageways):
+    """The ground modules' ends ("a", "b" of each placement, in place) moved out of the drawn carriageways: a
+    two-sided rail's line by half its two rails' spacing more, so the inner one is clear too."""
+    for two_sided in (False, True):
+        ground = [pl for pl in placements if pl["mode"] in ("ground", "beside") and pl["two_sided"] == two_sided]
+        if not ground:
+            continue
+        ends = np.array([pl[k] for pl in ground for k in ("a", "b")], np.float64)
+        clear = ROAD_EDGE_CLEAR_M + (0.5 * TWO_SIDED_SPACING_M if two_sided else 0.0)
+        ends = clear_of_carriageways(ends, carriageways, clear)
+        for i, pl in enumerate(ground):
+            pl["a"], pl["b"] = ends[2 * i], ends[2 * i + 1]
+
+
 def forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bridge_rails=False,
-                supported_decks_out=None):
+                supported_decks_out=None, carriageways=None):
     """Return Forest-item rows for the stock Italy guardrail model.
 
     Row layout matches trees.lua:
@@ -617,6 +688,8 @@ def forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bridge_rail
     ground level, and perpendicular crossings are not treated as bridge rails. Rails hanging far under a deck
     are dropped, and aligned approach rails join the bridge over JOIN_LENGTH_M.
     When supplied, supported_decks_out receives the indices of decks supported by mapped rails.
+    carriageways ([(centre line (k, 2), half width m)], the ground roads as drawn): a ground module mapped inside one
+    stands at its edge (clear_of_carriageways).
     """
     if supported_decks_out is not None:
         supported_decks_out.clear()
@@ -796,6 +869,8 @@ def forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bridge_rail
             supported_decks_out.update(supported_decks)
         return rails
 
+    if carriageways:
+        _clear_placements(placements, carriageways)
     # Join first (moves the module's ends), then the two-sided offset on the moved line.
     for pl in placements:
         a, b = pl["a"], pl["b"]

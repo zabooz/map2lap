@@ -156,6 +156,83 @@ class GuardrailForestTest(unittest.TestCase):
         self.assertLess((one[2] - 50.0) * one[12], 0.0)
         self.assertLess((back[2] - 50.0) * back[12], 0.0)
 
+    def test_a_rail_mapped_inside_a_drawn_carriageway_stands_at_its_edge(self):
+        """A rail is mapped where it stands, the road is drawn at its class's or lane count's width: on a road drawn
+        wider than it is, the mapped rail lies inside the asphalt (Jalan Raya Puncak above Cisarua, -6.7021, 106.9810:
+        a trunk road drawn 9 m wide, its rails up to 1 m inside). It stands at the drawn edge then, on its own side."""
+        flat = lambda la, lo: np.zeros_like(np.asarray(la, np.float64))
+        box = (0.0, 0.0, 256.0, 256.0)
+        road = [(np.array([[0.0, 50.0], [200.0, 50.0]]), 4.5)]              # 9 m wide, along y = 50
+        clear = 4.5 + guardrails.ROAD_EDGE_CLEAR_M
+        for y, side in ((53.5, 1.0), (46.2, -1.0)):                         # 1.0 m and 0.7 m inside its edges
+            with self.subTest(y=y):
+                feats = self.features("guard_rail", xy=[[10.0, y], [90.0, y]])
+                mapped = guardrails.forest_rows(self.frame, lambda _key: feats, box, flat)
+                self.assertTrue(all(abs(r[2] - 50.0) < 4.5 for r in mapped), "as mapped it stands on the asphalt")
+                rows = guardrails.forest_rows(self.frame, lambda _key: feats, box, flat, carriageways=road)
+                self.assertEqual(len(rows), len(mapped))
+                for r, m in zip(rows, mapped):
+                    self.assertAlmostEqual(side * (r[2] - 50.0), clear, places=3)
+                    self.assertAlmostEqual(r[1], m[1], places=3)            # not moved along the road
+                    np.testing.assert_allclose(r[8:17], m[8:17], atol=1e-6)     # still along it
+        outside = self.features("guard_rail", xy=[[10.0, 56.0], [90.0, 56.0]])
+        self.assertEqual(guardrails.forest_rows(self.frame, lambda _key: outside, box, flat, carriageways=road),
+                         guardrails.forest_rows(self.frame, lambda _key: outside, box, flat),
+                         "a rail beside the road keeps its mapped place")
+
+    def test_a_two_sided_rail_s_inner_side_is_clear_of_the_carriageway_too(self):
+        flat = lambda la, lo: np.zeros_like(np.asarray(la, np.float64))
+        feats = self.features("guard_rail", tags={"two_sided": "yes"}, xy=[[10.0, 54.0], [90.0, 54.0]])
+        rows = guardrails.forest_rows(self.frame, lambda _key: feats, (0.0, 0.0, 256.0, 256.0), flat,
+                                      carriageways=[(np.array([[0.0, 50.0], [200.0, 50.0]]), 4.5)])
+        self.assertAlmostEqual(min(r[2] for r in rows) - 50.0, 4.5 + guardrails.ROAD_EDGE_CLEAR_M, places=3)
+
+    def test_a_barrier_in_the_middle_of_a_road_or_past_its_end_stays(self):
+        """A barrier nearer the drawn road's centre line than its edge divides it (a median on a road mapped as one
+        line): it is no edge rail pushed aside. And a road's carriageway ends at its last point: the rail across the
+        head of a dead end, or along the far side of the road a side street meets, is not in that street."""
+        flat = lambda la, lo: np.zeros_like(np.asarray(la, np.float64))
+        box = (0.0, 0.0, 256.0, 256.0)
+        road = [(np.array([[0.0, 50.0], [200.0, 50.0]]), 4.5)]
+        for cls, y in (("jersey_barrier", 50.4), ("guard_rail", 51.9)):
+            with self.subTest(cls=cls):
+                feats = self.features(cls, xy=[[10.0, y], [90.0, y]])
+                self.assertEqual(guardrails.forest_rows(self.frame, lambda _key: feats, box, flat, carriageways=road),
+                                 guardrails.forest_rows(self.frame, lambda _key: feats, box, flat))
+        stub = [(np.array([[50.0, 10.0], [50.0, 48.0]]), 3.0)]              # a side street ending 2 m short of the rail
+        feats = self.features("guard_rail", xy=[[10.0, 50.0], [90.0, 50.0]])
+        self.assertEqual(guardrails.forest_rows(self.frame, lambda _key: feats, box, flat, carriageways=stub),
+                         guardrails.forest_rows(self.frame, lambda _key: feats, box, flat))
+
+    def test_a_rail_between_two_carriageways_drawn_into_each_other_stays(self):
+        """Out of one carriageway and into the next is no gain: the rail keeps its mapped place between them."""
+        flat = lambda la, lo: np.zeros_like(np.asarray(la, np.float64))
+        box = (0.0, 0.0, 256.0, 256.0)
+        pair = [(np.array([[0.0, 50.0], [200.0, 50.0]]), 4.5), (np.array([[0.0, 58.0], [200.0, 58.0]]), 4.5)]
+        feats = self.features("guard_rail", xy=[[10.0, 54.0], [90.0, 54.0]])
+        self.assertEqual(guardrails.forest_rows(self.frame, lambda _key: feats, box, flat, carriageways=pair),
+                         guardrails.forest_rows(self.frame, lambda _key: feats, box, flat))
+
+    def test_a_rail_keeps_to_the_outside_of_a_bend(self):
+        flat = lambda la, lo: np.zeros_like(np.asarray(la, np.float64))
+        t = np.linspace(0.0, np.pi / 2, 40)
+        bend = np.c_[20.0 + 60.0 * np.cos(t), 20.0 + 60.0 * np.sin(t)]      # radius 60 m about (20, 20), 9 m wide
+        rail = np.c_[20.0 + 63.6 * np.cos(t[4:-4]), 20.0 + 63.6 * np.sin(t[4:-4])]     # 0.9 m inside its outer edge
+        lat, lon, _ = self.frame.enu_to_geodetic(rail[:, 0], rail[:, 1], np.zeros(len(rail)))
+        feats = mapgeom.Features(layer="infrastructure", ids=np.array(["guard-1"]), kind=np.array([mapgeom.LINE], np.uint8),
+                                 part_off=np.array([0, 1], np.int64), ring_off=np.array([0, 1], np.int64),
+                                 coord_off=np.array([0, len(rail)], np.int64), lonlat=np.column_stack((lon, lat)),
+                                 attrs={"subtype": np.array(["barrier"]), "class": np.array(["guard_rail"])})
+        rows = guardrails.forest_rows(self.frame, lambda _key: feats, (0.0, 0.0, 256.0, 256.0), flat,
+                                      carriageways=[(bend, 4.5)])
+        self.assertGreater(len(rows), 20)
+        for r in rows:                      # every module's two ends are clear of the asphalt
+            c0 = np.array(r[8:10])
+            mid = np.array(r[1:3]) + (guardrails.MODULE_LENGTH_M / 2 * c0 if r[0] == 1 else
+                                      -guardrails.MODULE_LENGTH_M / 2 * c0 if r[0] == 2 else 0.0)
+            for end in (mid - 1.5 * c0, mid + 1.5 * c0):
+                self.assertGreaterEqual(np.hypot(*(end - 20.0)), 64.5 + guardrails.ROAD_EDGE_CLEAR_M - 0.02)
+
     def test_guardrails_pitch_to_the_ground_grade(self):
         feats = self.features("guard_rail", xy=[[10.0, 50.0], [90.0, 50.0]])
         # A stable east-west grade; longitude is nearly proportional to east distance here.
