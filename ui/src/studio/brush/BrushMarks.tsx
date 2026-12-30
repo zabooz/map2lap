@@ -40,20 +40,24 @@ export function BrushMarks({surface, brush, ghost, trail, pin, land}: {surface: 
   const raised = (p: Vec): EdgePoint => ({x: p.x, y: p.y, h: land?.(p) ?? height?.(p.x, p.y, true).h ?? 0});
   const line = (points: Vec[]) => trail(points.map(raised));
   const ends = chosen && stretch && stroke?.kind === "along" ? (["from", "to"] as const).map(name => {
-    const {rows} = surface.parts.find(({rows}) => rows.at(-1)!.s >= stretch[name]%surface.road.length-1e-6)!, s = stretch[name]%surface.road.length;
+    // A lap can pass its seam. An open route ends at its last row.
+    const s = stretch[name] > surface.road.length ? stretch[name]-surface.road.length : stretch[name];
+    const {rows} = surface.parts.find(({rows}) => rows.at(-1)!.s >= s-1e-6)!;
     const j = Math.max(1, rows.findIndex(r => r.s >= s-1e-6)), a = rows[j-1], b = rows[j], t = Math.max(0, Math.min(1, (s-a.s)/(b.s-a.s || 1)));
     const at = (r: typeof a) => { const p = r[stroke.side], half = Math.hypot(p.x-r.x, p.y-r.y), by = stroke.width/2; return {x: p.x+(p.x-r.x)/half*by, y: p.y+(p.y-r.y)/half*by, h: r.h}; };
     const p = at(a), q = at(b);
     return [name, {x: p.x+(q.x-p.x)*t, y: p.y+(q.y-p.y)*t, h: p.h+(q.h-p.h)*t}] as const;
   }) : [];
+  const outline = chosen && (!ghost || ghost.hover) ? draw(chosen.loops, line) : "";
   return <>
-    {!ghost && chosen && <g>
-      <path data-testid="studio-stroke-selected" d={draw(chosen.loops, line)} className={styles.chosen} fillRule="evenodd" vectorEffect="non-scaling-stroke"/>
-      {stroke!.kind === "along" && <path data-testid="studio-stroke-rim" data-pull="rim" d={draw(chosen.loops, line)} className={styles.rim} vectorEffect="non-scaling-stroke"/>}
+    {outline && <g>
+      <path d={outline} className={styles.halo} vectorEffect="non-scaling-stroke"/>
+      <path data-testid="studio-stroke-selected" d={outline} className={styles.chosen} fillRule="evenodd" vectorEffect="non-scaling-stroke"/>
+      {stroke!.kind === "along" && <path data-testid="studio-stroke-rim" data-pull="rim" d={outline} className={styles.rim} vectorEffect="non-scaling-stroke"/>}
     </g>}
     {ghost && ghost.areas.map(({loops, fill}) => <path key={fill} data-testid="studio-brush-ghost" data-erase={ghost.erase || undefined} d={draw(loops, line)}
       fill={ghost.erase ? undefined : "#"+layerOf(brush.layer).fills.find(f => f.id === brush.look.fill)!.colour.toString(16).padStart(6, "0")} className={styles.ghost} fillRule="evenodd" vectorEffect="non-scaling-stroke"/>)}
-    {!ghost && ends.map(([name, p]) => {
+    {outline && ends.map(([name, p]) => {
       const at = pin(raised(p));
       return at && <g key={name} transform={at} className={styles.end}>
         <rect x={-6} y={-6} width={12} height={12} rx={3}/>

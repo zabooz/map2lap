@@ -132,7 +132,11 @@ export function usePlanGesture(model: Studio, space: Space) {
       const {pull} = (e.target as SVGElement).dataset;
       const press = pull ? painter.pull(e,pull as "from" | "to" | "rim") : tool === "brush" ? painter.press(e) : null;
       if (press) return {action:{kind:"brush",press},h:press.h};
-      const tapped = (): Tapped => { const stroke = at || model.workspace !== "design" ? -1 : painter.tap(e); return stroke < 0 ? at : {stroke}; };
+      const tapped = (): Tapped => {
+        if (model.workspace !== "design" || !model.surface.paint.length || (at && !view)) return at;
+        const stroke = painter.tap(e, !!at);
+        return stroke < 0 ? at : {stroke};
+      };
       const held = objects.press(e,()=>pick(tapped()));
       if (held) return {action:{kind:"object",press:held},h:0};
       const chosen = tapped();

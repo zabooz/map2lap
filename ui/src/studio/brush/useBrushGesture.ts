@@ -15,7 +15,7 @@ export type BrushPress = {s: number; h: number} & (
   | {do: "along"; side: Side; from: number}
   | {do: "free"; path: Vec[]}
   | {do: "pull"; index: number; part: "from" | "to" | "rim"; was: Stretch & {width: number}; origin: number; off: number});
-export interface Ghost {areas: Area[]; erase: boolean}
+export interface Ghost {areas: Area[]; erase: boolean; hover: boolean}
 
 /** Painting for the plan and the 3D view alike. It shows an outline while the mouse is down and changes the layout on release, since
  * the land under a design takes a moment to follow. */
@@ -53,10 +53,10 @@ export function useBrushGesture(model: Studio, space: Space) {
   const close = ({s, side, off}: Spot) => off <= edge(s, side)+brush.look.along+10;
   /** The next distance along the road, counted on past the start of a lap. */
   const onward = (before: number, s: number) => plan.closed ? before+((s-before)%road.length+1.5*road.length)%road.length-road.length/2 : s;
-  const show = (shape: ReturnType<typeof stretchShape>, erase = false) => setGhost(shape && {areas: areasOf([shape]), erase});
+  const show = (shape: ReturnType<typeof stretchShape>, erase = false, hover = false) => setGhost(shape && {areas: areasOf([shape]), erase, hover});
   const look = {layer: brush.layer, fill: brush.look.fill};
-  const showAlong = (at: Stretch, width = brush.look.along, ease = brush.look.ease) => show(stretchShape(surface, {...look, width, ...ease && {ease: true}}, at));
-  const showFree = (path: Vec[]) => show(freeShape({...look, width: brush.look.free}, path), brush.mode === "erase");
+  const showAlong = (at: Stretch, width = brush.look.along, ease = brush.look.ease, hover = false) => show(stretchShape(surface, {...look, width, ...ease && {ease: true}}, at), false, hover);
+  const showFree = (path: Vec[], hover = false) => show(freeShape({...look, width: brush.look.free}, path), brush.mode === "erase", hover);
   /** The topmost stroke of this layer under a place, or -1. An eraser cannot be picked. */
   const strokeAt = (p: Vec) => {
     const {on} = areaField(surface.paint)(p.x, p.y);
@@ -118,9 +118,14 @@ export function useBrushGesture(model: Studio, space: Space) {
     const spot = e && spotAt(e);
     if (!spot || brush.mode === "along" && !close(spot)) return setGhost(null);
     // A short piece shows on which side it lies and how wide it is.
-    if (brush.mode === "along") showAlong({side: spot.side, from: Math.max(0, spot.s-1), to: Math.min(spot.s+1, plan.closed ? Infinity : road.length)}, undefined, false);
-    else showFree([spot.p]);
+    if (brush.mode === "along") showAlong({side: spot.side, from: Math.max(0, spot.s-1), to: Math.min(spot.s+1, plan.closed ? Infinity : road.length)}, undefined, false, true);
+    else showFree([spot.p], true);
   };
-  const tap = (e: Place) => { const spot = spotAt(e); return spot ? strokeAt(spot.p) : -1; };
+  const tap = (e: Place, nearRoad: boolean) => {
+    const spot = spotAt(e);
+    // In the plan the wide click target reaches into the runoff. Only the asphalt itself covers the paint.
+    if (!spot || (nearRoad && spot.off <= crossSection(plan, spot.i, spot.t).width/2)) return -1;
+    return strokeAt(spot.p);
+  };
   return {ghost, hide: () => setGhost(null), press, pull, move, hover, tap};
 }

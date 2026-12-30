@@ -49,7 +49,9 @@ const reflections=`
 
 /** Road illumination and small, depth-tested lamp halos share one set of light positions. */
 export function studioRoadLights() {
+  const selected=new Int32Array(2);
   const uniforms={
+    selectedVertices:{value:selected},
     lampTable:{value:new THREE.DataTexture()},lampGrid:{value:new THREE.Vector4()},
     lampSize:{value:new THREE.Vector4()},afterDark:{value:false},wetness:{value:0},
   };
@@ -85,6 +87,15 @@ export function studioRoadLights() {
       shader.vertexShader="varying vec3 streetPoint;\n"+shader.vertexShader.replace("#include <begin_vertex>",`
         #include <begin_vertex>
         streetPoint=position;`);
+      // Keep the asphalt texture and the light below Layout's selection colour, including red bend warnings.
+      if (!pool) {
+        shader.vertexShader="uniform ivec2 selectedVertices; attribute vec3 color; varying vec4 roadTint;\n"+shader.vertexShader.replace(
+          "#include <begin_vertex>",`
+          #include <begin_vertex>
+          bool picked=gl_VertexID>=selectedVertices.x && gl_VertexID<selectedVertices.y;
+          roadTint=vec4(color,picked ? .65 : 0.);`);
+        shader.fragmentShader="varying vec4 roadTint;\n"+shader.fragmentShader;
+      }
       // The finished asphalt can stand a few centimetres above the drawn road. The pool counts as that much nearer to the eye.
       if (pool) shader.vertexShader=shader.vertexShader.replace("#include <logdepthbuf_vertex>",`
         #include <logdepthbuf_vertex>
@@ -95,6 +106,7 @@ export function studioRoadLights() {
         ${pool ? "outgoingLight=vec3(0.);" : ""}
         if (lampGrid.z>0. && (afterDark || wetness>0.))
           outgoingLight+=lamps(streetPoint,transformDirectionByInverseViewMatrix(normal,viewMatrix),diffuseColor.rgb);
+        ${pool ? "" : "outgoingLight=mix(outgoingLight,roadTint.rgb,roadTint.a);"}
         #include <opaque_fragment>`);
     };
   }
@@ -123,7 +135,7 @@ export function studioRoadLights() {
     bulbs.geometry.setAttribute("position",new THREE.BufferAttribute(p,3));
     bulbs.geometry.setAttribute("tint",new THREE.BufferAttribute(rgb,3));
   }
-  return {bulbs,bind,update,
+  return {bulbs,bind,update,selected,
     night(value:boolean) {
       uniforms.afterDark.value=value;
       bulbs.visible=value && !!bulbs.geometry.attributes.position;

@@ -801,6 +801,7 @@ export function studioTerrain(canvas:HTMLCanvasElement,renderer:THREE.WebGLRende
     lines,
     road(geometry:THREE.BufferGeometry) {
       const meta=geometry.userData;
+      glows.selected.set(meta.selectedVertices ?? [0,0]);
       draw(geometry);
       const pictures=tile?.pictures && courseFaces(geometry)?.picture ? tile.pictures : undefined;
       if (meta.streets!==streets || meta.pictured!==!!pictures) {

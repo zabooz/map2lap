@@ -125,6 +125,11 @@ function paintCourse(geometry:THREE.BufferGeometry, surface:Drawing, selected:nu
   let row=0;
   const stations:Float32Array=geometry.userData.stations, alert=new THREE.Color(0xf36067);
   const measured=courseFaces(geometry);
+  // Textured finishes share this selection even when the triangles are sorted by material.
+  // Measured ends count vertices directly, regular ends count rows.
+  const end=(i:number)=>measured ? measured.ends[i] : ends[i]*columns;
+  geometry.userData.selectedVertices=selected>=0 && selected<surface.parts.length
+    ? [selected ? end(selected-1) : 0,end(selected)] : [0,0];
   surface.parts.forEach(({warnings},i)=>{
     const ordinary=new THREE.Color(selected===i ? 0x38cabb : 0x65727a);
     if (measured) {

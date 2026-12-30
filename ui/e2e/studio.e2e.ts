@@ -1695,6 +1695,92 @@ test("switching to Design clears the last drawing selection so Delete cannot rem
   await expect(page.getByTestId("studio-preview").locator("canvas")).toHaveAttribute("data-terrain","ready");
 });
 
+test("Design tints the selected stretch of textured asphalt in 3D and clears it on deselection",async ({page})=>{
+  await open(page);
+  await click(page,.2,.5);
+  await click(page,.6,.5);
+  await click(page,.8,.5);
+  await page.getByRole("tab",{name:"Design",exact:true}).click();
+  const canvas=preview(page);
+  await expect(canvas).toHaveAttribute("data-terrain","ready");
+  const barrier=page.getByRole("group",{name:"Barrier",exact:true}).getByRole("button",{name:"On"});
+  const turquoise=async ()=>{
+    const png=await canvas.screenshot({style:'[data-testid="studio-preview"] svg {visibility:hidden}'});
+    return page.evaluate(async data=>{
+      const bitmap=await createImageBitmap(await (await fetch("data:image/png;base64,"+data)).blob());
+      const ctx=new OffscreenCanvas(bitmap.width,bitmap.height).getContext("2d")!;
+      ctx.drawImage(bitmap,0,0);
+      const p=ctx.getImageData(0,0,bitmap.width,bitmap.height).data;
+      let count=0,x=0;
+      for (let i=0;i<p.length;i+=4) if (p[i+1]>p[i]+60 && p[i+2]>p[i]+50 && p[i+1]>130) {
+        count++;
+        x+=i/4%bitmap.width;
+      }
+      return {count,x:x/Math.max(1,count)};
+    },png.toString("base64"));
+  };
+  const blank=await turquoise();
+  await canvas.click();
+  await expect(barrier).toBeEnabled({timeout:3000});
+  const first=await turquoise();
+  expect(first.count-blank.count).toBeGreaterThan(150);
+  await button(page,"2D").click();
+  const last=await centre(page.getByTestId("studio-section").last());
+  await page.mouse.click(last.x,last.y);
+  await button(page,"3D").click();
+  const second=await turquoise();
+  expect(second.count-blank.count).toBeGreaterThan(150);
+  expect(second.x).toBeGreaterThan(first.x);
+  await canvas.click({position:{x:40,y:100}});
+  await expect(barrier).toBeDisabled();
+  expect((await turquoise()).count).toBeLessThan(blank.count+50);
+});
+
+test("Runoff keeps the selected strip and its handles visible under the moving brush in both views",async ({page})=>{
+  await designView(page,"2D");
+  await button(page,"Along road").click();
+  const section=page.getByTestId("studio-section"), mid=await centre(section);
+  const a={x:mid.x-80,y:mid.y+10}, b={x:mid.x+80,y:mid.y+10};
+  await dragMouse(page,a,b);
+  const selected=page.getByTestId("studio-stroke-selected").filter({visible:true});
+  await expect(selected).toBeVisible({timeout:3000});
+  await page.mouse.move(mid.x-100,mid.y-6);
+  await expect(page.getByTestId("studio-brush-ghost").filter({visible:true})).toBeVisible({timeout:3000});
+  await expect(selected).toBeVisible({timeout:2000});
+  const handle=page.getByTestId("studio-stroke-to").filter({visible:true});
+  await expect(handle).toBeVisible();
+  const end=await centre(handle);
+  await dragMouse(page,end,{x:end.x+30,y:end.y});
+  expect((await centre(handle)).x).toBeGreaterThan(end.x+20);
+  await button(page,"3D").click();
+  await expect(selected).toBeVisible();
+  await expect(handle).toBeVisible();
+  await button(page,"2D").click();
+  await button(page,"Along road").click();
+  await page.mouse.click(mid.x,mid.y-45);
+  await expect(selected).toHaveCount(0);
+});
+
+test("Runoff can be selected beside a narrow road and its end handle follows the finish",async ({page})=>{
+  await designView(page,"2D");
+  const section=page.getByTestId("studio-section"), mid=await centre(section);
+  const finish=()=>section.evaluate(el=>{
+    const line=el as SVGPolylineElement;
+    return line.getPointAtLength(line.getTotalLength()).matrixTransform(line.getScreenCTM()!).x;
+  });
+  await button(page,"Along road").click();
+  await dragMouse(page,{x:mid.x-80,y:mid.y+10},{x:mid.x+80,y:mid.y+10});
+  const handle=page.getByTestId("studio-stroke-to").filter({visible:true});
+  await expect(handle).toBeVisible();
+  const grip=await centre(handle);
+  await button(page,"Along road").click();
+  await expect(handle).toHaveCount(0);
+  await page.mouse.click(mid.x,grip.y);
+  await expect(handle).toBeVisible({timeout:2000});
+  await dragMouse(page,await centre(handle),{x:(await finish())+10,y:grip.y});
+  expect((await centre(handle)).x).toBeCloseTo(await finish(),0);
+});
+
 test("the asphalt stays visible above its terrain bed at the full circuit zoom",async ({page})=>{
   await open(page);
   await button(page,/Try an example/).click();

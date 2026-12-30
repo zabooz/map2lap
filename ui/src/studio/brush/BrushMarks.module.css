@@ -1,10 +1,13 @@
 .areas { pointer-events: none; fill-opacity: .85; }
-.chosen { fill: var(--accent); fill-opacity: .16; stroke: var(--accent); stroke-width: 2; pointer-events: none; }
+/* A dark keyline keeps the selection legible on gravel, grass and bright concrete in either theme. */
+.halo, .chosen { stroke-linejoin: round; pointer-events: none; }
+.halo { fill: none; stroke: #082b2b; stroke-opacity: .85; stroke-width: 5; }
+.chosen { fill: #38cabb; fill-opacity: .4; stroke: #55eddb; stroke-width: 2.5; }
 .rim { fill: none; stroke: transparent; stroke-width: 14; stroke-linejoin: round; pointer-events: stroke; cursor: ew-resize; }
 .rim:hover { stroke: color-mix(in srgb, var(--accent) 45%, transparent); }
 .ghost { fill-opacity: .7; stroke: var(--accent); stroke-width: 2; pointer-events: none; }
 .ghost[data-erase] { fill: var(--error); fill-opacity: .3; stroke: var(--error); }
 .ring { fill: none; stroke: var(--accent); stroke-width: 2; pointer-events: none; }
-.end rect { fill: var(--panel); stroke: var(--accent); stroke-width: 2.5; }
+.end rect { fill: #55eddb; stroke: #082b2b; stroke-width: 2; }
 .end circle { fill: transparent; pointer-events: all; cursor: grab; }
-.end:hover rect { fill: var(--accent); }
+.end:hover rect { fill: white; }
