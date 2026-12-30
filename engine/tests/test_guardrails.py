@@ -6,6 +6,8 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src"))
+from scenery import propsmesh
 import geodesy
 import guardrails
 import mapgeom
@@ -212,6 +214,36 @@ class GuardrailForestTest(unittest.TestCase):
         feats = self.features("guard_rail", xy=[[10.0, 54.0], [90.0, 54.0]])
         self.assertEqual(guardrails.forest_rows(self.frame, lambda _key: feats, box, flat, carriageways=pair),
                          guardrails.forest_rows(self.frame, lambda _key: feats, box, flat))
+
+    def test_moving_a_rail_does_not_put_its_wall_in_the_next_carriageway(self):
+        flat = lambda lat, lon: np.zeros_like(lat)
+        for half in (3., 4., 5.):
+            for gap in (0., .2, .7):
+                with self.subTest(half=half, gap=gap):
+                    pair = [(np.array([[0., y], [200., y]]), half) for y in (50., 50. + 2 * half + gap)]
+                    y = 50. + .75 * half
+                    rail = self.features("guard_rail", xy=[[10., y], [90., y]])
+                    rows = guardrails.forest_rows(self.frame, lambda _: rail, (0., 0., 256., 256.), flat,
+                                                  carriageways=pair)
+                    _, wall = propsmesh.rails(guardrails.GROUPS, rows)
+                    target = 50. + half + guardrails.ROAD_EDGE_CLEAR_M if gap == .7 else y
+                    np.testing.assert_allclose(wall[0][:, 1], target, atol=1e-6)
+
+    def test_an_unrelated_module_cannot_change_the_candidate_roads(self):
+        pair = [(np.array([[0., y], [200., y]]), 4.) for y in (50., 58.)]
+        pts = np.array([[15., 52.1], [20., 52.1], [150., 53.9]])
+        alone = guardrails.clear_of_carriageways(pts[:2], pair)
+        together = guardrails.clear_of_carriageways(pts, pair)
+        np.testing.assert_allclose(alone, together[:2])
+
+    def test_a_short_side_road_can_reach_only_the_middle_of_a_moved_module(self):
+        road = (np.array([[0., 50.], [200., 50.]]), 4.)
+        stub = (np.array([[21.5, 54.1], [21.5, 64.]]), 1.)
+        rail = self.features("guard_rail", xy=[[20., 53.], [23., 53.]])
+        rows = guardrails.forest_rows(self.frame, lambda _: rail, (0., 0., 256., 256.),
+                                      lambda lat, lon: np.zeros_like(lat), carriageways=[road, stub])
+        _, wall = propsmesh.rails(guardrails.GROUPS, rows)
+        self.assertLess(float(wall[0][:, 1].max()), 54.1)
 
     def test_a_rail_keeps_to_the_outside_of_a_bend(self):
         flat = lambda la, lo: np.zeros_like(np.asarray(la, np.float64))

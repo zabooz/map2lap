@@ -637,7 +637,11 @@ def clear_of_carriageways(points, carriageways, clear=ROAD_EDGE_CLEAR_M):
     lines = [(np.asarray(xy, np.float64)[:, :2], float(half)) for xy, half in carriageways if len(xy) >= 2]
     if not len(points) or not lines:
         return points
-    reach = max(half for _xy, half in lines) + clear
+    # The second check needs every road within reach of the destination, even if the whole rail
+    # started outside its search box. A point at the centre exclusion boundary travels furthest.
+    widest = max(half for _xy, half in lines)
+    max_move = (1 - ROAD_CENTRE_SHARE) * widest + clear
+    reach = max_move + widest + clear
     lo, hi = points.min(0) - reach, points.max(0) + reach
     lines = [(xy, half) for xy, half in lines if (xy.max(0) >= lo).all() and (xy.min(0) <= hi).all()]
     if not lines:
@@ -658,6 +662,38 @@ def clear_of_carriageways(points, carriageways, clear=ROAD_EDGE_CLEAR_M):
     return np.where(again[:, None], points, moved)
 
 
+def _blocked_modules(centres, directions, carriageways, extra):
+    """Which proposed rail segments meet a carriageway. centres and unit directions (n, 2), extra m for a
+    double rail. Test the full model length even where clipping shortened the mapped segment. Pure."""
+    length = MODULE_LENGTH_M / 2
+    normal = np.c_[-directions[:, 1], directions[:, 0]]
+    blocked = np.zeros(len(centres), bool)
+    lo, hi = centres.min(0), centres.max(0)
+    for xy, half in carriageways:
+        width = half + extra
+        xy = np.asarray(xy, np.float64)[:, :2]
+        if len(xy) < 2 or (xy.max(0) < lo - width - length).any() or (xy.min(0) > hi + width + length).any():
+            continue
+        # A strip with square ends and a rail segment intersect if their projections overlap on all
+        # three separating axes: along and across the road, and across the rail. A dead end stays open.
+        d = np.diff(xy, axis=0)
+        size = np.hypot(*d.T)
+        along = d / np.maximum(size[:, None], 1e-12)
+        across = np.c_[-along[:, 1], along[:, 0]]
+        delta = centres[:, None, :] - (xy[:-1] + .5 * d)
+        dot = np.abs(directions @ along.T)
+        cross = np.abs(directions @ across.T)
+        hit = (size > 0) & (np.abs((delta * along).sum(2)) <= .5 * size + length * dot)
+        hit &= np.abs((delta * across).sum(2)) < width + length * cross
+        hit &= np.abs((delta * normal[:, None]).sum(2)) < .5 * size * cross + width * dot
+        blocked |= hit.any(1)
+        if len(xy) > 2:  # inside vertices join two strips with a round corner
+            off = xy[None, 1:-1] - centres[:, None]
+            t = np.clip((off * directions[:, None]).sum(2), -length, length)
+            blocked |= (((off - t[..., None] * directions[:, None]) ** 2).sum(2) < width**2).any(1)
+    return blocked
+
+
 def _clear_placements(placements, carriageways):
     """The ground modules' ends ("a", "b" of each placement, in place) moved out of the drawn carriageways: a
     two-sided rail's line by half its two rails' spacing more, so the inner one is clear too."""
@@ -666,10 +702,26 @@ def _clear_placements(placements, carriageways):
         if not ground:
             continue
         ends = np.array([pl[k] for pl in ground for k in ("a", "b")], np.float64)
-        clear = ROAD_EDGE_CLEAR_M + (0.5 * TWO_SIDED_SPACING_M if two_sided else 0.0)
-        ends = clear_of_carriageways(ends, carriageways, clear)
-        for i, pl in enumerate(ground):
-            pl["a"], pl["b"] = ends[2 * i], ends[2 * i + 1]
+        extra = 0.5 * TWO_SIDED_SPACING_M if two_sided else 0.0
+        moved = clear_of_carriageways(ends, carriageways, ROAD_EDGE_CLEAR_M + extra)
+        changed = np.flatnonzero((moved != ends).reshape(-1, 4).any(1))
+        if not len(changed):
+            continue
+        a, b = moved[2 * changed], moved[2 * changed + 1]
+        delta = b - a
+        size = np.hypot(*delta.T)
+        # Match the wall origins in propsmesh.rails: a cap extends half a module beyond its mapped end.
+        centres = (a + b) / 2
+        for i, j in enumerate(changed):
+            group = ground[j]["group"]
+            if group in (1, 4):
+                centres[i] = a[i]
+            elif group in (2, 5):
+                centres[i] = b[i]
+        blocked = _blocked_modules(centres, delta / np.maximum(size[:, None], 1e-12), carriageways, extra)
+        for i in np.flatnonzero(~blocked & (size >= 1e-6)):
+            pl = ground[changed[i]]
+            pl["a"], pl["b"] = a[i], b[i]
 
 
 def forest_rows(frame, infra_fn, exact, elev, decks=(), parapets=(), bridge_rails=False,
