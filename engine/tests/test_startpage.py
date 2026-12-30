@@ -30,7 +30,7 @@ class StartTest(Folder):
     def setUp(self):
         super().setUp()
         self.port, self.opened = free_port(), []
-        for obj, name, value in ((updater, "possible", lambda root=None: True), (startpage.webbrowser, "open", self.opened.append),
+        for obj, name, value in ((updater, "possible", lambda root=None: True), (startpage.window, "show", self.opened.append),
                                  (startpage, "RETRY_S", .3), (startpage, "_held", None), (assetsync, "TRIES", 1)):
             patch = mock.patch.object(obj, name, value)
             patch.start()
@@ -41,6 +41,11 @@ class StartTest(Folder):
         self.addCleanup(context.__exit__, None, None, None)
         self.wanted, self.server.files["assets-1.pack"] = packed(self.FILES, self.LATER, self.server.url("assets-{}.pack"))
         self.install(self.wanted)
+
+    def prepare(self, browser):
+        server, opened = startpage.run(self.root, self.port, browser)
+        server.server_close()
+        return opened
 
     def get(self, path):
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}{path}", timeout=5) as r:
@@ -63,47 +68,47 @@ class StartTest(Folder):
     def begin(self, browser=True):
         """run() in a thread; its result in the list."""
         out = []
-        thread = threading.Thread(target=lambda: out.append(startpage.run(self.root, self.port, browser)), daemon=True)
+        thread = threading.Thread(target=lambda: out.append(self.prepare(browser)), daemon=True)
         thread.start()
         return thread, out
 
     def test_the_files_for_map_tracks_arrive_and_the_groups_are_left_for_later(self):
-        self.assertTrue(startpage.run(self.root, self.port, True))
+        self.assertTrue(self.prepare(True))
         now = {p: raw for p, raw in self.FILES.items() if p not in self.LATER}
         self.assertFiles(now)
         self.assertFalse((self.root / "assets/music").exists())
         self.assertEqual(set(), assetsync.installed(self.root))
-        self.assertEqual([f"http://localhost:{self.port}"], self.opened)
+        self.assertEqual([f"http://localhost:{self.port}/#app"], self.opened)
         with self.assertRaises(OSError):            # (the server needs the port)
             self.get("/")
 
     def test_a_complete_folder_starts_at_once_without_page_or_request(self):
-        startpage.run(self.root, self.port, True)
+        self.prepare(True)
         startpage.release()
         self.opened.clear()
         self.server.seen.clear()
         (self.root / "assets/a.json").write_bytes(b"changed by the user")
-        with mock.patch.object(startpage, "_Page", side_effect=AssertionError("no page")):
-            self.assertFalse(startpage.run(self.root, self.port, True))
+        with mock.patch.object(startpage, "_load", side_effect=AssertionError("no download")):
+            self.assertFalse(self.prepare(True))
         self.assertEqual(([], []), (self.opened, self.server.seen))
         self.assertEqual(b"changed by the user", (self.root / "assets/a.json").read_bytes())
 
     def test_a_deleted_file_comes_back_and_the_finished_groups_stay_finished(self):
-        startpage.run(self.root, self.port, False)
+        self.prepare(False)
         assetsync.mark(self.root, {"songs"})
         startpage.release()
         (self.root / "assets/a.json").unlink()
-        startpage.run(self.root, self.port, False)
+        self.prepare(False)
         self.assertFiles({"assets/a.json": self.FILES["assets/a.json"]})
         self.assertEqual({"songs"}, assetsync.installed(self.root))
 
     def test_old_assets_put_over_a_complete_folder_are_found_again(self):
-        startpage.run(self.root, self.port, False)
+        self.prepare(False)
         assetsync.mark(self.root, {"songs", "library", "studio"})
         startpage.release()
         self.write({"assets/a.json": b"of an older release"})
         self.install(self.wanted)
-        startpage.run(self.root, self.port, False)
+        self.prepare(False)
         self.assertFiles({"assets/a.json": self.FILES["assets/a.json"]})
         self.assertEqual(set(), assetsync.installed(self.root))
 
@@ -146,8 +151,17 @@ class StartTest(Folder):
         self.assertEqual([True], out)
         self.assertFiles({"assets/a.json": self.FILES["assets/a.json"]})
 
+    def test_a_closing_server_is_no_longer_advertised_to_a_second_launch(self):
+        server, _ = startpage.run(self.root, self.port, False)
+        self.addCleanup(server.server_close)
+        self.assertEqual(self.port, startpage._port(self.root, self.port))
+        with mock.patch.object(server, "shutdown") as stop:
+            stop.side_effect = lambda: self.assertIsNone(startpage._port(self.root, self.port))
+            startpage.stop(server, self.root)
+            stop.assert_called_once()
+
     def test_no_browser_opens_none(self):
-        self.assertFalse(startpage.run(self.root, self.port, False))
+        self.assertFalse(self.prepare(False))
         self.assertEqual([], self.opened)
 
     def test_a_port_in_use_does_not_stop_the_download(self):
@@ -155,12 +169,16 @@ class StartTest(Folder):
         with socket.socket() as s:
             s.bind(("127.0.0.1", self.port))
             s.listen()
-            self.assertFalse(startpage.run(self.root, self.port, True))
+            server, opened = startpage.run(self.root, self.port, True)
+            self.addCleanup(server.server_close)
+            self.assertTrue(opened)
+            self.assertNotEqual(server.server_port, self.port)
+            self.assertEqual(self.opened, [f"http://localhost:{server.server_port}/#app"])
         self.assertFiles({"assets/a.json": self.FILES["assets/a.json"]})
 
     def test_pieces_of_a_version_that_was_never_installed_go(self):
         self.stage({"next": b"piece of another version"})
-        startpage.run(self.root, self.port, False)
+        self.prepare(False)
         self.assertFalse((self.root / assetsync.STAGED).exists())
 
     def test_the_certificates_are_set_up_before_the_first_request(self):
@@ -168,20 +186,21 @@ class StartTest(Folder):
         real = urllib.request.urlopen
         with mock.patch.object(system, "trust_windows_certificates", lambda: calls.append("trust")), \
              mock.patch.object(assetsync.urllib.request, "urlopen", lambda *a, **k: calls.append("request") or real(*a, **k)):
-            startpage.run(self.root, self.port, False)
+            self.prepare(False)
         self.assertEqual(["trust", "request"], calls[:2])
 
-    def test_a_git_checkout_does_nothing(self):
+    def test_a_git_checkout_locks_the_folder_but_skips_assets(self):
         with mock.patch.object(updater, "possible", return_value=False):
-            self.assertFalse(startpage.run(self.root, self.port, True))
-        self.assertFalse((self.root / "out").exists())
+            self.assertFalse(self.prepare(True))
+        self.assertTrue((self.root / startpage.LOCK).exists())
+        self.assertEqual([], self.server.seen)
 
 
 class LockTest(Folder):
     CHILD = ("import sys, time; sys.path.insert(0, sys.argv[1]); from pathlib import Path\n"
              "from app import startpage, updater; updater.possible = lambda root=None: True\n"
-             "startpage.webbrowser.open = lambda url: print('opened', url, flush=True)\n"
-             "startpage.run(Path(sys.argv[2]), int(sys.argv[3]), True); print('running', flush=True); time.sleep(60)\n")
+             "startpage.window.show = lambda url: print('opened', url, flush=True)\n"
+             "srv, _ = startpage.run(Path(sys.argv[2]), int(sys.argv[3]), True); print('running', srv.server_port, flush=True); time.sleep(60)\n")
 
     def child(self, port):
         process = subprocess.Popen([sys.executable, "-c", self.CHILD, str(SRC), str(self.root), str(port)], stdout=subprocess.PIPE, text=True)
@@ -190,6 +209,26 @@ class LockTest(Folder):
         self.addCleanup(process.kill)
         return process
 
+    def test_a_second_start_uses_the_actual_port_even_once_the_default_is_free(self):
+        import socket
+        wanted, _ = packed({"assets/a.json": b"x"})
+        self.write({"assets/a.json": b"x"})
+        self.install(wanted)
+        assetsync.mark(self.root, ())
+        with socket.socket() as other:
+            other.bind(("127.0.0.1", 0))
+            other.listen()
+            port = other.getsockname()[1]
+            first = self.child(port)
+            started = first.stdout.readline().split()
+            self.assertEqual("running", started[0])
+            actual = int(started[1])
+            self.assertNotEqual(actual, port)
+        second = self.child(port)
+        said = second.communicate(timeout=10)[0]
+        self.assertIn(f"opened http://localhost:{actual}/#app", said)
+        self.assertIsNone(first.poll())
+
     def test_a_second_start_opens_the_first_one_and_ends_and_a_crash_frees_the_folder(self):
         wanted, _ = packed({"assets/a.json": b"x"})
         self.write({"assets/a.json": b"x"})
@@ -197,7 +236,7 @@ class LockTest(Folder):
         assetsync.mark(self.root, ())
         port = free_port()
         first = self.child(port)
-        self.assertEqual("running", first.stdout.readline().strip())
+        self.assertEqual(f"running {port}", first.stdout.readline().strip())
         second = self.child(port)
         said = second.communicate(timeout=20)[0]
         self.assertEqual(0, second.returncode)
@@ -207,7 +246,7 @@ class LockTest(Folder):
         first.kill()
         first.wait()
         third = self.child(port)
-        self.assertEqual("running", third.stdout.readline().strip())
+        self.assertEqual(f"running {port}", third.stdout.readline().strip())
 
 
 del Folder      # (its tests run in test_assetsync)

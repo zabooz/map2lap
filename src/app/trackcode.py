@@ -26,6 +26,9 @@ ROUTING_PREFIX = "M2L7-"
 CUSTOM_PREFIX = "M2L8-"
 DIGITS = 6                  # decimals of a coordinate (11 cm)
 MAX_CHARS = 20000           # a pasted code longer than this is no code
+MAX_BYTES = 1 << 20         # ... or one that inflates to more (a route with 200 pins fits in a few kB)
+MAX_POINTS = 200
+MIN_WIDTH, MAX_WIDTH = 30, 400      # m: the page's corridor slider (useNewTrack WIDTH_RANGE)
 
 
 class BadCode(ValueError):
@@ -57,7 +60,8 @@ def encode(info):
         d["a"] = [round(float(v), DIGITS) for v in info["area"]]
     else:
         d["p"] = [[round(float(a), DIGITS), round(float(b), DIGITS)] for a, b in info["points"]]
-        d["w"] = round(float(info.get("width") or 0), 1)
+        # A missing corridor uses the same 100 m per side as New track and start_build.
+        d["w"] = 100.0 if info.get("width") is None else round(float(info["width"]), 1)
         if info.get("kind") == "circuit":
             d["k"] = "circuit"
     raw = json.dumps(d, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -76,7 +80,14 @@ def decode(code):
         raise BadCode("not a Map2Lap track code")
     body = code[len(prefix):]
     try:
-        d = json.loads(zlib.decompress(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))).decode("utf-8"))
+        inflate = zlib.decompressobj()
+        packed = base64.b64decode(body + "=" * (-len(body) % 4), altchars=b"-_", validate=True)
+        raw = inflate.decompress(packed, MAX_BYTES)
+        if not inflate.eof or inflate.unused_data:
+            raise ValueError("size")
+        d = json.loads(raw.decode("utf-8"))
+        if not isinstance(d, dict):
+            raise ValueError("object")
         if "k" in d and (d["k"] != "circuit" or "a" in d):
             raise ValueError("kind")
         routes = d.get("r", {})
@@ -100,10 +111,13 @@ def decode(code):
             out["area"] = [s, w, n, e]
         else:
             pts = [[float(a), float(b)] for a, b in d["p"]]
-            if len(pts) < 2 or not all(-90 <= a <= 90 and -180 <= b <= 180 for a, b in pts):
+            if not 2 <= len(pts) <= MAX_POINTS or not all(-90 <= a <= 90 and -180 <= b <= 180 for a, b in pts):
                 raise ValueError("points")
-            out["points"], out["width"] = pts, float(d["w"])
+            width = float(d["w"])
+            if not MIN_WIDTH <= width <= MAX_WIDTH:     # (NaN fails it too)
+                raise ValueError("width")
+            out["points"], out["width"] = pts, width
             out["kind"] = d.get("k", "route")
         return out
-    except (ValueError, TypeError, KeyError, zlib.error) as e:
+    except (ValueError, TypeError, KeyError, OverflowError, RecursionError, zlib.error) as e:
         raise BadCode("the track code is damaged") from e

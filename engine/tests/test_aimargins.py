@@ -692,6 +692,7 @@ class SideMarginTest(unittest.TestCase):
         mytracks.save(source, {**mytracks.load(source), "edits": {"aiMargins": margins}})
         handler = object.__new__(server.Handler)
         handler.path = "/api/rebuild"
+        handler.headers = {"Host": "127.0.0.1", "Content-Type": "application/json"}
         handler._body = Mock(return_value={"name": "source", "copy": True})
         handler._send = Mock()
         with (patch.object(server.settings, "ac_path", return_value=str(self.folder)),

@@ -761,7 +761,7 @@ class SaveTest(Base):
         self.edits(["t_0_0#0"])
         with (mock.patch.object(generator.make_track_folder, "AC", self.ac), mock.patch.object(generator.plancache, "one_run"),
               mock.patch.object(generator, "_build") as chain):
-            chain.side_effect = lambda *a: "built"
+            chain.side_effect = lambda *a, **k: "built"
             self.assertEqual("built", generator.build([(1, 2), (3, 4)], 100, "t"))      # (not saved yet: a build like any)
             chain.reset_mock()
             trackcopy.save(self.ac, "t")

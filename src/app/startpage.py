@@ -9,14 +9,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import socket
 import sys
 import threading
-import webbrowser
+import time
 
-from app import assetsync, system, version
+from app import assetsync, system, version, window
 from app.paths import ROOT
 
 LOCK = "out/map2lap.lock"
+ADDRESS = "out/map2lap.port"    # Separate from the lock: closing another handle can drop POSIX record locks.
+START_WAIT_S = 10.             # Let a previous process finish closing or a new one publish its port.
 RETRY_S = 30.           # s until a failed download is tried again
 _held = None            # the open lock file: the system frees it when the process ends, also after a crash
 
@@ -25,6 +28,8 @@ def hold(root):
     """Take this folder for this process until it ends; False when a running Map2Lap has it. The port alone would not do: Windows
     lets a second program take a port that is in use."""
     global _held
+    if _held is not None:
+        return False
     path = Path(root, LOCK)
     path.parent.mkdir(exist_ok=True)
     file = open(path, "a+b")
@@ -110,14 +115,15 @@ poll();
 """.replace("__VERSION__", escape(version.VERSION))
 
 
-class _Page(ThreadingHTTPServer):
-    """The page while there is no Map2Lap yet. state is what it shows."""
-    daemon_threads = True
-    allow_reuse_address = os.name != "nt"       # (Windows would let it share the port of a running program)
+class Server(ThreadingHTTPServer):
+    """Keep the same listening socket from the asset download through to the generator page."""
+    request_queue_size = 128   # concurrent Editor and Studio requests can overflow the default queue of five
+    allow_reuse_address = os.name != "nt"
 
-    def __init__(self, port, state):
-        self.state = state
-        super().__init__(("127.0.0.1", port), _Answer)
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 class _Answer(BaseHTTPRequestHandler):
@@ -171,33 +177,86 @@ def _load(wanted, root, state, names):
             names = assetsync.missing(wanted, root, names)
 
 
+def _port(root, default):
+    """A port published by this installation within its local range, or None."""
+    try:
+        value = int(Path(root, ADDRESS).read_text(encoding="ascii"))
+    except (OSError, ValueError):
+        return None
+    return value if default <= value < default + window.PORTS else None
+
+
+def _claim(root, default, browser):
+    """Take this installation or direct a second launch to its existing window, even on a fallback port."""
+    until = time.monotonic() + START_WAIT_S
+    while not hold(root):
+        active = _port(root, default)
+        if active is not None:
+            url = f"http://localhost:{active}"
+            _say(f"Map2Lap is already running: {url}")
+            if browser:
+                window.show(url + "/#app")
+            sys.exit(0)
+        if time.monotonic() >= until:
+            sys.exit("Map2Lap is still starting or shutting down. Try again in a moment.")
+        time.sleep(0.1)
+
+
+def withdraw(root=ROOT):
+    """Stop advertising a listener that is no longer accepting new app windows."""
+    try:
+        Path(root, ADDRESS).unlink(missing_ok=True)
+    except OSError:
+        pass  # The next owner clears the marker before binding.
+
+
+def stop(page, root=ROOT):
+    """Make new starts wait for the installation lock before stopping the request loop."""
+    withdraw(root)
+    page.shutdown()
+
+
 def run(root=ROOT, port=8800, browser=True):
-    """Make the folder complete enough to start; whether this opened the browser. Ends the program when this folder's Map2Lap runs
-    already. A Git checkout skips all of it: its assets come with Git."""
+    """Lock this folder, reserve the server and prepare the assets. Return the listener and whether a window opened."""
+    _claim(root, port, browser)
+    marker = Path(root, ADDRESS)
+    # After an update the original tab is polling the same port, even if the default is free again.
+    preferred = None if browser else _port(root, port)
+
+    def make(number):
+        return Server(("127.0.0.1", number), _Answer)
+
+    page = None
+    try:
+        marker.unlink(missing_ok=True)
+        page, _ = window.serve(make, port, wait_s=START_WAIT_S, preferred=preferred)
+        marker.write_text(str(page.server_port), encoding="ascii")
+        opened = _prepare(root, page, browser)
+        return page, opened
+    except BaseException:
+        withdraw(root)
+        if page is not None:
+            page.server_close()
+        release()
+        raise
+
+
+def _prepare(root, page, browser):
+    """Load missing assets behind the progress page before importing the engine. Git checkouts already have them."""
     from app import updater
     if not updater.possible(root) or not Path(root, assetsync.LIST).is_file():
         return False
-    url = f"http://localhost:{port}"
-    if not hold(root):
-        _say(f"Map2Lap is already running: {url}")
-        if browser:
-            webbrowser.open(url)
-        sys.exit(0)
     wanted, done = assetsync.load(root), assetsync.installed(root)
     needed = assetsync.paths(wanted)
     if done is not None and not assetsync.missing(wanted, root, needed, quick=True):
         return False
     system.trust_windows_certificates()
     state = {"starting": True, "state": "checking", "done": 0, "total": 0, "error": None, "packs": [], "folder": str(root)}
+    page.state = state
+    threading.Thread(target=page.serve_forever, kwargs={"poll_interval": .05}, daemon=True).start()
     try:
-        page = _Page(port, state)
-    except OSError:
-        page = None                 # (another program has the port: the server will say so)
-    if page:
-        threading.Thread(target=page.serve_forever, kwargs={"poll_interval": .05}, daemon=True).start()
         if browser:
-            webbrowser.open(url)
-    try:
+            window.show(f"http://localhost:{page.server_port}/#app")
         _say("Checking the files ...")
         _load(wanted, root, state, assetsync.missing(wanted, root, needed, quick=done is not None))
         if done is None:
@@ -206,7 +265,5 @@ def run(root=ROOT, port=8800, browser=True):
         assetsync.mark(root, done or ())
         state["state"] = "starting"
     finally:
-        if page:
-            page.shutdown()
-            page.server_close()
-    return bool(page and browser)
+        page.shutdown()
+    return browser

@@ -1541,7 +1541,7 @@ export class TrackView {
     if (this.data && this.raceCars?.frame(this.camera, this.navigation)) this.dirty = true;
     if (this.weatherPreview?.update(seconds, this.camera, this.ambient.intensity)) this.dirty = true;
     this.ghost.follow();
-    if (this.redraw.due(now, this.dirty)) {
+    if (this.redraw.due(now, this.dirty || this.sunShadows.due(now))) {
       this.dirty = false;
       for (const m of this.meshes) {
         m.visible = inRange(m, this.camera.position);
@@ -1562,7 +1562,7 @@ export class TrackView {
       this.houseWindows?.setNight(this.nightGlow.on);
       this.lampCones.update(this.lampGlass, this.nightGlow.on, this.nightGlow.on ? this.modelDraw.lamps() : []);
       const renderStarted = performance.now();
-      this.sunShadows.draw(this.camera, this.navigation.height);
+      this.sunShadows.draw(this.camera, this.navigation.height, now);
       this.textures.render(this.camera);
       this.renderer.render(this.scene, this.camera);
       this.revealPreview();

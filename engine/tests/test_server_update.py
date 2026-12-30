@@ -29,7 +29,7 @@ class UpdateSaveTest(unittest.TestCase):
 
     def test_save_refuses_downloading_and_restarting_update_without_writing(self):
         handler = object.__new__(server.Handler)
-        handler._own_page = lambda: True
+        handler._own_page = lambda *_: True
         handler._body = lambda: {}
         handler._send = mock.Mock()
         with mock.patch.object(server.settings, "ac_path", return_value="unused"), \
@@ -42,6 +42,18 @@ class UpdateSaveTest(unittest.TestCase):
                     self.assertIn("update", handler._send.call_args.args[1]["error"])
                     self.assertFalse(trackcopy.busy())
             write.assert_not_called()
+
+    def test_only_restart_after_an_update_if_the_app_was_not_closed(self):
+        with (mock.patch.object(server, "pages", server.window.Pages()),
+              mock.patch.object(assetloader, "pause"), mock.patch.object(updater, "download"),
+              mock.patch.object(server.time, "sleep"), mock.patch.object(server, "shutdown"),
+              mock.patch.object(server.os, "_exit") as leave):
+            server.pages.open(0)
+            server._install({})
+            leave.assert_called_with(updater.RESTART)
+            server.pages.close(1)
+            server._install({})
+            leave.assert_called_with(0)
 
     def test_a_failed_update_lets_the_background_download_go_on(self):
         calls = []

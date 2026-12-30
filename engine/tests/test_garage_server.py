@@ -23,7 +23,7 @@ class GarageServerTest(unittest.TestCase):
         self.handler = object.__new__(server.Handler)
         self.handler.headers = {"Host":"localhost", "Content-Type":"application/json"}
         self.handler._send = Mock(side_effect=lambda *args, **kw: (args,kw))
-        self.handler._own_page = lambda: True
+        self.handler._own_page = lambda *_: True
 
     def test_busy_installation_returns_a_conflict_without_waiting(self):
         self.handler._body = lambda: {}

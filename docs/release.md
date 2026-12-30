@@ -52,6 +52,16 @@ Push-Location ui; bun install --frozen-lockfile; bun run check; bun run build; P
 - Both start scripts hold `out/update.lock` while they install, so a second double-click waits.
 - Editor saves and app updates exclude each other.
 
+## Start and restart
+
+- `app/startpage.py` holds `out/map2lap.lock` for the process lifetime. Each installation has one server. It binds a loopback
+  port from 8800 through 8819 and publishes it in `out/map2lap.port`. The start page and generator share this listener.
+  A second launch opens the same address. After an update, `--no-browser` tries the published port first so the open page reconnects.
+- Windows app mode uses a separate browser profile under `%LOCALAPPDATA%\Map2Lap\window`. The default browser is the fallback.
+  Pages opened with `/#app` keep `/api/alive` open. After the last disconnect, `app/window.py` allows six seconds for a reload.
+  The server waits for active work such as saves, builds, installations and lobby hosting. A manual start with `--no-browser`
+  and no app connection stays up until stopped explicitly.
+
 ## Assets at the user's
 
 | What | Where |

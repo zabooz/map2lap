@@ -73,6 +73,10 @@ export function releaseModel(asset: Loaded) {
   for (const texture of asset.textures) { texture.dispose(); if (typeof ImageBitmap !== "undefined" && texture.image instanceof ImageBitmap) texture.image.close(); }
 }
 
+// A batch's side: the cell only lets far-off batches be culled, and each cell costs a draw call per model part.
+// Small cells leave most batches of a town with a single instance.
+const BATCH_CELL_M = 2048;
+
 /** Asset-owned render buffers and photos, shared by all instance clones. Picking uses the same asset buffers and logical instance matrices. */
 export class ModelDraw {
   private tinted: ReadonlySet<string> = new Set();
@@ -383,12 +387,12 @@ export class ModelDraw {
 
   visible(id: string, visible: boolean) { const root = this.instances.get(id)?.root; if (root && root.visible !== visible) { root.visible = visible; this.dirty.add(id); } }
 
-  /** An instance's parts: each opaque or cutout one under its batch's key (asset, geometry, materials, 256 m cell) with its matrix,
+  /** An instance's parts: each opaque or cutout one under its batch's key (asset, geometry, materials, cell) with its matrix,
       shrunk to a point where it is hidden, and its shown blended ones as meshes of their own. Pure but for the root's world matrices. */
   private parts(asset: string, root: THREE.Group) {
     const opaque: {key: string; part: THREE.Mesh; matrix: THREE.Matrix4}[] = [], blended: THREE.Mesh[] = [];
     root.updateMatrixWorld(true);
-    const p = new THREE.Vector3().setFromMatrixPosition(root.matrix), cell = `${Math.floor(p.x / 256)},${Math.floor(p.z / 256)}`;
+    const p = new THREE.Vector3().setFromMatrixPosition(root.matrix), cell = `${Math.floor(p.x / BATCH_CELL_M)},${Math.floor(p.z / BATCH_CELL_M)}`;
     root.traverse(node => {
       if (!(node instanceof THREE.Mesh)) return;
       let visible = root.visible;
@@ -409,9 +413,8 @@ export class ModelDraw {
     return {opaque, blended};
   }
 
-  /** Submit repeated opaque/cutout parts per asset and 256 m cell; blended parts retain independent sorting. A model moved within
-      its cell, hidden or shown rewrites only its own slots; a batch is built again only when instances leave or join it (one model
-      moved among 20,000 plants took 51 ms when all batches were built again, 15 ms when its cell's 5,000 were). */
+  /** Submit repeated opaque/cutout parts per asset and cell; blended parts retain independent sorting. A model moved within
+      its cell, hidden or shown rewrites only its own slots; a batch is built again only when instances leave or join it. */
   flush() {
     if (!this.dirty.size) return;
     const touched = new Set<string>(), parts = new Map<string, ReturnType<ModelDraw["parts"]>>(), stay: string[] = [];

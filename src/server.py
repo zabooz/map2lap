@@ -29,20 +29,20 @@ import tempfile
 import threading
 import time
 import traceback
-import webbrowser
 import zipfile
 from functools import lru_cache
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from app import buildoptions, drivername, named, personalbest, startpage
+from app import buildoptions, drivername, named, personalbest, startpage, window
+from app.startpage import Server  # also used by the local test and preview servers
 
 PORT = 8800
 if __name__ == "__main__":      # (before the engine loads: the python.exe left waiting stays small)
     named.restart_as("server")
     # An update brings the code alone. Without its assets the imports below would fail.
-    page_opened = startpage.run(port=PORT, browser="--no-browser" not in sys.argv)
+    srv, page_opened = startpage.run(port=PORT, browser="--no-browser" not in sys.argv)
 
 import generator  # noqa: E402
 import numpy as np  # noqa: E402
@@ -97,6 +97,12 @@ SIDEWALK_PATH = re.compile(r"/api/editor/([^/]+)/(?:sidewalk|guardrail)")
 KERB_PATH = re.compile(r"/api/editor/([^/]+)/kerb/way")
 STITCH_PATH = re.compile(r"/api/editor/([^/]+)/stitch/way")
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
+# What the page POSTs: none of these can be sent by another site without asking first.
+POST_TYPES = ("application/json", "application/octet-stream", "application/zip", "application/x-map2lap-glb",
+              "application/x-map2lap-image", "application/x-map2lap-textures", "application/x-map2lap-resource",
+              "application/x-map2lap-draft", "application/x-map2lap-layout")
+MAX_POINTS = trackcode.MAX_POINTS
+CORRIDOR_M = (trackcode.MIN_WIDTH, trackcode.MAX_WIDTH)
 TITLE_MAX = 80                  # (a track's name as Save in the Editor takes it: longer ones are cut)
 WEB = os.path.join(SRC, "web")      # the page as built from ui/ (bun run build)
 STUDIO = os.path.join(ROOT, "assets", "studio")     # Track Studio's models and pictures (bun run build)
@@ -196,12 +202,32 @@ def _unmark():
         pass
 
 
+def _ours(root):
+    """Whether the track folder root may be written over or removed: it has Map2Lap's settings, or its ui_track.json names
+    Map2Lap as author (older and half-built tracks), or it holds no file at all. Reads only."""
+    if os.path.lexists(os.path.join(root, mytracks.FILE)):
+        return mytracks.load(root) is not None
+    try:
+        with open(os.path.join(root, "ui", "ui_track.json"), encoding="utf-8") as f:
+            return json.load(f).get("author") in mytracks.AUTHORS
+    except FileNotFoundError:
+        # Treat an inaccessible directory as occupied. os.walk normally skips these silently.
+        def failed(error):
+            raise error
+        try:
+            return not any(files for _, _, files in os.walk(root, onerror=failed))
+        except OSError:
+            return False
+    except (OSError, ValueError, AttributeError, RecursionError):
+        return False
+
+
 def tidy(name, clean, started, say=log, pid=None):
     """What an aborted build (Stop, or the server ended halfway) left behind: its temporary data (if clean), the plans
     its processes shared (of build process pid: killed, it never removed them itself, plancache.drop_runs) and a
     half-built track in AC. Half-built: its kn5 is missing or from this build, and its settings (data/map2lap.json,
     written last by the build) are not (AC won't load such a track). An old track the build hadn't touched yet
-    (Rebuild before "Writing track folder") stays."""
+    (Rebuild before "Writing track folder") stays, as does any folder that is not ours (_ours)."""
     work = os.path.join(ROOT, "out", "tracks", name)
     if clean and os.path.isdir(work):
         generator.clean_up(work, say)
@@ -210,6 +236,12 @@ def tidy(name, clean, started, say=log, pid=None):
     root = os.path.join(settings.ac_path(), "content", "tracks", name)
     info, kn5 = os.path.join(root, mytracks.FILE), os.path.join(root, name + ".kn5")
     done = os.path.exists(info) and os.path.getmtime(info) >= started
+    if not _ours(root):
+        return
+    try:
+        os.remove(kn5 + ".tmp")     # (a killed build's kn5.write_streamed leaves it)
+    except OSError:
+        pass
     touched = not os.path.exists(kn5) or os.path.getmtime(kn5) >= started
     if os.path.isdir(root) and touched and not done:
         shutil.rmtree(root, ignore_errors=True)
@@ -241,6 +273,17 @@ def tidy_interrupted():
     tidy(m["name"], m.get("clean", True), m.get("started", 0.0), pid=pid)
     _unmark()
     log("Done.")
+
+
+class _TooLarge(ValueError):
+    """A body whose declared length no request of the page has: left unread."""
+
+
+def _track_name(value):
+    """The track folder a request means by value, or None: without a name generator.slug gives "route", another track. Pure."""
+    if not isinstance(value, str) or (generator.slug(value) == "route" and value.lower() != "route"):
+        return None
+    return generator.slug(value)
 
 
 def browse_folder(start):
@@ -429,6 +472,15 @@ def start_build(name, title, points, width, area, terrain_cell_m=2, parked_cars=
         return 400, {"error": "Assetto Corsa folder not found: set it in Settings"}
     if not area and len(points) < 2:
         return 400, {"error": "Set a start and a finish, or draw an area"}
+    if not area:
+        if len(points) > MAX_POINTS:
+            return 400, {"error": f"At most {MAX_POINTS} points"}
+        try:
+            corridor = float(100 if width is None else width)
+        except (TypeError, ValueError, OverflowError):
+            corridor = math.nan
+        if not CORRIDOR_M[0] <= corridor <= CORRIDOR_M[1]:
+            return 400, {"error": "The corridor width is %g to %g m" % CORRIDOR_M}
     try:
         options = buildoptions.checked({"terrain_cell_m": terrain_cell_m, "parked_cars": parked_cars,
                                         "pedestrian_roads": pedestrian_roads, "connect_raceways": connect_raceways,
@@ -461,6 +513,9 @@ def start_build(name, title, points, width, area, terrain_cell_m=2, parked_cars=
             return saved
         if Path(settings.ac_path(), "content/tracks", name, musictrack.MARKER).exists():
             return 409, {"error": "A music track already uses this name. Choose another track name."}
+        root = os.path.join(settings.ac_path(), "content", "tracks", name)
+        if os.path.lexists(root) and not _ours(root):
+            return 409, {"error": f"Cannot verify the existing track in {name}. Choose another name or check data/map2lap.json."}
         job.update(new_job(title, area, width, options))
         started = job["started"]
         plan = job["plan"]
@@ -1740,7 +1795,7 @@ def _install(rel):
     updater.state["state"] = "restarting"
     time.sleep(2)                   # (the page's next poll sees "restarting")
     shutdown()
-    os._exit(updater.RESTART)
+    os._exit(0 if pages.gone() else updater.RESTART)
 
 
 def clear_cache():
@@ -1786,9 +1841,17 @@ def clear_build_files():
     return 200, {"bytes": size}
 
 
-class Server(ThreadingHTTPServer):
-    # (the 5 of socketserver: a burst finds the queue full, and Windows refuses the connection: the page's "Failed to fetch")
-    request_queue_size = 128
+pages = window.Pages()
+
+
+def _working():
+    """Work that must finish before the last app window can stop this installation."""
+    with lock:
+        if job["state"] in ("running", "stopping") or running["clearing"]:
+            return True
+    return (pages.writing_now() or trackcopy.busy() or ailanejobs.busy() or play_lock.locked()
+            or updater.state["state"] in ("downloading", "restarting") or csp.busy()
+            or official_state["state"] == "downloading" or _feed_busy())
 
 
 class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequestHandler):
@@ -1833,14 +1896,29 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
         self._send(200, compressed if encoded else gzip.decompress(compressed), ctype, headers)
 
     def _body(self):
-        n = int(self.headers.get("Content-Length", 0))
+        """The JSON body; ValueError without reading it for a length no request of the page has."""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if not 0 <= n <= trackedits.MAX_PUT_BYTES:      # (the largest limit a JSON request has)
+            self.close_connection = True
+            raise _TooLarge("The request is too large")
         return json.loads(self.rfile.read(n) or b"{}")
 
-    def _own_page(self, content_type="application/json"):
+    def _own_page(self, *content_types):
         """Whether a request can only come from the page itself: another site can't send this type without asking first (no
         answer to that here), nor reach this server under another name."""
         host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
-        return host in LOCAL_HOSTS and (self.headers.get("Content-Type") or "").split(";", 1)[0].strip() == content_type
+        sent = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip()
+        # Browser writes must come from this origin. Local tools may omit browser headers.
+        origin = self.headers.get("Origin")
+        own = (host in LOCAL_HOSTS and sent in (content_types or ("application/json",))
+               and self.headers.get("Sec-Fetch-Site", "same-origin") == "same-origin"
+               and (origin is None or origin == "http://" + self.headers["Host"]))
+        if not own:     # (its body stays unread: on a kept-alive connection it would be read as the next request)
+            self.close_connection = True
+        return own
 
     def _studio_textures(self):
         """The pictures of a Studio export, compressed for AC."""
@@ -1980,6 +2058,10 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             self._send(500, {"error": str(e)})
 
     def do_PUT(self):
+        with pages.writing():
+            return self._put()
+
+    def _put(self):
         edits = EDITS_PATH.fullmatch(self.path)
         if not edits:
             return self._send(404, {"error": "not found"})
@@ -2421,6 +2503,8 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                 self._send(200, (folder / "map.png").read_bytes(), "image/png", headers={"Cache-Control": "no-store"})
             else:
                 self._send(404, {"error": "No installed stage map for this song"})
+        elif self.path == "/api/alive":
+            self._alive()
         elif self.path == "/api/status":
             with lock:
                 st = dict(job)
@@ -2510,6 +2594,12 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             self._send(400, {"error": str(error)})
 
     def do_POST(self):
+        with pages.writing():
+            return self._post()
+
+    def _post(self):
+        if not self._own_page(*POST_TYPES):     # (for every route; some ask again for their own type)
+            return self._send(403, {"error": "Only the Map2Lap page can do that"})
         if urlsplit(self.path).path == "/api/studio/install":
             return self._install_studio()
         if self.path == "/api/studio/textures":
@@ -2790,6 +2880,11 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             return self._stitch_way(stitch[1])
         try:
             body = self._body()
+            if not isinstance(body, dict):
+                return self._send(400, {"error": "Expected a JSON object"})
+        except (ValueError, RecursionError) as error:
+            return self._send(413 if isinstance(error, _TooLarge) else 400, {"error": str(error)})
+        try:
             if self.path == "/api/route":
                 points = [tuple(p) for p in body["points"]]
                 try:
@@ -2887,7 +2982,8 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                                         body.get("ground_quality", "sd"), auto_stitch=body.get("auto_stitch", False),
                                         infer_sidewalks=body.get("infer_sidewalks", True), generate_ai_line=body.get("generate_ai_line", True), **mode))
             elif self.path == "/api/rebuild":           # a track from "My tracks" with its settings,
-                name = generator.slug(body.get("name") or "")      # replaced or (copy) as a new one next to it
+                if not (name := _track_name(body.get("name"))):    # replaced or (copy) as a new one next to it
+                    return self._send(400, {"error": "No track named"})
                 info = mytracks.load(os.path.join(settings.ac_path(), "content", "tracks", name))
                 if info is None:
                     return self._send(404, {"error": "No saved build settings for this track"})
@@ -2917,10 +3013,12 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                                  session=body.get("session"), laps=body.get("laps"), ai=body.get("ai"),
                                  grip=body.get("grip"), stock_layout=layout))
             elif self.path == "/api/play":
-                if body.get("hotlap", False) is not False:
+                if not (name := _track_name(body.get("name"))):
+                    self._send(400, {"error": "No track named"})
+                elif body.get("hotlap", False) is not False:
                     self._send(400, {"error": "Choose the session with the session field"})
                 else:
-                    self._send(*play(generator.slug(body.get("name") or ""), body.get("clock"), body.get("weather"),
+                    self._send(*play(name, body.get("clock"), body.get("weather"),
                                      body.get("car"), session=body.get("session"), laps=body.get("laps"), ai=body.get("ai"),
                                      grip=body.get("grip"), music_no_damage=body.get("music_no_damage", False),
                                      music_no_fuel=body.get("music_no_fuel", False), music_traffic=body.get("music_traffic", False),
@@ -2932,7 +3030,9 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             elif self.path == "/api/official/install":
                 self._send(*official_install(str(body.get("id") or "")))
             elif self.path == "/api/delete":
-                self._send(*delete_track(generator.slug(body.get("name") or ""), song_tracks=body.get("song_tracks") is True,
+                if not (name := _track_name(body.get("name"))):
+                    return self._send(400, {"error": "No track named"})
+                self._send(*delete_track(name, song_tracks=body.get("song_tracks") is True,
                                          song_file=body.get("song_file") is True))
             elif self.path == "/api/cache/clear":
                 self._send(*clear_cache())
@@ -2956,6 +3056,28 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
         except Exception as e:
             self._send(500, {"error": str(e)})
 
+    def _alive(self):
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+        if host not in LOCAL_HOSTS or self.headers.get("Sec-Fetch-Site") != "same-origin":
+            return self._send(403, {"error": "Only the Map2Lap page can do that"})
+        self.close_connection = True
+        pages.open(time.monotonic())
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(b"retry: 1000\n\n")
+            while True:             # (writing is how a connection the other side closed shows)
+                self.wfile.write(b":\n\n")
+                self.wfile.flush()
+                time.sleep(1.0)
+        except OSError:
+            pass
+        finally:
+            pages.close(time.monotonic())
+
     def log_message(self, fmt, *args):      # (no line per status request in the terminal)
         pass
 
@@ -2963,7 +3085,7 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
 if __name__ == "__main__":
     system.trust_windows_certificates()
     settings.use_map_server()
-    srv = Server(("127.0.0.1", PORT), Handler)
+    srv.RequestHandlerClass = Handler
     tidy_interrupted()
     _retire_route_layouts(settings.ac_path())
     _resume_best()
@@ -2979,11 +3101,16 @@ if __name__ == "__main__":
         debugapp.sync(settings.ac_path(), settings.load()["track_debug"])
     except OSError:
         pass
-    print(f"Map2Lap: http://localhost:{PORT}  (stop with Ctrl+C)", flush=True)
+    url = f"http://localhost:{srv.server_port}"
+    print(f"Map2Lap: {url}  (stop with Ctrl+C)", flush=True)
     if "--no-browser" not in sys.argv and not page_opened:
-        webbrowser.open(f"http://localhost:{PORT}")
+        window.show(url + "/#app")
     assetloader.start()
+    threading.Thread(target=window.watch, args=(pages, _working, lambda: startpage.stop(srv)), daemon=True).start()
     try:
         srv.serve_forever()
     finally:
+        startpage.withdraw()
+        srv.server_close()
+        assetloader.pause()
         shutdown()

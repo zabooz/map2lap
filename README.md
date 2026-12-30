@@ -10,8 +10,9 @@ Built on the world generator of [BeamNG.Earth](https://github.com/TecnaGamer/Bea
 
 1. Download from [Releases](https://github.com/zabooz/map2lap/releases/latest) and unpack it:
    `Map2Lap-<version>-win64.zip` (Windows) or `Map2Lap-<version>-linux-x64.tar.gz` (Linux).
-2. Double-click **`Start Map2Lap.bat`** (Windows) or **`Map2Lap.desktop`** (Linux) – the generator page opens in
-   your browser.
+2. Double-click **`Start Map2Lap.bat`** (Windows) or **`Map2Lap.desktop`** (Linux).
+   On Windows, Map2Lap opens its own window in Chrome, Edge or Brave when available. Otherwise it opens your default browser.
+   Close the last window to stop Map2Lap once active builds, saves and installations finish.
    At the first start Map2Lap loads its files (65 MB) and opens by itself. Song designs, the object library and Track Studio (1.3 GB)
    follow in the background while you already build tracks.
 3. Click a start and a finish on the map, then **Build track**. When it's done, click **▶ Play**.
@@ -120,7 +121,8 @@ stay out of the preview.
 | Linux: **▶ Play** starts nothing | Start Assetto Corsa from Steam once (see *On Linux*): when it doesn't start there either, its Proton is the problem. |
 | The first start can't load its files | Map2Lap keeps trying and names the missing packs. You can download them yourself from the [release](https://github.com/zabooz/map2lap/releases) and put them into the Map2Lap folder. |
 | "… are still loading (45 %)" | This part follows after the first start. Tracks from the map already work. |
-| The page doesn't open / port in use | Map2Lap is already running – use that window, or close it and start again (http://localhost:8800). |
+| The page doesn't open | Start Map2Lap again to reopen the running copy, or open the address in the terminal. Map2Lap tries ports 8800 through 8819. |
+| Some browser preferences look different | The Windows app window uses its own browser profile. Browser storage is separate for each profile and port. |
 | A build stays at "Downloading map data" | **Settings → General → Map data server**: choose the other server (Amazon or Microsoft, both have the same data). **Auto** switches by itself when one is too slow. |
 | A build fails | See the build log. Usually the map data couldn't be downloaded: check the connection and try again. |
 | A new track is missing in Content Manager | Restart Content Manager. |
