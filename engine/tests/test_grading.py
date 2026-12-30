@@ -2220,6 +2220,111 @@ class JunctionTest(unittest.TestCase):
         self.assertEqual(beside.z[-1], 10.0)
         self.assertAlmostEqual(square.z[0], 10.35, places=6)
 
+    def fork(self, grade_b=0.15, half_b=4.5, away=0.2):
+        """Two carriageways from one node at (0, 0): a straight on at 8 %, 11 m wide; b leaving it at `away` m per m
+        up to 17 m beside it, climbing grade_b. Their carriageways overlap up to x = 50 m."""
+        x = np.arange(0, 201, 4.0)
+        a = grading.Plan(np.stack([x, 0 * x], 1), 10 + 0.08 * x, 6.5, road_half=5.5)
+        b = grading.Plan(np.stack([x, np.minimum(away * x, 17.0)], 1), 10 + grade_b * x, half_b + 1, road_half=half_b)
+        return x, a, b
+
+    def test_forking_carriageways_are_one_surface_while_they_overlap(self):
+        """Jalan Raya Puncak above Cisarua: the road divides on a steep hillside, each carriageway at its own
+        ground's height: 25 m past the fork their lines were 6.5 m apart and 2.5 m apart in height, an 11 m and a 9 m
+        carriageway through each other (7.6 G on the line, a 1.4 m step in the lane). While they overlap they hold
+        one height; past that each eases back to its own."""
+        import roads
+        x, a, b = self.fork()
+        za, zb = a.z.copy(), b.z.copy()
+        trunk = roads.Spec(11.0, "paved", False, "trunk", True)
+        grading.level_forks([a, b], [trunk, trunk])
+        for i in np.flatnonzero(x <= 44):
+            _d, z_beside, _s = grading._nearest_on(b, x[i], 0.0)
+            self.assertAlmostEqual(a.z[i], z_beside, delta=0.1, msg=f"one surface at {x[i]:.0f} m")
+            self.assertGreater(a.z[i], za[i] - 1e-9)
+            self.assertLess(b.z[i], zb[i] + 1e-9)
+        self.assertAlmostEqual(a.z[12], (za[12] + zb[12]) / 2, delta=0.2, msg="equals meet half way")
+        self.assertAlmostEqual(a.z[0], za[0], places=6)
+        self.assertEqual((a.z[-1], b.z[-1]), (za[-1], zb[-1]), "each at its own height again")
+        for p in (a, b):
+            grade = np.diff(p.z) / 4.0
+            self.assertTrue((grade > -0.01).all() and (grade < 0.24).all(), "eased back, no step and no dip")
+
+    def test_a_short_divided_stretch_keeps_its_offset_between_its_two_forks(self):
+        """The Puncak stretch is 175 m from fork to fork: eased back to its own height from both ends, the lower
+        carriageway (lifted 2 m at each) sagged between them, 10 % - 2 % - 12 % along it. Where the two easings would
+        meet, the height change runs from the one fork's to the other's instead."""
+        import roads
+        trunk = roads.Spec(11.0, "paved", False, "trunk", True)
+        for length in (160, 240):           # (240 m: its upper carriageway is 198 m, and kept a 1.5 m hump)
+            with self.subTest(length=length):
+                x = np.arange(0, length + 1, 4.0)
+                a = grading.Plan(np.stack([x, 0 * x], 1), 10 + 0.08 * x, 6.5, road_half=5.5)
+                side = np.minimum(np.minimum(0.2 * x, 0.2 * (length - x)), 17.0)
+                b = grading.Plan(np.stack([x, side], 1), 10 + 0.08 * x + 0.35 * side, 5.5, road_half=4.5)
+                za = a.z.copy()
+                grading.level_forks([a, b], [trunk, trunk])
+                lift = a.z - za
+                self.assertGreater(min(lift[12], lift[-13]), 1.0)
+                between = lift[12:-12]
+                self.assertGreater(between.min(), min(lift[12], lift[-13]) - 0.05, "held between them: no sag")
+                self.assertLess(between.max(), max(lift[12], lift[-13]) + 0.05)
+                grade = np.diff(a.z) / 4.0  # (8 % of its own, 3.5 % more up to the lift and less down from it)
+                self.assertTrue((grade > 0.04).all() and (grade < 0.12).all(),
+                                f"an even climb: {grade.min():.3f}-{grade.max():.3f}")
+        x = np.arange(0, 601, 4.0)          # a long one is at its own height between its forks
+        a = grading.Plan(np.stack([x, 0 * x], 1), 10 + 0.08 * x, 6.5, road_half=5.5)
+        side = np.minimum(np.minimum(0.2 * x, 0.2 * (600 - x)), 17.0)
+        b = grading.Plan(np.stack([x, side], 1), 10 + 0.08 * x + 0.35 * side, 5.5, road_half=4.5)
+        za = a.z.copy()
+        grading.level_forks([a, b], [trunk, trunk])
+        self.assertAlmostEqual(a.z[75], za[75], places=6)
+
+    def test_a_road_leaving_square_is_no_fork(self):
+        """A junction's arms overlap only at the node: snap_junctions' business."""
+        import roads
+        x = np.arange(0, 201, 4.0)
+        a = grading.Plan(np.stack([x, 0 * x], 1), 10 + 0.08 * x, 6.5, road_half=5.5)
+        b = grading.Plan(np.stack([0 * x, x], 1), 10 + 0.15 * x, 5.5, road_half=4.5)
+        za, zb = a.z.copy(), b.z.copy()
+        trunk = roads.Spec(11.0, "paved", False, "trunk", True)
+        grading.level_forks([a, b], [trunk, trunk])
+        np.testing.assert_array_equal(a.z, za)
+        np.testing.assert_array_equal(b.z, zb)
+
+    def test_a_smaller_road_forking_off_follows_the_bigger_one(self):
+        """A slip road or a lane leaving a trunk road at a shallow angle lies on the trunk's surface while it
+        overlaps it; the trunk keeps its profile."""
+        import roads
+        x, a, b = self.fork(half_b=2.0)
+        za, zb = a.z.copy(), b.z.copy()
+        grading.level_forks([a, b], [roads.Spec(11.0, "paved", False, "trunk", True),
+                                     roads.Spec(4.0, "paved", False, "service", False)])
+        np.testing.assert_array_equal(a.z, za)
+        for i in np.flatnonzero(x <= 28):                       # (their carriageways overlap up to x = 37 m)
+            self.assertAlmostEqual(b.z[i], grading._nearest_on(a, x[i], b.xy[i, 1])[1], delta=0.1)
+        self.assertEqual(b.z[-1], zb[-1])
+        x, a, b = self.fork()
+        mway = roads.Spec(11.0, "paved", False, "motorway", True)
+        grading.level_forks([a, b], [mway, mway._replace(link=True)])     # (Overture: a slip road of its road's class)
+        np.testing.assert_array_equal(a.z, za)
+        self.assertLess(b.z[5], zb[5] - 0.5)
+
+    def test_only_roads_from_one_node_fork_and_never_at_a_bridge_end(self):
+        import roads
+        trunk = roads.Spec(11.0, "paved", False, "trunk", True)
+        x, a, b = self.fork()
+        b.xy = b.xy + [0.0, 3.0]                                # beside it from the start: another carriageway
+        za, zb = a.z.copy(), b.z.copy()
+        grading.level_forks([a, b], [trunk, trunk])
+        np.testing.assert_array_equal(a.z, za)
+        np.testing.assert_array_equal(b.z, zb)
+        x, a, b = self.fork()
+        b.abut = (True, False)                                  # its end is a deck's: the deck's height stands
+        grading.level_forks([a, b], [trunk, trunk])
+        np.testing.assert_array_equal(a.z, za)
+        np.testing.assert_array_equal(b.z, zb)
+
 
 class UnderDeckTest(unittest.TestCase):
     def test_the_plan_goes_on_under_the_deck_at_its_grade(self):

@@ -764,5 +764,39 @@
    "max_warp": 0.0,
    "max_warp_at_m": 847.0
   }
+ },
+ "puncak_split_test": {
+  "title": "Puncak Split Test",
+  "about": "Indonesia: Jalan Raya Puncak above Cisarua on a steep hillside, where the road divides into two one-way carriageways for 180 m, up to 17 m apart and 6 m apart in height. From the fork they share one surface while their carriageways overlap, then stand at two levels.",
+  "points": [
+   [
+    -6.703352,
+    106.981905
+   ],
+   [
+    -6.700268,
+    106.981455
+   ]
+  ],
+  "width": 60.0,
+  "reference": {
+   "road_obstructions": 5,
+   "clearance_partial_m": 0.0,
+   "clearance_missing_m": 0.0,
+   "off_road_m": 0,
+   "over_deck_spots": 0,
+   "max_over_deck": 0.0,
+   "length_m": 480,
+   "over_05g_m": 45,
+   "lanes_over_05g_m": 99,
+   "max_g": 1.1,
+   "max_g_at_m": 209.0,
+   "edges_m": 0,
+   "transitions": 0,
+   "max_g_transition": 0.0,
+   "warp_m": 0,
+   "max_warp": 0.0,
+   "max_warp_at_m": 0.0
+  }
  }
 }

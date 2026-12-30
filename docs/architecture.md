@@ -122,6 +122,7 @@ Environment switches are read on the Python side and enter the cache key. The pa
 | `BNE_PARKED_CARS=0` | stalls without cars |
 | `BNE_TREE_SPACING_M` | thin generated trees after scenery (not restorable later) |
 | `BNE_INFER_SIDEWALKS=0` | sidewalks only where mapped |
+| `BNE_FORK_LEVEL=0` | forking roads keep their own heights where their carriageways overlap (to compare) |
 | `M2L_GENERATE_AI_LINE=0` | leave the AI line to the Editor |
 | `BNE_COLD=<new value>`, `BNE_REVISIT=off` | bypass the revisit cache |
 

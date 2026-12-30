@@ -4,7 +4,7 @@ import numpy as np
 import roads as roadsmod
 
 from .settings import (
-    CHAIN_JOIN_M, COARSE_EASE_ON, JUNCTION_END_M, JUNCTION_MAX_M, JUNCTION_PARALLEL_DEG, JUNCTION_RANK, JUNCTION_REACH_M,
+    CHAIN_JOIN_M, COARSE_EASE_ON, FORK_EASE_GRADE, FORK_EASE_MIN_M, FORK_HOLD, FORK_MIN_RUN, JUNCTION_END_M, JUNCTION_MAX_M, JUNCTION_PARALLEL_DEG, JUNCTION_RANK, JUNCTION_REACH_M,
     JUNCTION_TAPER_M, SHOULDER_M, SIDEWALK_MARGIN_M, T_MAX
 )
 
@@ -139,6 +139,110 @@ def snap_junctions(plans, specs):
             dz += delta * np.where(u < 1.0, 0.5 * (1.0 + np.cos(np.pi * np.clip(u, 0.0, 1.0))), 0.0)
         if dz.any():
             p.z = p.z + dz
+
+
+def _beside(p, q):
+    """For each vertex of Plan p: (its distance to Plan q's centre line, q's height there). Pure."""
+    a, b = q.xy[:-1, :2], q.xy[1:, :2]
+    d = b - a
+    ll = np.maximum((d * d).sum(1), 1e-12)
+    P = p.xy[:, :2]
+    t = np.clip(((P[:, None] - a[None]) * d[None]).sum(2) / ll[None], 0.0, 1.0)
+    c = a[None] + t[..., None] * d[None]
+    dist = np.hypot(c[..., 0] - P[:, None, 0], c[..., 1] - P[:, None, 1])
+    k, r = dist.argmin(1), np.arange(len(P))
+    return dist[r, k], q.z[k] + (q.z[k + 1] - q.z[k]) * t[r, k]
+
+
+def _leaves_with(p, end, q, q_end):
+    """Do Plans p and q leave their shared node (p's end, q's q_end: 0 / -1) the same way: their lines over the
+    first JUNCTION_END_M within a right angle? (A road going on through the node leaves it the other way.) Pure."""
+    def heading(plan, at):
+        xy = plan.xy[:, :2] if at == 0 else plan.xy[::-1, :2]
+        far = xy[min(int(np.searchsorted(np.hypot(*(xy - xy[0]).T), JUNCTION_END_M)), len(xy) - 1)]
+        return far - xy[0]
+    return float(heading(p, end) @ heading(q, q_end)) > 0.0
+
+
+def _fork_run(p, end, q, share):
+    """Plan p as a fork's arm beside Plan q from p's end (0 / -1): (n, delta (n,)): its first n vertices from that
+    end, whose carriageway overlaps q's from the node on without a gap, and their height change, share x the
+    difference to q's height beside them. None where they are no fork (FORK_MIN_RUN). Pure."""
+    order = np.arange(len(p.xy)) if end == 0 else np.arange(len(p.xy))[::-1]
+    dist, zq = _beside(p, q)
+    reach = p.road_half + q.road_half
+    over = dist[order] < reach
+    n = len(over) if over.all() else int(np.argmin(over))
+    s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(p.xy[order, :2], axis=0).T))]
+    if n < 2 or s[n - 1] < FORK_MIN_RUN * reach:
+        return None
+    return n, share * (zq[order[:n]] - p.z[order[:n]])
+
+
+def _fork_change(p, first, last):
+    """The height change (n,) of Plan p's vertices from its forks' runs (_fork_run's, or None) at its first and its
+    last end: the runs' own, and after a run eased out at FORK_EASE_GRADE. Between two runs less than FORK_HOLD x
+    their easings apart it goes from the one's last change to the other's (a short divided stretch: eased to
+    nothing between its forks, a carriageway lifted at both sagged there). Pure."""
+    s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(p.xy[:, :2], axis=0).T))]
+    out = np.zeros(len(s))
+    ends = []                               # (vertex the run ends at, its change there, its easing's length)
+    for run, at in ((first, 0), (last, -1)):
+        if run is None:
+            ends.append(None)
+            continue
+        n, delta = run
+        n = min(n, len(s) - 1)              # (a run over the whole plan: its last vertex is the other end's)
+        idx = np.arange(n) if at == 0 else len(s) - 1 - np.arange(n)
+        out[idx] = delta[:n]
+        ends.append((int(idx[-1]), float(delta[n - 1]),
+                     max(abs(float(delta[n - 1])) * np.pi / (2.0 * FORK_EASE_GRADE), FORK_EASE_MIN_M)))
+    a, b = ends
+    if a is not None and b is not None:
+        if a[0] >= b[0]:                    # (beside each other all along)
+            return out
+        mid = np.arange(a[0] + 1, b[0])
+        if s[b[0]] - s[a[0]] < FORK_HOLD * (a[2] + b[2]):
+            u = (s[mid] - s[a[0]]) / (s[b[0]] - s[a[0]])
+            out[mid] = a[1] + (b[1] - a[1]) * 0.5 * (1.0 - np.cos(np.pi * u))
+            return out
+    if a is not None:
+        after = np.arange(a[0] + 1, len(s)) if b is None else mid
+        out[after] += a[1] * 0.5 * (1.0 + np.cos(np.pi * np.clip((s[after] - s[a[0]]) / a[2], 0.0, 1.0)))
+    if b is not None:
+        before = np.arange(0, b[0]) if a is None else mid
+        out[before] += b[1] * 0.5 * (1.0 + np.cos(np.pi * np.clip((s[b[0]] - s[before]) / b[2], 0.0, 1.0)))
+    return out
+
+
+def level_forks(plans, specs):
+    """Roads leaving one node the same way lie on one surface while their carriageways overlap (settings' FORK_ON):
+    two of one rank meet half way between their heights there, a smaller road takes the bigger one's, which keeps its
+    profile. Past the overlap each eases back to its own height (_fork_change). An end onto a bridge or into a tunnel
+    keeps the structure's height. Plans are changed in place, all from the heights they came with. plans: [Plan],
+    specs: their Specs."""
+    # (Overture's slip roads keep their road's class, Spec.link: one leaving a motorway follows it, not half way)
+    rank = np.array([road_rank(sp) - (1 if sp.link and not (sp.cls or "").endswith("_link") else 0) for sp in specs])
+    # the ends that can fork: (plan, end), on the ground and not a structure's
+    free = [(j, end) for j, p in enumerate(plans) if len(p.xy) >= 2 and not p.tunnel
+            for end in (0, -1) if not p.abut[end] and p.portals[end] is None]
+    if len(free) < 2:
+        return
+    tips = np.array([plans[j].xy[end, :2] for j, end in free], np.float64)
+    runs = {}                               # plan -> its (first, last) end's run
+    for (j, end), tip in zip(free, tips):
+        p, best = plans[j], None
+        for at in np.flatnonzero(np.hypot(*(tips - tip).T) <= CHAIN_JOIN_M):
+            k, q_end = free[at]
+            if k == j or rank[k] < rank[j] or not _leaves_with(p, end, plans[k], q_end):
+                continue
+            run = _fork_run(p, end, plans[k], 0.5 if rank[k] == rank[j] else 1.0)
+            if run is not None and (best is None or np.abs(run[1]).max() > np.abs(best[1]).max()):
+                best = run
+        if best is not None:
+            runs.setdefault(j, [None, None])[end] = best
+    for j, (first, last) in runs.items():
+        plans[j].z = plans[j].z + _fork_change(plans[j], first, last)
 
 
 def settle_short_crossings(feats, plans, specs, frame):

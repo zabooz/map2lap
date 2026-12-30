@@ -124,6 +124,21 @@ JUNCTION_TAPER_M = 40.0     # m along the side road the height change is eased i
 # one's ends) is no junction: it is the other carriageway of a divided road. Snapped to it, an approach would take the
 # other carriageway's height across the median (higher or lower by the cross slope) and hump past the bridge.
 JUNCTION_PARALLEL_DEG = 25.0
+# Two roads leaving one node the same way (a road dividing into two carriageways, a slip road leaving its road) lie
+# on one surface as long as their carriageways overlap: each is planned on its own line's ground, and on a hillside
+# those differ at once (Jalan Raya Puncak above Cisarua: 2.5 m apart in height 25 m past the fork, the lines 6.5 m
+# apart, an 11 m and a 9 m carriageway through each other). snap.level_forks: equals meet half way, a smaller road
+# takes the bigger one's height; past the overlap each eases back to its own.
+FORK_ON = os.environ.get("BNE_FORK_LEVEL", "1") != "0"
+FORK_MIN_RUN = 2.0          # x the two half widths: overlapping at least this far along from the node is a fork (a
+                            # road leaving square is clear after 1 x, at 45 degrees after 1.4 x: snap_junctions')
+FORK_EASE_GRADE = 0.06      # the grade the easing back adds at most: a steep road's own (2 m apart at the overlap's
+                            # end: eased over 52 m; fails where a divided stretch is shorter than its two easings,
+                            # which then add up in its middle)
+FORK_EASE_MIN_M = 10.0      # m the easing takes at least (JUNCTION_END_M: a few plan vertices)
+FORK_HOLD = 2.0             # x its two easings: a divided stretch shorter than this between its forks' overlaps keeps
+                            # its height change from the one to the other (eased out and in again it would be at its
+                            # own height for less of the way than it eases: a sag or a hump, 1.5 m on Puncak's 198 m)
 JUNCTION_MAX_M = 6.0        # m: a bigger difference is left as it was (bad data; Perm: 4-5 m steps where a
                             # 30 m DEM smeared an embankment into the junctions)
 # Roads side by side where the elevation is only the coarse global model (dem.coarse_at: no lidar;, Perm on

@@ -11,11 +11,11 @@ import roads as roadsmod
 
 from .settings import (
     ABUT_FILL_ON, APPROACH_ON, BETWEEN_ON, BETWEEN_WALL_CLASSES, CHAIN_ON, CLIP_MARGIN_M, COARSE_EASE_ON, COARSE_MAX_SLOPE, COARSE_MAX_STEP_M,
-    COARSE_REACH_M, COARSE_SIGMA_M, CORNERS_ON, JOINT_FILL_ON, JUNCTION_SNAP_ON, JUNCTION_TAPER_M, LONG_PART_M, PLAN_SETS_MAX,
+    COARSE_REACH_M, COARSE_SIGMA_M, CORNERS_ON, FORK_ON, JOINT_FILL_ON, JUNCTION_SNAP_ON, JUNCTION_TAPER_M, LONG_PART_M, PLAN_SETS_MAX,
     PLAN_THREADS, RAIL_GRADE_ON, RAIL_TAG, RETRY_S, SPREAD_CELLS, TUNNEL_TAG, T_MAX,
     UNDER_ON, UNGRADED, UNGRADED_MARGIN_M, fell_back
 )
-from .snap import near_portal, road_rank, settle_short_crossings, snap_junctions
+from .snap import level_forks, near_portal, road_rank, settle_short_crossings, snap_junctions
 from .profiles import Plan, clip_polyline, mapped_plan, plan_roads, road_id, trim_plan, tunnel_plan
 from .points import PlanPack, grade_points
 from .bridges import junction_ends, regrade_past_ends
@@ -259,6 +259,12 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
                     pspecs.append(part[1])
                     pclip.append(cl)
                     pparts.append((fid, part[1], part[0]))
+            if FORK_ON and plans:
+                # before the side roads take their roads' heights: one joining inside a fork meets the levelled surface
+                try:
+                    level_forks([p for _f, p in plans], pspecs)
+                except Exception as e:      # each arm at its own height rather than no grading
+                    fell_back("grading: forks of %s: %s: %s", key, type(e).__name__, e)
             if JUNCTION_SNAP_ON and plans:
                 try:
                     snap_junctions([p for _f, p in plans], pspecs)
