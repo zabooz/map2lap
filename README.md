@@ -11,7 +11,7 @@ Built on the world generator of [BeamNG.Earth](https://github.com/TecnaGamer/Bea
 1. Download from [Releases](https://github.com/zabooz/map2lap/releases/latest) and unpack it:
    `Map2Lap-<version>-win64.zip` (Windows) or `Map2Lap-<version>-linux-x64.tar.gz` (Linux).
 2. Double-click **`Start Map2Lap.bat`** (Windows) or **`Map2Lap.desktop`** (Linux).
-   On Windows, Map2Lap opens its own window in Chrome, Edge or Brave when available. Otherwise it opens your default browser.
+   Map2Lap opens its own window in Chrome, Edge or Brave, or in Chromium on Linux. If none is available, it opens your default browser.
    Close the last window to stop Map2Lap once active builds, saves and installations finish.
    At the first start Map2Lap loads its files (65 MB) and opens by itself. Song designs, the object library and Track Studio (1.3 GB)
    follow in the background while you already build tracks.
@@ -122,7 +122,7 @@ stay out of the preview.
 | The first start can't load its files | Map2Lap keeps trying and names the missing packs. You can download them yourself from the [release](https://github.com/zabooz/map2lap/releases) and put them into the Map2Lap folder. |
 | "… are still loading (45 %)" | This part follows after the first start. Tracks from the map already work. |
 | The page doesn't open | Start Map2Lap again to reopen the running copy, or open the address in the terminal. Map2Lap tries ports 8800 through 8819. |
-| Some browser preferences look different | The Windows app window uses its own browser profile. Browser storage is separate for each profile and port. |
+| Some browser preferences look different | The app window uses its own browser profile. Browser storage is separate for each profile and port. |
 | A build stays at "Downloading map data" | **Settings → General → Map data server**: choose the other server (Amazon or Microsoft, both have the same data). **Auto** switches by itself when one is too slow. |
 | A build fails | See the build log. Usually the map data couldn't be downloaded: check the connection and try again. |
 | A new track is missing in Content Manager | Restart Content Manager. |

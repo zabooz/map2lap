@@ -58,6 +58,8 @@ Push-Location ui; bun install --frozen-lockfile; bun run check; bun run build; P
   port from 8800 through 8819 and publishes it in `out/map2lap.port`. The start page and generator share this listener.
   A second launch opens the same address. After an update, `--no-browser` tries the published port first so the open page reconnects.
 - Windows app mode uses a separate browser profile under `%LOCALAPPDATA%\Map2Lap\window`. The default browser is the fallback.
+  On Linux, `app/window.py` looks for Chrome, Chromium, Brave and Edge on `PATH`, preferring the desktop default when supported.
+  Each uses its own profile in `$XDG_CONFIG_HOME/map2lap/window/<browser>` (normally `~/.config/map2lap/window/<browser>`).
   Pages opened with `/#app` keep `/api/alive` open. After the last disconnect, `app/window.py` allows six seconds for a reload.
   The server waits for active work such as saves, builds, installations and lobby hosting. A manual start with `--no-browser`
   and no app connection stays up until stopped explicitly.

@@ -1,7 +1,10 @@
 """Open Map2Lap in an independent browser profile so the default browser's graphics settings don't affect the 3D view."""
 import errno
 import os
+import posixpath
+import shutil
 import subprocess
+import sys
 import threading
 import time
 import webbrowser
@@ -10,19 +13,56 @@ from contextlib import contextmanager
 BROWSERS = (r"Google\Chrome\Application\chrome.exe", r"Microsoft\Edge\Application\msedge.exe",
             r"BraveSoftware\Brave-Browser\Application\brave.exe")
 ROOTS = ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")
+# Desktop file names and installed commands differ across distributions.
+LINUX_BROWSERS = {
+    "chrome": ("google-chrome", "google-chrome-stable"),
+    "chromium": ("chromium", "chromium-browser"),
+    "brave": ("brave", "brave-browser", "brave-browser-stable"),
+    "edge": ("microsoft-edge", "microsoft-edge-stable"),
+}
 PORTS = 20          # ports tried from the usual one on
 GRACE_S = 6.0       # s without a page before the window counts as closed: a reload connects again within one
 
 
+def _app(exe, url, profile):
+    """Arguments for a Chromium-based app window with its own profile. Pure."""
+    return [exe, f"--app={url}", f"--user-data-dir={profile}",
+            "--no-first-run", "--no-default-browser-check", "--start-maximized"]
+
+
+def _linux_command(url, env):
+    """Prefer the desktop's browser if it supports app mode. Keep each browser's profile separate."""
+    if not (env.get("WAYLAND_DISPLAY") or env.get("DISPLAY")):
+        return None
+    config = env.get("XDG_CONFIG_HOME") or ""
+    if not posixpath.isabs(config):
+        config = posixpath.join(env.get("HOME") or "", ".config")
+    if not posixpath.isabs(config):
+        return None
+    try:
+        # A stalled desktop service should not block the generator from opening.
+        desktop = subprocess.check_output(["xdg-settings", "get", "default-web-browser"],
+                                          text=True, timeout=2, stderr=subprocess.DEVNULL).strip()
+    except (OSError, subprocess.SubprocessError):
+        desktop = ""
+    preferred = desktop.removesuffix(".desktop")
+    for browser, names in sorted(LINUX_BROWSERS.items(), key=lambda item: preferred not in item[1]):
+        for name in names:
+            if exe := shutil.which(name):
+                return _app(exe, url, posixpath.join(config, "map2lap", "window", browser))
+    return None
+
+
 def command(url, env=os.environ, exists=os.path.isfile):
-    """The command that opens url as an app window, None without such a browser (or off Windows). Pure."""
+    """Command to open url in an app window, or None to use the default browser."""
+    if sys.platform == "linux":
+        return _linux_command(url, env)
     data = env.get("LOCALAPPDATA")
     for browser in BROWSERS:
         for root in ROOTS:
             exe = os.path.join(env.get(root, ""), browser)
             if data and env.get(root) and exists(exe):
-                return [exe, f"--app={url}", f"--user-data-dir={os.path.join(data, 'Map2Lap', 'window')}",
-                        "--no-first-run", "--no-default-browser-check", "--start-maximized"]
+                return _app(exe, url, os.path.join(data, "Map2Lap", "window"))
     return None
 
 
@@ -31,7 +71,8 @@ def show(url):
     cmd = command(url)
     try:
         if cmd:
-            subprocess.Popen(cmd)
+            # A second launch exits immediately and its terminal can close with it.
+            subprocess.Popen(cmd, start_new_session=sys.platform == "linux")
             return
     except OSError:
         pass

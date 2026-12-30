@@ -11,6 +11,7 @@ from app import window  # noqa: E402
 ENV = {"ProgramFiles": "P", "ProgramFiles(x86)": "X", "LOCALAPPDATA": "L"}
 
 
+@mock.patch.object(sys, "platform", "win32")
 class Command(unittest.TestCase):
     def test_a_browser_opens_the_page_as_a_window_with_a_profile_of_its_own(self):
         cmd = window.command("http://localhost:8800", ENV, lambda p: p.endswith("msedge.exe"))
@@ -21,6 +22,44 @@ class Command(unittest.TestCase):
     def test_without_one_there_is_no_window(self):
         self.assertIsNone(window.command("u", ENV, lambda p: False))
         self.assertIsNone(window.command("u", {}, lambda p: True))
+
+
+@mock.patch.object(sys, "platform", "linux")
+class LinuxWindow(unittest.TestCase):
+    def command(self, env, installed, desktop="firefox.desktop"):
+        with mock.patch("shutil.which", side_effect=installed.get), \
+             mock.patch("subprocess.check_output", return_value=desktop + "\n"):
+            return window.command("http://localhost:8801/#app", env)
+
+    def test_prefer_the_default_browser_and_keep_its_profile_separate(self):
+        env = {"WAYLAND_DISPLAY": "wayland-1", "XDG_CONFIG_HOME": "/config dir"}
+        cmd = self.command(env, {"brave": "/bin/brave", "chromium": "/bin/chromium"}, "brave-browser.desktop")
+        self.assertEqual(cmd[0], "/bin/brave")
+        self.assertIn("--app=http://localhost:8801/#app", cmd)
+        self.assertIn("--user-data-dir=/config dir/map2lap/window/brave", cmd)
+
+    def test_chromium_on_x11_without_xdg_settings(self):
+        with mock.patch("shutil.which", side_effect={"chromium": "/bin/chromium"}.get), \
+             mock.patch("subprocess.check_output", side_effect=FileNotFoundError):
+            cmd = window.command("url", {"DISPLAY": ":0", "HOME": "/user"})
+        self.assertEqual(cmd[0], "/bin/chromium")
+        self.assertIn("--user-data-dir=/user/.config/map2lap/window/chromium", cmd)
+
+    def test_chrome_and_edge_binary_names(self):
+        for exe in ("google-chrome-stable", "microsoft-edge", "chromium-browser", "brave-browser"):
+            with self.subTest(exe=exe):
+                cmd = self.command({"DISPLAY": ":0", "HOME": "/user"}, {exe: "/bin/" + exe})
+                self.assertEqual(cmd[0], "/bin/" + exe)
+
+    def test_fall_back_without_a_browser_or_display(self):
+        self.assertIsNone(self.command({"DISPLAY": ":0", "HOME": "/user"}, {}))
+        self.assertIsNone(self.command({"HOME": "/user"}, {"brave": "/bin/brave"}))
+
+    def test_a_failed_launch_opens_the_default_browser(self):
+        with mock.patch.object(window, "command", return_value=["gone"]), \
+             mock.patch("subprocess.Popen", side_effect=OSError), mock.patch("webbrowser.open") as fallback:
+            window.show("url")
+        fallback.assert_called_once_with("url")
 
 
 class Port(unittest.TestCase):
