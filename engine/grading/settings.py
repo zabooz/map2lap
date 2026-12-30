@@ -124,11 +124,9 @@ JUNCTION_TAPER_M = 40.0     # m along the side road the height change is eased i
 # one's ends) is no junction: it is the other carriageway of a divided road. Snapped to it, an approach would take the
 # other carriageway's height across the median (higher or lower by the cross slope) and hump past the bridge.
 JUNCTION_PARALLEL_DEG = 25.0
-# Two roads leaving one node the same way (a road dividing into two carriageways, a slip road leaving its road) lie
-# on one surface as long as their carriageways overlap: each is planned on its own line's ground, and on a hillside
-# those differ at once (Jalan Raya Puncak above Cisarua: 2.5 m apart in height 25 m past the fork, the lines 6.5 m
-# apart, an 11 m and a 9 m carriageway through each other). snap.level_forks: equals meet half way, a smaller road
-# takes the bigger one's height; past the overlap each eases back to its own.
+# The two carriageways of a divided road are planned on separate ground profiles. On a hillside these
+# can diverge while the asphalt still overlaps (2.5 m of height difference 25 m into the Puncak split).
+# snap.level_forks shares the highest-ranked arms' mean across the overlap, then eases each arm back.
 FORK_ON = os.environ.get("BNE_FORK_LEVEL", "1") != "0"
 FORK_MIN_RUN = 2.0          # x the two half widths: overlapping at least this far along from the node is a fork (a
                             # road leaving square is clear after 1 x, at 45 degrees after 1.4 x: snap_junctions')

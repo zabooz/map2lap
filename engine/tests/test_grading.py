@@ -2280,6 +2280,88 @@ class JunctionTest(unittest.TestCase):
         grading.level_forks([a, b], [trunk, trunk])
         self.assertAlmostEqual(a.z[75], za[75], places=6)
 
+    def test_two_way_side_road_is_a_junction_unless_mapped_as_a_ramp(self):
+        # On the slopes near Sochi and Zerkten two independent roads share a junction, then
+        # run close enough for their estimated widths to overlap for tens of metres.
+        main = roads.Spec(11., "paved", False, "trunk", False)
+        side = roads.Spec(9., "paved", False, "secondary", False)
+        for link in (False, True):
+            _, a, b = self.fork()
+            za, zb = a.z.copy(), b.z.copy()
+            grading.level_forks([a, b], [main, side._replace(link=link)])
+            np.testing.assert_array_equal(a.z, za)
+            if link:
+                self.assertAlmostEqual(b.z[5], a.z[5])
+            else:
+                np.testing.assert_array_equal(b.z, zb)
+
+    def test_a_narrow_split_wholly_in_the_junction_does_not_create_two_ramps(self):
+        # Two 3.8 m branches in El Paso overlap for two plan steps, within the junction itself.
+        x = np.arange(0., 92., 4.)
+        a = grading.Plan(np.c_[x, x * 0], 10 + .08 * x, 2.9, road_half=1.9)
+        b = grading.Plan(np.c_[x, .4 * x], 10 + .15 * x, 2.9, road_half=1.9)
+        za, zb = a.z.copy(), b.z.copy()
+        road = roads.Spec(3.8, "paved", False, "secondary", True)
+        grading.level_forks([a, b], [road, road])
+        np.testing.assert_array_equal(a.z, za)
+        np.testing.assert_array_equal(b.z, zb)
+
+    def test_a_fork_must_clear_the_other_arms_bridge_approach_too(self):
+        trunk = roads.Spec(11., "paved", False, "trunk", True)
+        for length in (80, 200):
+            _, a, b = self.fork(grade_b=.09)
+            b.xy, b.z = b.xy[:length//4 + 1], b.z[:length//4 + 1]
+            b.abut = (False, True)
+            za, zb = a.z.copy(), b.z.copy()
+            grading.level_forks([a, b], [trunk, trunk])
+            if length == 80:
+                np.testing.assert_array_equal(a.z, za)
+                np.testing.assert_array_equal(b.z, zb)
+            else:
+                self.assertGreater(a.z[10] - za[10], .1)
+                np.testing.assert_array_equal(b.z[-8:], zb[-8:])
+
+    def test_a_service_road_between_two_fork_arms_follows_the_main_road(self):
+        x, a, b = self.fork(grade_b=.20)
+        c = grading.Plan(np.c_[x, .06*x], 10 + .09*x, 3., road_half=2.)
+        specs = [roads.Spec(11., "paved", False, "trunk", True),
+                 roads.Spec(9., "paved", False, "secondary", True),
+                 roads.Spec(4., "paved", False, "service", True)]
+        grading.level_forks([a, b, c], specs)
+        self.assertAlmostEqual(c.z[5], a.z[5], delta=.05)
+
+    def test_a_short_arm_keeps_the_far_bridge_or_portal_and_its_approach(self):
+        trunk = roads.Spec(11., "paved", False, "trunk", True)
+        for end in (0, -1):
+            for structure in ("portal", "bridge"):
+                with self.subTest(structure=structure, end=end):
+                    _, a, b = self.fork()
+                    order = np.arange(16) if end == -1 else np.arange(15, -1, -1)
+                    b.xy, b.z = b.xy[order], b.z[order]
+                    if structure == "portal":
+                        b.portals[end] = b.xy[end] + np.array([[0., -4.], [0., 4.]])
+                    else:
+                        b.abut = (end == 0, end == -1)
+                    before = b.z.copy()
+                    grading.level_forks([a, b], [trunk, trunk])
+                    self.assertEqual(b.z[end], before[end])
+                    self.assertLessEqual(np.max(np.abs(np.diff(b.z - before)) / np.linalg.norm(np.diff(b.xy, axis=0), axis=1)),
+                                         grading.settings.FORK_EASE_GRADE + 1e-6)
+
+    def test_three_equal_arms_meet_on_one_surface_in_either_order(self):
+        trunk = roads.Spec(8., "paved", False, "trunk", True)
+        x = np.arange(0., 201., 4.)
+        for order in ((0, 1, 2), (2, 1, 0)):
+            arms = [grading.Plan(np.c_[x, side*x], 10 + grade*x, 5., road_half=4.)
+                    for side, grade in ((-.12, .03), (0., .08), (.12, .13))]
+            grading.level_forks([arms[i] for i in order], [trunk] * 3)
+            grading.snap_junctions(arms, [trunk] * 3)
+            # At 60 m the outer pair has parted, but both still overlap the middle lane.
+            # Over the whole shared run the three profiles must still have one level.
+            for i in np.flatnonzero(x <= 64):
+                self.assertLess(np.ptp([p.z[i] for p in arms]), .1, f"at {x[i]} m")
+            np.testing.assert_allclose([p.z[5] for p in arms], 11.6, atol=.1)
+
     def test_a_road_leaving_square_is_no_fork(self):
         """A junction's arms overlap only at the node: snap_junctions' business."""
         import roads

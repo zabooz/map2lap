@@ -325,9 +325,9 @@ out a few each; what two plans give each other stays on the plan (`Plan.beside`)
 Making the ground follow the plans: roads level and smooth, the ground around them blended in.
 
 **Fork**:
-Two roads leaving one map node the same way, such as a road dividing into two one-way carriageways or a slip road
-leaving: while their carriageways overlap they are one surface, the smaller road at the bigger one's height and equals
-half way (`grading.level_forks`); each then eases to its own height. `BNE_FORK_LEVEL=0` leaves each at its own.
+A divided road or slip road whose arms share pavement beyond a junction, identified by a one-way or link tag and
+overlapping carriageways. `grading.level_forks` shares the highest-ranked arms' mean height where there is room
+to ease back before a bridge or tunnel approach (`BNE_FORK_LEVEL=0` disables it).
 
 **Graded ground**:
 The terrain after grading; what the car drives on beside bridges and tunnels.
