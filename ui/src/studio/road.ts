@@ -5,6 +5,7 @@ import {crossSections, isLap, type TrackShape} from "./layout";
 import type {Elevation} from "./profile";
 import {clearedAreas, paintedAreas, type Area} from "./brush/area";
 import {stretchOf} from "./brush/strokes";
+import {railLines, type RailLine} from "./brush/guardrails";
 import type {PitGround} from "./pitWays";
 import type {GroundPoint} from "./terrainField";
 import type {PlacedGrid} from "./grid";
@@ -42,7 +43,8 @@ export function ribbon(plan: TrackShape, road: Route, profile: Elevation, statio
   const {sections} = road, across=crossSections(plan);
   const extra = new Map<number,Sample[]>();
   // Painted ground needs rows of its own at its ends, and often enough for the strips beside the road to make room for it.
-  const painted = (plan.strokes ?? []).flatMap(stroke=>{
+  const runoff = (plan.strokes ?? []).filter(stroke=>stroke.layer==="runoff");
+  const painted = runoff.flatMap(stroke=>{
     const at = stroke.kind==="along" && stretchOf(plan,road,stroke);
     return at ? [at.from,at.to,...Array.from({length:Math.floor((at.to-at.from-1)/5)},(_,i)=>at.from+5*(i+1))].map(s=>s>road.length ? s-road.length : s) : [];
   });
@@ -116,20 +118,22 @@ export function ribbon(plan: TrackShape, road: Route, profile: Elevation, statio
   for (const [i,section] of sections.entries()) if ("line" in section) measuredRim(parts[i].rows,section.line,plan,i);
   for (let k=1; k<(lap ? 2*n : n); k++) { const a = parts[(k-1)%n], b = parts[k%n]; if (a.tunnel && b.tunnel) b.clear = Math.max(a.clear,b.clear); }
   for (let k=(lap ? 2*n : n)-1; k>0; k--) { const a = parts[(k-1)%n], b = parts[k%n]; if (a.tunnel && b.tunnel) a.clear = Math.max(a.clear,b.clear); }
-  const paint: Area[] = plan.strokes?.length ? paintedAreas({parts,plan,road},plan.strokes) : [];
-  const cleared: Area[] = plan.strokes?.length ? clearedAreas({parts,plan,road},plan.strokes) : [];
-  return {parts,length,maxGrade,plan,road,paint,cleared,...stations.length && {extraStations:stations}};
+  const guide = {parts,plan,road};
+  const paint: Area[] = runoff.length ? paintedAreas(guide,runoff) : [];
+  const cleared: Area[] = runoff.length ? clearedAreas(guide,runoff) : [];
+  const rails: RailLine[] = railLines(guide);
+  return {parts,length,maxGrade,plan,road,paint,cleared,rails,...stations.length && {extraStations:stations}};
 }
 
 export type Ribbon = ReturnType<typeof ribbon>;
 /** cleared: where the author erased the strips beside the road. pits: what the author has placed, null where there shall be none. Without a value a design finds a place for them.
  * grid: how the cars stand behind the start line, where the author has said so.
  * line: the timing lines of a grid. drawn: this course gets start and pit buildings even without a design. */
-export type RoadGuide = Pick<Ribbon,"parts"|"length"> & {paint?: Area[]; cleared?: Area[]; line?: {start: number; finish: number}; pits?: PitGround | null; grid?: GridGuide; looks?: Looks; drawn?: true};
+export type RoadGuide = Pick<Ribbon,"parts"|"length"> & {paint?: Area[]; cleared?: Area[]; rails?: RailLine[]; line?: {start: number; finish: number}; pits?: PitGround | null; grid?: GridGuide; looks?: Looks; drawn?: true};
 /** The starting places of the author: metres from the start line to the first car and from one place to the next, and how many stand side by side. */
 export interface GridGuide {slots: number; first: number; step: number; columns: number; places?:PlacedGrid}
 
 /** The terrain worker needs the sampled edges and facilities. The route and full Blueprint stay with the caller. Pure. */
-export function terrainGuide({parts,length,paint,cleared,line,pits,looks,drawn}:RoadGuide):RoadGuide {
-  return {parts,length,paint,cleared,line,pits,looks,drawn};
+export function terrainGuide({parts,length,paint,cleared,rails,line,pits,looks,drawn}:RoadGuide):RoadGuide {
+  return {parts,length,paint,cleared,rails,line,pits,looks,drawn};
 }

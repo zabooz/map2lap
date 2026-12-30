@@ -1,11 +1,9 @@
 import {worlds,type SongDesign} from "../designCatalog";
-import {EDGE_SURFACES,EDGE_WIDTH,PLAIN_WIDTH,SHOULDER_WIDTH,type Edge,type EdgeSurface} from "./edges";
+import {BARRIERS,EDGE_SURFACES,EDGE_WIDTH,PLAIN_WIDTH,SHOULDER_WIDTH,type Barrier,type Edge,type EdgeSurface} from "./edges";
 import type {FastDesign} from "./fastDesign";
 import rules from "./songRules.json";
 
-/** What stands beside the road instead of the barrier of the design. */
-export const BARRIERS=[["rail","Guard rail"],["concrete","Concrete wall"],["tyres","Tyre stacks"],["fence","Catch fence"]] as const;
-export type Barrier=typeof BARRIERS[number][0];
+export {BARRIERS,type Barrier} from "./edges";
 /** What the author chose for the edges of the whole road. Whatever is missing follows the design. */
 export interface DesignEdges {shoulder?:number; runoff?:number; surface?:EdgeSurface; barrier?:Barrier}
 
@@ -22,7 +20,7 @@ export interface Dress {
 }
 
 /** Metres from the edge of the road to the back of each barrier. Half a metre stays free, so a panel never cuts into the inside of a bend. */
-const ROOM:Record<Barrier,number>={rail:1.2,concrete:1.3,tyres:2.3,fence:1.2};
+export const BARRIER_ROOM:Record<Barrier,number>={rail:1.2,concrete:1.3,tyres:2.3,fence:1.2};
 
 /** A tyre stack would fill the whole shoulder, so it has ground of its own behind it. */
 const TYRES=1.75;
@@ -51,7 +49,7 @@ export function dressOf({world,hidden=[],edges={}}:FastDesign):Dress {
   // The drain of Favelas is a third of a metre wide. Whatever is broader in its place is asphalt.
   if (world==="favelas" && !edge.surface && (edges.runoff!==undefined || deep)) edge.surface="asphalt";
   return {edge:Object.keys(edge).length ? edge : undefined,kerbs:shown("kerbs"),sidewalk:shown("sidewalk"),wall:!barrier && shown("barriers"),ownWall:!barrier,
-    barrier:!!barrier && shown("barriers"),room:ROOM[barrier ?? "rail"],deep};
+    barrier:!!barrier && shown("barriers"),room:BARRIER_ROOM[barrier ?? "rail"],deep};
 }
 
 /** The values of one section over those of the whole road. A surface that was chosen for a section has its usual width where the road has no strip.
@@ -67,7 +65,7 @@ export function dressed(own:Edge|undefined,base:Edge|undefined,built=false,deck=
 }
 
 /** The model of a chosen barrier. A guard rail is that of the design where it has one. The street barriers of Favelas and Morocco are blocks of masonry. Pure. */
-export function barrierModel(barrier:Barrier,world:SongDesign) {
-  const {rail,roadsideRail}=worlds[world],own=roadsideRail ?? rail;
+export function barrierModel(barrier:Barrier,world?:SongDesign) {
+  const own=world && (worlds[world].roadsideRail ?? worlds[world].rail);
   return {rail:hasSidewalk(world) ? "grandprix:rail" : own ?? "rail_panel",concrete:"alpine_pitwall",tyres:"grandprix:tyres",fence:"grandprix:fence"}[barrier];
 }

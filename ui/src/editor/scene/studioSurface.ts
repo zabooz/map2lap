@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import {byMaterial,roadFinishes} from "../../studio/measured/finishes";
+import type {SectionScans} from "../../studio/roadSections";
+import {byMaterial,pictureFinishes,roadFinishes} from "../../studio/measured/finishes";
 import type {Paint} from "../../studio/model";
 import type {RoadFaces} from "../../studio/measured/roadMesh";
 import type {PreviewRoad} from "../../studio/previewRoad";
@@ -34,11 +35,11 @@ export function courseGuide(geometry:THREE.BufferGeometry):Guide {
 }
 
 /** Apply the material order without changing the saved positions or contacts. */
-export function courseFinishes(geometry:THREE.BufferGeometry,streets:Paving[],pictures?:Paint[]) {
+export function courseFinishes(geometry:THREE.BufferGeometry,streets:Paving[],pictures?:Paint[],scans?:SectionScans) {
   const faces=courseFaces(geometry);
-  if (!faces) return streets.length ? roadGroups(geometry.userData.stations,geometry.userData.ends,streets) : [];
+  if (!faces) return streets.length || scans ? roadGroups(geometry.userData.stations,geometry.userData.ends,streets,scans) : [];
   const photo=pictures && faces.picture;
-  const {indices,groups}=photo ? byMaterial(faces.indices,faces.grip,photo.materials) : roadFinishes(faces,streets);
+  const {indices,groups}=photo ? byMaterial(faces.indices,faces.grip,pictureFinishes(faces,scans)) : roadFinishes(faces,streets,scans);
   geometry.index!.array.set(indices);
   geometry.index!.needsUpdate=true;
   return groups;

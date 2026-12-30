@@ -1,7 +1,7 @@
 import {useState} from "react";
-import type {Route, Vec} from "../curves";
+import {distance, type Route, type Vec} from "../curves";
 import type {Layout} from "../layout";
-import {layerOf, type LayerId} from "./layers";
+import {widthLimits, type LayerId} from "./layers";
 import {layAlong, MAX_STROKES, spotsOf, stretchOf, withoutStroke, type Stretch, type Stroke} from "./strokes";
 
 /** Along follows the road by itself, free follows the mouse. */
@@ -12,8 +12,9 @@ interface Session {plan: Layout; road: Route; change: (draft: Layout, preview?: 
 /** What the brush paints with, and the strokes that it adds or changes. It paints on one layer and knows nothing of what that means. */
 export function useBrush(layer: LayerId, {plan, road, change, selected, select, full}: Session) {
   const [mode, setMode] = useState<BrushMode>("along");
-  const [own, setOwn] = useState<BrushLook>(() => ({fill: layerOf(layer).fills[1]?.id ?? layerOf(layer).fills[0].id, along: 10, free: 8, ease: false, drape: false}));
-  const stroke = plan.strokes?.[selected];
+  const [own, setOwn] = useState<BrushLook>(() => ({fill: layer === "guardrail" ? "rail" : "gravel",
+    along: layer === "guardrail" ? 1.5 : 10, free: layer === "guardrail" ? 1 : 8, ease: false, drape: false}));
+  const entry = plan.strokes?.[selected], stroke = entry?.layer === layer ? entry : undefined;
   // The panel shows the selected stroke, and the next one is painted like it.
   const look: BrushLook = !stroke ? own : stroke.kind === "along" ? {...own, fill: stroke.fill, drape: !!stroke.drape, along: stroke.width, ease: !!stroke.ease}
     : {...own, fill: stroke.fill, drape: !!stroke.drape, free: stroke.width};
@@ -29,21 +30,26 @@ export function useBrush(layer: LayerId, {plan, road, change, selected, select, 
     const done = (instead >= 0 || room()) && layAlong(plan, road, {layer, fill: look.fill, width: look.along, ...look.ease && {ease: true}, ...draped}, at, instead);
     if (done && change(done.plan)) pick(done.index, done.plan);
   };
-  const free = (path: Vec[]) => {
-    if (!room()) return;
-    const erase = mode === "erase", strokes = [...plan.strokes ?? [], {kind: "free", layer, fill: look.fill, width: look.free, spots: spotsOf(plan, road, path, look.free),
-      ...erase ? {erase: true} : draped} satisfies Stroke];
-    if (!change({...plan, strokes})) return;
-    if (erase) { setOwn(look); select(null); } else pick(strokes.length-1, {...plan, strokes});
+  const free = (path: Vec[], instead = -1, fixed = 0) => {
+    if (instead < 0 && !room()) return false;
+    if (layer === "guardrail" && !path.some(p => distance(path[0], p) >= .1)) return false;
+    const erase = mode === "erase", strokes = [...plan.strokes ?? []], index = instead < 0 ? strokes.length : instead;
+    const spots = spotsOf(plan, road, path, look.free, instead >= 0 && layer === "guardrail" ? path.length : fixed);
+    strokes[index] = {kind: "free", layer, fill: look.fill, width: look.free, spots,
+      ...erase ? {erase: true} : draped};
+    if (!change({...plan, strokes})) return false;
+    if (erase) { setOwn(look); select(null); } else pick(index, {...plan, strokes});
+    return true;
   };
+  const fitted = (settings: BrushLook) => ({...settings, along: Math.max(settings.along, widthLimits(layer,"along",settings.fill)[0])});
   const pick = (index: number, from = plan) => {
     const s = from.strokes![index];
-    setOwn({...look, fill: s.fill, drape: !!s.drape, ...s.kind === "along" ? {along: s.width, ease: !!s.ease} : {free: s.width}});
+    setOwn(fitted({...look, fill: s.fill, drape: !!s.drape, ...s.kind === "along" ? {along: s.width, ease: !!s.ease} : {free: s.width}}));
     select(index);
   };
   /** Change the look of the selected stroke and of the next one. */
   const setLook = (patch: Partial<BrushLook>, preview = false) => {
-    const next = {...look, ...patch};
+    const next = fitted({...look, ...patch});
     setOwn(next);
     if (stroke) change({...plan, strokes: plan.strokes!.map((s, i): Stroke => {
       if (i !== selected) return s;

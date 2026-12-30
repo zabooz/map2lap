@@ -1,4 +1,4 @@
-import type {RoadLook} from "./roadLook";
+import type {RoadLook, SectionLook} from "./roadLook";
 import {continuedBands} from "./bandTurns";
 import {INSIDE, makeRoom} from "./autoCurve";
 import {bandControls, bandLine, controlAt, cutBand, dressBand, dressRow, fade, ownSection, reach, reverseBand, shiftBand, type BandLine} from "./band";
@@ -45,6 +45,7 @@ export interface Knot extends Vec {
   lanes?: number | LaneSplit; // in place of those of the track. A cut where lanes open leaves both numbers
   taper?: [number, number]; // interval on the original smooth width and bank transition after a cut
   span?: Span; // of the whole outgoing segment where that is a band, in place of the road's own
+  paving?: SectionLook; // surface and markings on the outgoing segment
   edges?: Edges; // beside the outgoing segment
   structure?: Structure; // under the outgoing segment, which lies on the ground without one
   deck?: Deck;   // only on the ways of the pit lane, which find their heights by themselves
@@ -62,7 +63,7 @@ export interface TrackShape {
   paving?: {lanes?: number};
   nodes: Knot[];
   levels: Level[];
-  strokes?: Stroke[]; // painted ground beside the road, in the order it was painted
+  strokes?: Stroke[]; // painted ground and guard rails, in the order they were drawn
   datum?: number; // original default height landmark when the lap start moves
 }
 export interface Layout extends TrackShape {
@@ -91,9 +92,9 @@ export interface Layout extends TrackShape {
 }
 export const blank = (): Layout => ({version: 1, name: "Untitled track", closed: false, width: 10, nextId: 1, nodes: [], levels: []});
 /** A band has a shape of its own, so one or two points are enough for a lap with one. */
-export const isLap = (plan: TrackShape) => plan.closed && (plan.nodes.length >= 3 || plan.nodes.some(p => p.curve.kind === "band"));
+export const isLap = (plan: Pick<TrackShape,"nodes"|"closed">) => plan.closed && (plan.nodes.length >= 3 || plan.nodes.some(p => p.curve.kind === "band"));
 export const next = (plan: TrackShape, i: number) => (i+1) % plan.nodes.length;
-export const count = (plan: TrackShape) => Math.max(0, plan.nodes.length - (isLap(plan) ? 0 : 1));
+export const count = (plan: Pick<TrackShape,"nodes"|"closed">) => Math.max(0, plan.nodes.length - (isLap(plan) ? 0 : 1));
 
 /** Append clicks and simplified strokes with the same stable anchors. Pure. */
 export function add(plan: Layout, points: Vec[]): Layout {
@@ -231,7 +232,7 @@ export function dissolve(plan: Layout, i: number): Layout {
   if (from < 0) return plan;
   const to = next(plan, from), a = plan.nodes[from], b = plan.nodes[to];
   if (a.curve.kind !== "corner") return plan;
-  const point: Knot = {...a, ...a.curve.at, curve: b.curve, span: b.span, taper: b.taper, edges: b.edges, structure: b.structure, clear: b.clear, gap: b.gap};
+  const point: Knot = {...a, ...a.curve.at, curve: b.curve, span: b.span, taper: b.taper, paving: b.paving, edges: b.edges, structure: b.structure, clear: b.clear, gap: b.gap};
   // Across the timing line the merged point takes the place of the first one.
   const nodes = plan.nodes.map((node, k) => k === Math.min(from, to) ? point : node);
   nodes.splice(Math.max(from, to), 1);
@@ -468,7 +469,7 @@ export function split(plan: Layout, i: number, t: number): Layout {
     end = {kind:"bezier", out: minus(mix(cd,db,t),p), in: minus(db,b)};
   }
   const nodes = plan.nodes.slice(), given = span && {span};
-  nodes.splice(i, 1, {...without(a, "span"), curve:left, ...given, ...taper && {taper:[lo,mid]}}, {...p, id, curve:end, ...taper && {taper:[mid,hi]}, ...across, ...opening ? {lanes} : a.lanes !== undefined && b.lanes !== undefined && {lanes: a.lanes}, ...given, edges: a.edges, ...a.structure && {structure: a.structure}, ...a.clear && {clear: a.clear}, ...a.deck && {deck: a.deck}});
+  nodes.splice(i, 1, {...without(a, "span"), curve:left, ...given, ...taper && {taper:[lo,mid]}}, {...p, id, curve:end, ...taper && {taper:[mid,hi]}, ...across, ...opening ? {lanes} : a.lanes !== undefined && b.lanes !== undefined && {lanes: a.lanes}, ...given, paving: a.paving, edges: a.edges, ...a.structure && {structure: a.structure}, ...a.clear && {clear: a.clear}, ...a.deck && {deck: a.deck}});
   const levels = plan.levels.map(k => k.node !== a.id ? k : k.t < t ?
     {...k, t: levelFraction(k.t/t)} : {...k, node:id, t:levelFraction((k.t-t)/(1-t))});
   return {...plan, nextId:id+1, nodes, levels};
@@ -501,10 +502,10 @@ export function remove(plan: Layout, i: number): Layout {
   return tidy({...plan, nodes, levels, datum});
 }
 
-/** A copy of the point without one of its optional values. Pure. */
-export function without(node: Knot, key: "edges" | "gap" | "span" | "structure" | "clear" | "deck" | "drawnEnd"): Knot {
+/** A copy of the point without the given optional values. Pure. */
+export function without(node: Knot, ...keys: ("edges" | "paving" | "gap" | "span" | "structure" | "clear" | "deck" | "drawnEnd")[]): Knot {
   const copy = {...node};
-  delete copy[key];
+  for (const key of keys) delete copy[key];
   return copy;
 }
 
@@ -581,7 +582,7 @@ export function reverse(plan: Layout): Layout {
     const before = plan.nodes[(i+plan.nodes.length-1)%plan.nodes.length];
     const span = before.span && {...before.span, ...before.span.bank !== undefined && {bank: -before.span.bank}};
     const taper: Knot["taper"] = before.taper && [1-before.taper[1],1-before.taper[0]];
-    return {...p, bank: p.bank && -p.bank, span, taper, curve: reversed(before.curve), edges: mirrored(before.edges), structure: before.structure, clear: before.clear, gap: before.gap};
+    return {...p, bank: p.bank && -p.bank, span, taper, curve: reversed(before.curve), paving: before.paving, edges: mirrored(before.edges), structure: before.structure, clear: before.clear, gap: before.gap};
   }).reverse();
   if (isLap(plan)) nodes.unshift(nodes.pop()!);
   // On a lap of one or two bands even the ordered pair of point IDs stays the same.

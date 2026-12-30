@@ -82,9 +82,12 @@ function thinned(path: Vec[], slack: number): Vec[] {
   return worst <= slack ? [path[0], path.at(-1)!] : [...thinned(path.slice(0, at+1), slack).slice(0, -1), ...thinned(path.slice(at), slack)];
 }
 
-/** Tie a painted line to the road: every point to its nearest place, or the whole line to one place if it leads far away. Pure. */
-export function spotsOf(plan: TrackShape, road: Route, line: Vec[], width: number): Spot[] {
-  const path = thinned(line, Math.min(.5, width/12)), spots = path.map(p => besideRoad(road, p, plan.closed)!);
+/** Tie each point to the nearest road or the whole line to one place if it leads far away.
+ * The first fixed points are explicit handles. Simplify only the trail sampled during a drag. Pure. */
+export function spotsOf(plan: TrackShape, road: Route, line: Vec[], width: number, fixed = 0): Spot[] {
+  const slack = Math.min(.5, width/12);
+  const path = fixed ? line.slice(0, fixed).concat(thinned(line.slice(fixed), slack)) : thinned(line, slack);
+  const spots = path.map(p => besideRoad(road, p, plan.closed)!);
   const near = spots.reduce((a, b) => a.off <= b.off ? a : b), rigid = spots.some(s => s.off > FAR);
   return path.map((p, k) => {
     const {i, t} = rigid ? near : spots[k], part = road.sections[i], {direction} = curveAt(part, t), away = minus(p, point(part, t));
@@ -190,7 +193,7 @@ export function reanchor(before: Layout, after: Layout): Layout {
     if (stroke.kind === "free") {
       const path = pathOf(before, old, stroke);
       if (!path.length || !road.length || Math.min(...path.map(p => besideRoad(road, p, after.closed)!.off)) > LOST) return [];
-      return [{...stroke, spots: spotsOf(after, road, path, stroke.width)}];
+      return [{...stroke, spots: spotsOf(after, road, path, stroke.width, stroke.layer === "guardrail" ? path.length : 0)}];
     }
     const a = stays(stroke.from) ? {anchor: stroke.from, back: false} : move(stroke.from), b = stays(stroke.to) ? {anchor: stroke.to, back: false} : move(stroke.to);
     if (!a || !b) return [];
@@ -209,7 +212,8 @@ export function validStrokes(strokes: Stroke[], ids: Set<number>) {
   return Array.isArray(strokes) && strokes.length <= MAX_STROKES && strokes.every(s => {
     if (!s || !Object.hasOwn(LAYERS, s.layer)) return false;
     const {fills} = layerOf(s.layer);
-    if (!fills.some(f => f.id === s.fill) || !number(s.width, ...widthLimits(s.layer, s.kind)) || s.drape !== undefined && s.drape !== true) return false;
+    if (!fills.some(f => f.id === s.fill) || !number(s.width, ...widthLimits(s.layer, s.kind, s.fill)) || s.drape !== undefined && s.drape !== true) return false;
+    if (s.layer === "guardrail" && (s.drape || (s.kind === "along" ? s.ease : s.erase || !Array.isArray(s.spots) || s.spots.length < 2))) return false;
     if (s.kind === "along") return SIDES.includes(s.side) && anchor(s.from) && anchor(s.to) && (s.ease === undefined || s.ease === true);
     return s.kind === "free" && (s.erase === undefined || s.erase === true) && Array.isArray(s.spots) && s.spots.length > 0 && s.spots.length <= MAX_SPOTS &&
       s.spots.every(p => anchor(p) && number(p.along, -1e5, 1e5) && number(p.off, -1e5, 1e5));

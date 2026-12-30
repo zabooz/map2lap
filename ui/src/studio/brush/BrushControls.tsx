@@ -21,13 +21,8 @@ export const notes: Record<BrushMode, string> = {
 
 /** The brush for one layer. With a stroke selected it shows and changes that one. */
 export function BrushControls({model}: {model: Studio}) {
-  const {brush, tool} = model, on = tool === "brush", {title, fills} = layerOf(brush.layer), {stroke, stretch, kind} = brush;
-  const take = (mode: BrushMode) => {
-    // The same button puts the brush down again.
-    model.setTool(on && brush.mode === mode ? "select" : "brush");
-    brush.setMode(mode);
-    model.select(null);
-  };
+  const {runoff: brush, tool} = model, on = tool === "brush" && model.brush === brush, {title, fills} = layerOf(brush.layer), {stroke, stretch, kind} = brush;
+  const take = (mode: BrushMode) => model.paintWith("runoff", mode);
   const erasing = !stroke && brush.mode === "erase";
   return <Group title={title} label={title} actions={<span className={styles.metrics}>{stretch ? Math.round(stretch.to-stretch.from)+" m selected" : stroke ? "Freehand selected" : ""}</span>}>
     <div role="group" aria-label={title+" surface"}><Seg choices={fills.map(f => [f.id, f.label] as const)} value={brush.look.fill} disabled={erasing} onChoose={fill => brush.setLook({fill})}/></div>

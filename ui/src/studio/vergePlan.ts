@@ -1,9 +1,11 @@
 import {worlds,type SongDesign} from "../designCatalog";
 import {clamp} from "./curves";
 import {besidePit,pitSide,roadAt,type Course} from "./designCourse";
-import {dressed,hasSidewalk,type Dress} from "./dress";
-import {PLAIN_WIDTH,type Edge,type Edges} from "./edges";
-import {smooth} from "./landscape";
+import {BARRIER_ROOM,dressed,dressOf,hasSidewalk,type Dress} from "./dress";
+import {edgeOf,PLAIN_WIDTH,type Edge,type Edges,type Sides} from "./edges";
+import type {FastDesign} from "./fastDesign";
+import type {Layout} from "./layout";
+import {generatedTerrain,smooth} from "./landscape";
 import rules from "./songRules.json";
 import type {GroundPoint,edgeField} from "./terrainField";
 
@@ -21,6 +23,7 @@ export interface VergeOptions {
   cleared?:(x:number,z:number)=>boolean; // where the author erased the runoff
   rails?:boolean;              // guard rails stand along the outside instead of a plain wall
   dress?:Dress;                // what applies to the whole road
+  room?:(k:number,p:GroundPoint,ux:number,uz:number,span:number,edge?:Edge)=>number;
 }
 /** Height of a sidewalk in metres, that of Map2Lap's other roads (`CURB_H` in engine/sidewalks.py). A wheel climbs it. */
 export const CURB=.15;
@@ -31,7 +34,8 @@ const FOLLOW=60;
 /** Worlds whose strip ends in a wall of its own instead of guard rails. */
 export const walled=(world?:SongDesign)=>world==="city" || world==="favelas" || world==="morocco";
 const CONCRETE=.24; // thickness of the plain barrier in metres
-const DECK_SHOULDER=1,DECK_WALK=1.2; // metres beside the road of a bridge or tunnel, where every metre has to be built
+export const DECK_SHOULDER=1; // metres beside the road of a bridge or tunnel, where every metre has to be built
+const DECK_WALK=1.2;
 export type VergePlan=ReturnType<typeof vergePlan>;
 export type VergeRow=VergePlan["rows"][number];
 
@@ -109,28 +113,47 @@ function profile(world:SongDesign|undefined,s:number,zones:Zone[]) {
   return {field:world==="jungle" ? 5 : rules.field,walk:0,rise:0};
 }
 
+/** Reserve wall thickness before the clear walking width. A freestanding rail has its own posts in the runoff. Pure. */
+function wallWidth(world:SongDesign|undefined,rise:number,edge:Edge,{auto,rails,dress}:VergeOptions,bridge:boolean) {
+  if (edge.barrierType) return 0;
+  if (!(edge.barrier ?? dress?.wall ?? true)) return 0;
+  if (auto && dress?.ownWall!==false) {
+    if (world==="morocco") return PARAPET.morocco;
+    if (world==="favelas" && rise) return PARAPET.favelas;
+    if (world==="city") return CONCRETE;
+  }
+  return bridge || edge.barrier && !rails && !(auto && world==="favelas") ? CONCRETE : 0;
+}
+
 /** Width of the asphalt shoulder, the runoff behind it, the footway and its rise beside one stretch. Entered values replace
  * those of the design, and without a design there is nothing until something is entered. Pure. */
 function strip(world:SongDesign|undefined,s:number,zones:Zone[],edge:Edge|undefined,{auto,rails,dress}:VergeOptions,bridge=false,tunnel=false) {
   const base=auto ? {shoulder:rules.shoulder,...profile(world,s,zones)} : {shoulder:0,field:0,walk:0,rise:0};
-  const paved=auto && hasSidewalk(world),wall=edge?.barrier ?? dress?.wall ?? true;
+  const street=auto && hasSidewalk(world),kind=edge?.barrierType,wall=!kind && (edge?.barrier ?? dress?.wall ?? true);
+  const paved=!tunnel && (edge?.sidewalk!==undefined ? edge.sidewalk>0 : !!street && dress?.sidewalk!==false);
   // The level ledge of Touge belongs to its gutter.
   if (world==="touge" && dress?.edge?.width===0) base.walk=0;
   // Without its sidewalk a design still has the wall that stands before it.
-  if (paved && dress && !dress.sidewalk) base.walk=dress.ownWall && wall && (world==="morocco" || base.rise) ? PARAPET[world as "favelas"|"morocco"] : 0;
+  if (street && !paved) base.walk=dress?.ownWall!==false && wall && (world==="morocco" || base.rise) ? PARAPET[world as "favelas"|"morocco"] : 0;
+  // An entered width measures the clear pavement behind the wall. Existing design profiles include the wall.
+  const offset=edge?.sidewalk && paved ? wallWidth(world,base.rise,edge,{auto,rails,dress},bridge) : 0;
+  if (edge?.sidewalk && paved) base.walk=edge.sidewalk+offset;
   if (bridge || tunnel) {
     // Neither has a free runoff. A deck has a parapet unless the author takes it off, a tunnel its walls.
     const shoulder=edge?.shoulder ?? (auto ? base.shoulder : DECK_SHOULDER);
-    const field=edge?.width ?? (edge?.surface ? 2 : 0);
-    return {shoulder,field:edge?.kerb ? Math.max(field,rules.kerbWidth-shoulder) : field,rise:tunnel ? 0 : base.rise,
-      walk:tunnel || edge?.barrier===false && !paved ? 0 : auto && walled(world) ? Math.max(Math.min(base.walk,DECK_WALK),edge?.barrier===false ? 0 : CONCRETE) : CONCRETE};
+    // A bridge has no ground beyond its edge. Its own panel needs the full base on the deck.
+    const field=Math.max(edge?.width ?? (edge?.surface ? 2 : 0),bridge && kind ? BARRIER_ROOM[kind]-shoulder : 0);
+    const deck=auto && walled(world) ? Math.max(Math.min(base.walk,DECK_WALK),edge?.barrier===false ? 0 : CONCRETE) : CONCRETE;
+    const walk=tunnel || (kind || edge?.barrier===false) && !paved ? 0 : paved && edge?.sidewalk ? base.walk : deck;
+    return {shoulder,field:edge?.kerb ? Math.max(field,rules.kerbWidth-shoulder) : field,rise:tunnel ? 0 : base.rise,paved,offset,walk};
   }
   // The barrier stands before the sidewalk, also where neither a shoulder nor a runoff gives it room.
-  const stands=!!dress && (edge?.barrier ?? dress.barrier),room=stands && paved && base.walk && !(dress.ownWall && world==="morocco") ? dress.room : 0;
+  const stands=!!dress && (edge?.barrier ?? dress.barrier);
+  const room=kind ? BARRIER_ROOM[kind] : stands && paved && base.walk && !(dress.ownWall && world==="morocco") ? dress.room : 0;
   // The decks of City and Space and the gutter of Touge have no ground that could carry a deep one.
-  const deep=stands && auto && world!=="city" && world!=="space" && world!=="touge" ? dress.deep : 0;
+  const deep=!kind && stands && auto && world!=="city" && world!=="space" && world!=="touge" ? dress.deep : 0;
   const least=(shoulder:number)=>Math.max(deep,room-shoulder);
-  if (!edge) return {...base,field:Math.max(base.field,least(base.shoulder))};
+  if (!edge) return {...base,paved,offset,field:Math.max(base.field,least(base.shoulder))};
   let {field,walk}=base;
   // A chosen surface alone lays a shoulder of the usual width.
   const shoulder=edge.shoulder ?? (base.shoulder || (edge.shoulderSurface ? rules.shoulder : 0));
@@ -139,8 +162,8 @@ function strip(world:SongDesign|undefined,s:number,zones:Zone[],edge:Edge|undefi
   if (edge.kerb) field=Math.max(field,rules.kerbWidth-shoulder);
   field=Math.max(field,least(shoulder));
   if (edge.barrier===false && !paved) walk=0;
-  else if (edge.barrier && !walk && !rails) walk=CONCRETE;
-  return {shoulder,field,walk,rise:base.rise};
+  else if (edge.barrier && !kind && !walk && !rails) walk=CONCRETE;
+  return {shoulder,field,walk,rise:base.rise,paved,offset};
 }
 
 /** Whether the author fixed anything about the shoulder itself. Pure. */
@@ -151,6 +174,18 @@ export const automaticRunoff=(world:SongDesign)=>strip(world,0,[],undefined,{aut
 
 /** The width of the shoulder that a side has while none is entered. Pure. */
 export const automaticShoulder=(edge:Edge,world?:SongDesign,bridge=false)=>strip(world,0,[],{...edge,shoulder:undefined},{auto:!!world},bridge).shoulder;
+
+/** The design whose own edges show where nothing is entered. Pure. */
+export function edgeWorld(design?:FastDesign) {
+  return generatedTerrain(design) && design!.roadside ? design!.world : undefined;
+}
+
+/** The entered shoulder or its design default. Both sides together show the left one. Pure. */
+export function edgeShoulder(plan:Pick<Layout,"nodes"|"fastDesign">,i:number,sides:Sides) {
+  const world=edgeWorld(plan.fastDesign),built=!!plan.nodes[i].structure,own=edgeOf(plan,i,sides==="both" ? "left" : sides);
+  const edge=dressed(own,world && dressOf(plan.fastDesign!).edge,built) ?? own;
+  return edge.shoulder ?? automaticShoulder(edge,world,built);
+}
 
 /** Limit the width to our own bank. At a taper a perpendicular is shorter than
  * the cross section, so compare against the projection of the two adjoining
@@ -214,12 +249,13 @@ export function vergePlan(course:VergeSite,points:GroundPoint[],nearest:Nearest,
       const own=over ? {...full,walk:0,field:kerb} : cleared?.[2*i+side] ? {...full,field:Math.min(full.field,kerb)} : full;
       const held=paves(edge) ? own.shoulder : undefined;
       const apron=held===undefined ? own.shoulder : strip(world,s,zones,undefined,options,bridge?.[j],tunnel?.[j]).shoulder;
-      return {apron,reach:apron+own.field,walk:own.walk,rise:own.rise,held};
+      return {apron,reach:apron+own.field,walk:own.walk,rise:own.rise,held,paved:own.paved && !over,offset:own.offset};
     };
     const next=own(i<last ? i : open ? last-1 : 0);
     if (!beside && !built && !covered && !cleared) return next;
     const before=own(i ? i-1 : open ? 0 : last-1);
     return {apron:Math.min(before.apron,next.apron),reach:Math.min(before.reach,next.reach),walk:Math.min(before.walk,next.walk),rise:next.rise,
+      paved:next.paved,offset:Math.max(before.offset,next.offset),
       held:before.held===undefined ? next.held : Math.max(before.held,next.held ?? 0)};
   }
   const rows=points.map((p,k)=>{
@@ -240,9 +276,9 @@ export function vergePlan(course:VergeSite,points:GroundPoint[],nearest:Nearest,
     return {p,ux,uz,s,side,own:i<last ? entered?.[i]?.[side ? "right" : "left"] : undefined,beyond:covered?.[k] ? outside(k,p,ux,uz) : 0,...target(i,side),cosine,slope,projection,limit:0,kerb:!!(kerbs[i]&(1<<side)),edge,bridge:over,tunnel:under,
       // Rails of a design stand in the ground. A bridge has its own parapet instead.
       // Favelas has a wall only at its lookouts, and a chosen barrier takes the place of any wall. Neither stands on a bridge.
-      concrete:!under && (over ? edge?.barrier!==false && !(auto && walled(world) && world!=="favelas" && dress?.ownWall!==false)
+      concrete:!under && !edge?.barrierType && (over ? edge?.barrier!==false && !(auto && walled(world) && world!=="favelas" && dress?.ownWall!==false)
         : !!edge?.barrier && !options.rails && !(auto && walled(world))),
-      covered:!!covered?.[k],paving:edge?.shoulderSurface,source:-1,shoulder:0,rim:0,cap:0,outer:0,lift:0,tight:false};
+      covered:!!covered?.[k],paving:edge?.shoulderSurface,source:-1,support:0,shoulder:0,rim:0,cap:0,outer:0,lift:0,tight:false,room:Infinity};
   });
   if (covered) around();
   /** Metres from the road to the far side of the painted ground beside a row. Infinite where it reaches another stretch of road or too far. */
@@ -263,14 +299,20 @@ export function vergePlan(course:VergeSite,points:GroundPoint[],nearest:Nearest,
   if (beside || built || covered || cleared) {
     taper("reach");
     taper("apron");
-    if (rows.some(r=>r.held!==undefined)) holdShoulders();
+    if (rows.some(r=>r.held!==undefined || r.own?.barrierType)) holdWidths();
   }
   const width=(r:typeof rows[number])=>r.reach*r.cosine;
   rows.forEach((r,k)=>{
     const full=width(r)+r.walk;
     // A road passing over or under this one takes no room from it.
     const around=r.bridge && rows[k-2]?.bridge && deck || r.tunnel && rows[k-2]?.tunnel && tube || nearest;
-    if (full>0) r.limit=clearance(r.p,r.ux,r.uz,full,r.projection,around);
+    if (full>0) {
+      r.limit=clearance(r.p,r.ux,r.uz,full,r.projection,around);
+      if (options.room && (r.held!==undefined || r.source>=0 || r.support || r.own?.sidewalk || r.own?.barrier)) {
+        r.room=options.room(k,r.p,r.ux,r.uz,full,r.own);
+        r.limit=Math.min(r.limit,r.room);
+      }
+    }
   });
   for (let k=2;k<rows.length;k++) {
     const a=rows[k-2],b=rows[k],sign=b.side ? 1 : -1;
@@ -282,19 +324,28 @@ export function vergePlan(course:VergeSite,points:GroundPoint[],nearest:Nearest,
     b.limit=Math.min(b.limit,.8*Math.max(0,sign*(dx*a.uz-dz*a.ux))/bend);
   }
   // Only a lack of room counts here, not the taper into the next section.
-  for (const r of rows) r.tight=r.limit<width(r)-.05;
+  for (const r of rows) r.tight=r.limit<width(r)+(r.own?.sidewalk ? r.walk : 0)-.05;
   /** An entered shoulder is part of the road, so it has its width on the whole of its section, however short that is. It runs out at
    * 1:3 beside the neighbours. Between two entered ones the wider holds. The runoff behind it only moves outward. */
-  function holdShoulders() {
+  function holdWidths() {
+    // Reserve the footprint up to both end posts. Otherwise the sidewalk starts to turn in
+    // under the last panel before the section ends. The space runs out in the neighbouring section.
+    rows.forEach((r,k)=>{
+      const kind=r.own?.barrierType;
+      if (!kind || r.tunnel) return;
+      for (const end of [r,rows[k+2]]) end.support=Math.max(end.support,BARRIER_ROOM[kind]);
+    });
     // The widest and narrowest that the held rows allow, and the row that the widest comes from.
     const low=rows.map(r=>r.held ?? 0),high=rows.map(r=>r.held ?? Infinity),from=rows.map((r,k)=>r.held===undefined ? -1 : k);
     const pass=(k:number,j:number)=>{
       const drop=Math.abs(rows[k].s-rows[j].s)/3;
+      rows[k].support=Math.max(rows[k].support,rows[j].support-drop);
       if (low[j]-drop>low[k]+1e-9) { low[k]=low[j]-drop; from[k]=from[j]; }
       if (rows[k].held===undefined) high[k]=Math.min(high[k],high[j]+drop);
     };
     const seam=()=>{
       if (!open) for (const a of [0,1]) for (const [k,j] of [[a,2*last+a],[2*last+a,a]]) {
+        rows[k].support=Math.max(rows[k].support,rows[j].support);
         if (low[j]>low[k]) { low[k]=low[j]; from[k]=from[j]; }
         high[k]=Math.min(high[k],high[j]);
       }
@@ -308,7 +359,8 @@ export function vergePlan(course:VergeSite,points:GroundPoint[],nearest:Nearest,
     rows.forEach((r,k)=>{
       const apron=Math.max(low[k],r.held ?? Math.min(high[k],r.apron));
       if (apron>r.apron+1e-9) r.source=from[k];
-      r.reach+=apron-r.apron;
+      // Support is the horizontal depth of the rigid model, even on a bank.
+      r.reach=Math.max(r.reach+apron-r.apron,r.support/r.cosine);
       r.apron=apron;
     });
     // Beside the neighbours the end of a shoulder keeps its surface.
@@ -341,11 +393,14 @@ export function vergePlan(course:VergeSite,points:GroundPoint[],nearest:Nearest,
     }
     seam();
   }
+  // A raised sidewalk can end in one row. The driving surfaces still taper at 1:3.
+  // Preserve the actual curve and clearance limits before a neighbour with no sidewalk shortens them.
+  const walkLimits=rows.some(r=>r.own?.sidewalk) ? rows.map(r=>r.limit) : undefined;
   taper("limit");
   const outer:GroundPoint[]=rows.map((r,k)=>{
     r.shoulder=Math.min(r.limit,r.apron*r.cosine,width(r));
     r.rim=Math.min(r.limit,width(r));
-    r.outer=Math.min(r.limit,r.rim+r.walk);
+    r.outer=Math.min(r.own?.sidewalk ? walkLimits![k] : r.limit,r.rim+r.walk);
     const plain=r.concrete || rows[k-2]?.concrete;
     r.cap=Math.min(r.outer,r.rim+(plain ? CONCRETE : world==="morocco" ? PARAPET.morocco : world==="city" ? .24 : PARAPET.favelas));
     r.lift=clamp((r.outer-r.rim)/.19,0,1);
@@ -360,7 +415,7 @@ export function vergePlan(course:VergeSite,points:GroundPoint[],nearest:Nearest,
   }
   const look=world && worlds[world].road;
   return {world,rows,outer,auto,family:look ? look.shoulder ?? look.material : "alpine" as const,barriers:course.barriers,
-    sidewalk:auto && hasSidewalk(world) && dress?.sidewalk!==false,wall:auto && dress?.ownWall!==false};
+    sidewalk:rows.some(r=>r.paved),wall:auto && dress?.ownWall!==false};
 }
 
 /** A bank continues over the shoulder and runoff. The footway is level across its width. Pure. */

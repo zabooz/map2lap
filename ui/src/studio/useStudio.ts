@@ -2,10 +2,13 @@ import {startTransition, use, useCallback, useEffect, useEffectEvent, useLayoutE
 import {BRIEF_TOAST_MS, toasts} from "../components/toastStore";
 import type {Controls} from "../editor/scene/controls";
 import {settle} from "./arcs";
-import {sectionAt, type Vec} from "./curves";
+import {distance, sectionAt, type Vec} from "./curves";
 import {cut, drop, erasePoint, gaps, merge, mergeable} from "./cut";
 import type {EdgeGroup, Sides} from "./edges";
+import type {RoadReport} from "./edgeState";
+import type {RoadGuide} from "./road";
 import {edgeStrips} from "./roadEdges";
+import {geometryNodes} from "./roadSections";
 import {holdLevel, over} from "./grades";
 import {crossings, type Crossing} from "./bridges";
 import {buildStructure, carry, setDeck, setTube} from "./decks";
@@ -18,7 +21,8 @@ import {terrainStart} from "./terrainStart";
 import {openInstalled} from "./import/open";
 import {checkBandBuffers} from "./roadBuffers";
 import {reanchor} from "./brush/strokes";
-import {useBrush} from "./brush/useBrush";
+import {useBrush, type BrushMode} from "./brush/useBrush";
+import type {LayerId} from "./brush/layers";
 import {useGround} from "./ground/useGround";
 import {useSculpt} from "./sculpt/useSculpt";
 import {dropPiece, growStart, layStart, pitOf, reanchorPit, setLine, startShape, type PitEnd} from "./startPit";
@@ -80,9 +84,10 @@ export function useStudio(active: boolean,controls:Controls) {
   const [tool, takeTool] = useState<Tool>(()=>restingTool(draft.plan));
   // The loose end of the pit lane that Points draws on from, in place of the end of the road.
   const [penAt, setPenAt] = useState<PitEnd | null>(null);
-  const setTool = (next: Tool) => { setPenAt(null); takeTool(next); };
+  const [railPoints, setRailPoints] = useState<Vec[]>([]);
+  const setTool = (next: Tool) => { setPenAt(null); setRailPoints([]); takeTool(next); };
   // Which side of the road each group of fields changes.
-  const [edgeSides, setEdgeSides] = useState<Record<EdgeGroup,Sides>>({shoulder:"both",equipment:"both"});
+  const [edgeSides, setEdgeSides] = useState<Record<EdgeGroup,Sides>>({shoulder:"both",sidewalk:"both",kerb:"both",barrier:"both"});
   const setEdgeSide = (group:EdgeGroup,side:Sides) => setEdgeSides(now=>({...now,[group]:side}));
   // The point that the last cut made, so the piece between two cuts can be picked.
   const lastCut = useRef<number | null>(null);
@@ -110,7 +115,8 @@ export function useStudio(active: boolean,controls:Controls) {
   const plan = outline ?? timeline.draft;
   // Terrain sliders and name edits leave the sampled road and its triangulation intact.
   const {nodes,levels,width,closed,datum,strokes}=plan,lanes=plan.paving?.lanes;
-  const shape=useMemo(()=>({nodes,levels,width,closed,datum,strokes,...lanes && {paving:{lanes}}}),[nodes,levels,width,closed,datum,strokes,lanes]);
+  const path=geometryNodes(nodes);
+  const shape=useMemo(()=>({nodes:path,levels,width,closed,datum,strokes,...lanes && {paving:{lanes}}}),[path,levels,width,closed,datum,strokes,lanes]);
   const road = useMemo(() => trace(shape), [shape]);
   const elevation = useMemo(() => profile(shape, road), [shape, road]);
   const heightScale = useMemo(()=>heightRange(elevation.extremes),[elevation]);
@@ -118,7 +124,8 @@ export function useStudio(active: boolean,controls:Controls) {
   // Not whether the grandstand is gone: that takes one object out of the finished landscape and must not plan it again.
   const looks = useMemo(() => gate || originalGate || garage || stand ? {gate, originalGate, pit: garage, stand} : undefined, [gate, originalGate, garage, stand]);
   const start = useMemo(() => shape.nodes.length ? startShape({...blank(),...shape,grid,pit},road,elevation) : null, [shape, road, elevation, grid, pit]);
-  const surface = useMemo(() => courseSurface({...blank(),...shape,grid,pit,looks}, road, elevation, start), [shape, road, elevation, start, grid, pit, looks]);
+  const railDesign = strokes?.some(s => s.layer === "guardrail" && s.kind === "along") ? plan.fastDesign : undefined;
+  const surface = useMemo(() => courseSurface({...blank(),...shape,grid,pit,looks,fastDesign:railDesign}, road, elevation, start), [shape, road, elevation, start, grid, pit, looks, railDesign]);
   const issues = useMemo(() => [...problems(shape, road, surface), ...start?.problems ?? []], [shape, road, surface, start]);
   const drawing = useMemo(()=>markProblems(surface,issues),[surface,issues]);
   const visit=(issue:Problem)=>{
@@ -126,7 +133,9 @@ export function useStudio(active: boolean,controls:Controls) {
     select(target.select);
     setFit(target);
   };
-  const strips = useMemo(() => edgeStrips(surface, plan.fastDesign), [surface, plan.fastDesign]);
+  const [measured,setMeasured] = useState<{surface:RoadGuide; report:RoadReport}>();
+  const {edges:edgeState,room,rails:fittedRails,barriers,designLines} = measured?.surface===surface ? measured.report : {};
+  const strips = useMemo(() => edgeStrips(surface, plan.fastDesign, room), [surface, plan.fastDesign, room]);
   // Design and Fast Design share one view of the finished land. Only Design paints on it.
   const workspace=chosen==="design" && !road.length ? "layout" : chosen, design=workspace!=="layout";
   const preview3D=design ? design3D : layoutView==="3d";
@@ -203,8 +212,30 @@ export function useStudio(active: boolean,controls:Controls) {
   const change = (draft: Layout, preview = false) =>
     put(reanchorPit(timeline.saved,reanchor(timeline.saved,settle(replanned(timeline.saved,draft)))),preview);
 
-  const brush = useBrush("runoff",{plan,road,change,selected:stroke,select:index=>select(index===null ? null : {stroke:index}),
-    full:()=>notice("Brush limit reached","Delete some painted ground first.")});
+  const [layer, setLayer] = useState<LayerId>("runoff");
+  const session = {plan,road,change,selected:stroke,select:(index:number|null)=>select(index===null ? null : {stroke:index}),
+    full:()=>notice("Brush limit reached","Delete some runoff or drawn barriers first.")};
+  const runoff = useBrush("runoff",session), railBrush = useBrush("guardrail",session);
+  const brush = layer==="guardrail" ? railBrush : runoff;
+  const paintWith = (next:LayerId,mode:BrushMode) => {
+    setTool(tool==="brush" && layer===next && brush.mode===mode ? "select" : "brush");
+    setLayer(next);
+    (next==="guardrail" ? railBrush : runoff).setMode(mode);
+    select(null);
+  };
+  const pickStroke = (index:number) => {
+    const s=plan.strokes![index];
+    setLayer(s.layer);
+    (s.layer==="guardrail" ? railBrush : runoff).pick(index);
+  };
+  const addRailPoint = (p:Vec) => {
+    select(null);
+    // The second click of a double click finishes the run without adding another post.
+    setRailPoints(points=>points.length && distance(points.at(-1)!,p)<.1 ? points : [...points,p]);
+  };
+  const finishRail = (tail:Vec[]=[]) => {
+    if (railBrush.free([...railPoints,...tail],-1,railPoints.length)) setRailPoints([]);
+  };
   const objects = useObjects({plan,saved:timeline.saved,tool,selection,select,setTool,change,notice});
   const ground = useGround({plan,change,full:message=>notice("Brush limit reached",message)});
   const sculpt = useSculpt({plan,change,possible:terrain.form!=="space",full:()=>notice("Brush limit reached","The shaped land is too large. Shape a smaller part of it.")});
@@ -241,10 +272,21 @@ export function useStudio(active: boolean,controls:Controls) {
     }
   };
   const travel = (by: "undo" | "redo") => {
+    if (railPoints.length) { setRailPoints(points=>by==="undo" ? points.slice(0,-1) : []); return; }
     if (by === "undo" && objects.group.takeBack()) return;
     stopSliders();
     if (reading) supersede();
-    clearSelection();
+    // Keep editing the same line across a change of model. A deletion can put a different line at the same index.
+    const next=by==="undo" ? timeline.past.at(-1) : timeline.future[0];
+    const line=railBrush.stroke, restored=next?.strokes?.[stroke];
+    const here=plan.nodes[section], there=next?.nodes[section];
+    // Dropping the section after an undo would send the following colour change to the whole track.
+    const sameRoad=selection && "section" in selection && here && there && here.id===there.id &&
+      here.curve===there.curve && here.paving!==there.paving;
+    if (next && line && restored?.layer==="guardrail" && line.fill!==restored.fill &&
+      (line.kind==="free" ? restored.kind==="free" && line.spots===restored.spots :
+        restored.kind==="along" && line.from===restored.from && line.to===restored.to)) railBrush.pick(stroke,next);
+    else if (!sameRoad) clearSelection();
     dispatch(by);
   };
   /** Put another layout in place of the drawing. from: where it is kept already. */
@@ -461,6 +503,8 @@ export function useStudio(active: boolean,controls:Controls) {
     } else if (field && !target.matches("input[type=range]")) return;
     else if (mod && key === "s") save();
     else if (step) travel(step);
+    else if (railPoints.length && key==="enter") finishRail();
+    else if (railPoints.length && key==="backspace") setRailPoints(points=>points.slice(0,-1));
     else if (event.key === "Escape") { cancel(); clearSelection(); setTool(restingTool(plan)); }
     else if (!mod && !event.altKey && (key === "x" || key === "delete" || key === "backspace") && selection) erase();
     else if (!mod && !event.altKey && key === "f") fitView();
@@ -473,7 +517,8 @@ export function useStudio(active: boolean,controls:Controls) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [active]);
-  return {reading, ahead, openTrack, brush, objects, ground, sculpt, plan, road, surface, issues, start, pit:pits, pen, penTo, lane, placeStart, placeLine, strips, edgeSides, setEdgeSide, elevation, heightScale, showHeights, toggleHeights, showGrid, toggleGrid, selection, select, selectedNode, section, level, tool, setTool, smoothing, setSmoothing,
+  return {reading, ahead, openTrack, brush, runoff, railBrush, paintWith, pickStroke, railPoints, addRailPoint, finishRail, edgeState, fittedRails, barriers, designLines, setMeasured,
+    objects, ground, sculpt, plan, road, surface, issues, start, pit:pits, pen, penTo, lane, placeStart, placeLine, strips, edgeSides, setEdgeSide, elevation, heightScale, showHeights, toggleHeights, showGrid, toggleGrid, selection, select, selectedNode, section, level, tool, setTool, smoothing, setSmoothing,
     design, workspace, graph, setGraph, switchMode, showTerrain, setTerrainVisible, terrain, settled:plan===timeline.saved, active, controls, sliderSession,
     canPreviewNight, night:canPreviewNight && night, setNight,
     cursor, setCursor, overProfile, location, pointStation, missing, drawGap, preview3D, setPreview3D, layout, fit, fitView, drawing, visit, change, cancel, travel, canUndo:!!timeline.past.length,

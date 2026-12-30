@@ -16,6 +16,17 @@ const surfaceOf = (plan: Layout) => { const path = trace(plan); return ribbon(pl
 const designed = (world: SongDesign, hidden: DesignLayer[] = []): FastDesign =>
   ({world, ...DEFAULT_DESIGN, generated: {...worldDefaults(world), width: world === "space" ? 9 : 250}, hidden});
 
+test("the plan and the export show the same shoulder and red limit in front of an imported house", () => {
+  const surface = surfaceOf(setEdge(road, 0, "right", {shoulder: 3}));
+  const sites = terrainSites(surface, 120, undefined, undefined, undefined, false, () => (_, p) => p.x > 40 && p.x < 80 ? 1.45 : Infinity);
+  const room = Float32Array.from(sites.verges!.rows, r => r.room);
+  const [strip] = edgeStrips(surface, undefined, room);
+  expect(strip.tight).toHaveLength(1);
+  const i = strip.inner.findIndex(p => p.x > 40 && p.x < 80);
+  expect(strip.shoulder[i].y-strip.inner[i].y).toBeCloseTo(1.45);
+  expect(strip.shoulder[i].y).toBeCloseTo(sites.verges!.rows[2*i+1].p.z+1.45);
+});
+
 function build(plan: Layout, design?: FastDesign) {
   const settings = design?.generated ?? {...DEFAULT_TERRAIN, width: 120};
   const sites = terrainSites(surfaceOf(plan), settings.width, design), mesh = shapeTerrain(sites, settings);
@@ -253,4 +264,56 @@ test("entered edges reach AC with the surface of their name and a wall for the b
   const scene = trackScene({...edged({surface: "grass", width: 8, kerb: true, barrier: true}, "right"), looks: {gate: "none"}}, {models: {}, sheets: {}}, 2, "ac");
   const found = Object.fromEntries(scene.meshes.slice(2).map(m => [m.name, m.surface ?? (m.collision ? "wall" : "none")]));
   expect(found).toMatchObject({grass_right: "grass", kerb_right: "kerb", barrier_right: "wall"});
+});
+
+test("a sidewalk starts outside a shoulder and has its own width, curb and driveable top on one side", () => {
+  const plan = edged({shoulder: 1.5, sidewalk: 2});
+  const {rows, shell, mesh} = build(plan);
+  const mid = rows(0).find(r=>r.s>=300)!;
+  expect([mid.shoulder,mid.rim,mid.outer]).toEqual([1.5,1.5,3.5]);
+  expect(rows(1).every(r=>!r.outer)).toBe(true);
+  expect(shell("curb_left")?.surface).toBe("kerb");
+  expect(shell("pavement_left")?.surface).toBe("road");
+  expect(shell("pavement_left")?.parts[0].material.texture).toBe("favelas_walk");
+  expect(shell("pavement_right")).toBeUndefined();
+  const at=terrainSampler(mesh);
+  expect(at(300,-6)).toBeCloseTo(0,4);
+  expect(at(300,-7)).toBeCloseTo(.15,4);
+  const [strip]=edgeStrips(surfaceOf(plan)), k=strip.inner.findIndex(p=>p.x>=300);
+  expect(strip.walk![k].y).toBeCloseTo(-8.5,4);
+  expect(strip.walk![k].h).toBeCloseTo(.15,4);
+  expect(build(edged({sidewalk:2})).rows(0).find(r=>r.s>=300)!.outer).toBe(2);
+});
+
+test("a sidewalk can be added to a rural design or switched off locally on a paved street", () => {
+  const rural=build(edged({sidewalk:2.5}),designed("alpine"));
+  expect(rural.shell("pavement_left")).toBeDefined();
+  expect(rural.shell("pavement_right")).toBeUndefined();
+  const r=rural.rows(0).find(r=>r.s>=300)!;
+  expect(r.outer-r.rim).toBeCloseTo(2.5,4);
+  const town=build(edged({sidewalk:0}),designed("morocco"));
+  const visible=(name:string)=>town.shell(name)!.parts.some(p=>p.indices.some(i=>p.position[3*i]>220 && p.position[3*i]<380));
+  expect(visible("curb_left")).toBe(false);
+  expect(visible("pavement_left")).toBe(false);
+  expect(visible("pavement_right")).toBe(true);
+  expect(visible("parapet_left")).toBe(true);
+  expect(build(edged({sidewalk:2}),designed("morocco",["sidewalk"])).shell("pavement_left")).toBeDefined();
+});
+
+test("a sidewalk clears the barrier and does not widen a tunnel", () => {
+  const {shell,rows}=build(edged({barrier:true,sidewalk:2}));
+  expect(shell("barrier_left")?.collision).toBe(true);
+  expect(rows(0).find(r=>r.s>=300)!.outer).toBeCloseTo(2.24,4);
+  expect(span(shell("curb_left")!.parts[0],290,310)[0]).toBeCloseTo(.24,4);
+  const tube=build(edged({sidewalk:2},"left",patch(road,1,{structure:"tunnel"})));
+  expect(tube.shell("tunnel_pavement_left")).toBeUndefined();
+  expect(tube.rows(0).find(r=>r.s>=300)!.outer).toBe(1);
+});
+
+test("a short, isolated sidewalk has room to rise and end inside its own section", () => {
+  const tiny=add(blank(),[0,50,51,100].map(x=>({x,y:0})));
+  const {mesh,shell}=build(edged({sidewalk:2},"left",tiny));
+  expect(terrainSampler(mesh)(50.5,-6)).toBeCloseTo(.15,4);
+  const {position,indices}=shell("pavement_left")!.parts[0];
+  expect(indices.every(i=>position[i*3]>=50 && position[i*3]<=51)).toBe(true);
 });

@@ -3,14 +3,14 @@ import {heightText} from "./heightMap";
 import {pointNumber} from "./layout";
 import {ROWS, selectionInfo, trackStats} from "./selectionInfo";
 import {Icon} from "./StudioIcons";
-import {Equipment, SelectionPanel} from "./SelectionPanel";
+import {SelectionPanel} from "./SelectionPanel";
 import {metres, type Studio} from "./useStudio";
 import panel from "./SelectionPanel.module.css";
 import {RoadControls} from "./RoadControls";
 import {LookControls, TerrainControls} from "./StudioPanel";
 import styles from "./StudioInfoPanel.module.css";
 
-/** The right panel. In Layout it changes the selection, in Design the land and the edges of the section clicked there. Fast Design reads values out. */
+/** The right panel. In Layout it changes the selection, in Design the land and road settings. Fast Design reads values out. */
 export function StudioInfoPanel(props: {model:Studio; collapse:()=>void}) {
   return props.model.workspace==="design" ? <DesignPanel {...props}/> : props.model.design ? <Statistics {...props}/> : <SelectionPanel {...props}/>;
 }
@@ -20,7 +20,6 @@ function DesignPanel({model,collapse}: {model:Studio; collapse:()=>void}) {
   return <aside aria-label="Design settings" className={panel.panel} data-studio-controls="">
     <div className={styles.settings}><TerrainControls model={model} action={
       <button type="button" className={panel.icon} aria-label="Collapse panel" title="Collapse panel" onClick={collapse}><Icon name="panelClose"/></button>}/><LookControls model={model}/><RoadControls model={model}/></div>
-    <Equipment model={model}/>
   </aside>;
 }
 

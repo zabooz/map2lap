@@ -22,11 +22,14 @@ interface Field {label: string; name: string; value: number; limits: readonly [n
   /** The ends of the slider, where a number may go far beyond what is of use. */
   slide?: readonly [number, number]; title?: string; set?: (value: number, live?: boolean) => void}
 
-/** What the brush in hand has, always the same seven values. One without `set` does not apply to it. Sizes are across the brush. Pure. */
+/** The seven common settings of a paint brush, or the offset of a rail. A setting without `set` does not apply. Pure. */
 export function brushFields({ground, sculpt, brush, objects}: Pick<Studio, "ground" | "sculpt" | "brush"> & {objects: Pick<Studio["objects"], "group" | "radius" | "setRadius" | "brush" | "share" | "setShare">}, held: Held): Field[] {
   const share = (value: number) => Math.round(100*value), percent = ([low, high]: readonly [number, number]) => [100*low, 100*high] as const;
   const {look} = sculpt, coat = ground.look, moves = bySpeed(look.kind), of = {sculpt: "Terrain", texture: "Texture", brush: layerOf(brush.layer).title, group: "Group", remove: "Delete"}[held];
   const {group} = objects;
+  if (held === "brush" && brush.layer === "guardrail") return brush.kind === "free" ? [] : [
+    {label: "Offset", name: "Barrier offset", suffix: "m", title: "Distance from the outside of the shoulder",
+      value: brush.width, limits: widthLimits(brush.layer, brush.kind, brush.look.fill), step: .25, set: brush.setWidth}];
   const size: Pick<Field, "value" | "limits" | "step" | "title" | "set"> = held === "sculpt" ? {value: look.size, limits: SCULPT_LIMITS.size, step: 1, set: v => sculpt.setSize(v)}
     : held === "texture" ? {value: coat.size, limits: GROUND_LIMITS.size, step: .5, set: (v: number) => ground.setLook({size: v})}
     : held === "group" ? {value: 2*group.size.radius, limits: BRUSH_SIZE, step: 1, title: "Shift with the wheel", set: v => group.set("radius", v/2)}
@@ -66,7 +69,10 @@ const names = {sculpt: "Shape terrain", texture: "Ground textures", group: "Grou
 /** What to do with the brush in hand, or what its last stroke did. */
 function hint({tool, brush, ground: {look}, objects: {group, brush: wiping, share}, showTerrain}: Studio, held: Held) {
   switch (held) {
-    case "brush": return tool === "brush" || !brush.stroke ? notes[brush.mode] : brush.stretch ? "Pull an end or the outer edge to change it." : "Change its surface or size, or delete it with X.";
+    case "brush":
+      if (brush.layer === "guardrail") return brush.kind === "along" ? "Drag along a road edge. Pull either end or the barrier itself." :
+        brush.stroke ? "Drag a point to move it. X deletes the barrier." : "Drag or click points. Enter finishes the barrier. Esc cancels.";
+      return tool === "brush" || !brush.stroke ? notes[brush.mode] : brush.stretch ? "Pull an end or the outer edge to change it." : "Change its surface or size, or delete it with X.";
     case "sculpt": return "Hold on the land, longer for more. Press Esc when you are done.";
     case "group": return showTerrain ? group.note || "Click to plant, or drag to paint. Press Esc when you are done." : "Draw a road first. The brush paints on the land around it.";
     case "remove": return (!wiping ? "Click objects to delete them." : share < 1 ? "Drag over objects to thin them out. Every stroke takes some more." : "Drag over objects to delete them.")+" Press Esc when you are done.";
@@ -87,7 +93,7 @@ const heldOf = ({tool, brush}: Studio): Held | "object" => brush.stroke ? "brush
 export function inUse(model: Studio) {
   const held = heldOf(model), {brush, sculpt, ground, objects: {stamp, selected}} = model;
   if (held === "object") return stamp ? "stamp" : selected.length ? "objects "+selected.length+" "+selected[0] : "";
-  return held+" "+{sculpt: sculpt.look.kind, brush: brush.mode, texture: ground.look.erase, group: "", remove: ""}[held];
+  return held+" "+{sculpt: sculpt.look.kind, brush: brush.layer+" "+brush.mode, texture: ground.look.erase, group: "", remove: ""}[held];
 }
 
 /** The tabs below the view in Design. They and the tools in the left panel follow each other: Transform and Brush take up a tool,
@@ -111,24 +117,41 @@ export function DesignTabs({model, setOpen}: {model: Studio; setOpen: (open: boo
     onChoose={choose} tabs={{label: "Below the view"}}/>;
 }
 
+/** Length and number of continuous runs of barriers on the land, excluding gaps in the drawn line. */
+function RailFit({model: {railBrush: brush, railPoints, fittedRails}}: {model: Studio}) {
+  const fit = fittedRails?.get(brush.selected), free = brush.kind === "free";
+  const count = (n: number, label: string) => n+" "+label+(n === 1 ? "" : "s");
+  return <div className={styles.fit} role="group" aria-label="Barrier fit">
+    <div className={styles.stats}>
+      {fit ? <><b>{fit.length.toFixed(1)} m</b><span>{count(fit.panels, "panel")}</span><span>{count(fit.runs.length, "run")}</span></> :
+        <><b>{free ? "Freehand" : "Follow road"}</b>{free && <span>{count(railPoints.length, "point")}</span>}</>}
+    </div>
+    <p className={panel.note}>{fit && !fit.panels ? "No panels fit here. Move the line onto open ground." :
+      fit?.gaps ? "Road crossings stay open. Only solid lines have panels." :
+      free ? "Each point sets a post. Road crossings stay open." : "The offset starts at the outer edge of the shoulder. Drawn barriers stop at bridges and tunnels."}</p>
+  </div>;
+}
+
 /** The values of the tool in hand, below the view, one place for all brushes and objects of Design. Each brush keeps its own.
  * away: the elevation graph is shown in its place. */
 export function BrushSettings({model, open, away}: {model: Studio; open: boolean; away: boolean}) {
   const {brush, sculpt, objects} = model, {selected, stamp} = objects;
   const held = heldOf(model), object = held === "object", wiping = held === "remove", title = object ? "Transform" : "Brush";
   const off = held === "sculpt" && !sculpt.possible;
+  const rail = held === "brush" && brush.layer === "guardrail";
   const name = object ? selected.length ? some(selected.length)+" selected" : stamp ? stamp.length === 1 ? stamp[0].ref.name : some(stamp.length) : "" : held === "brush" ? layerOf(brush.layer).title : names[held];
   return <section className={styles.dock} data-open={open} data-away={away || undefined} data-studio-controls="" aria-label={title}>
     <div className={styles.head}><span className={panel.metrics}>{name}</span>
       <p className={panel.note}>{object ? objectHint(model) : hint(model, held)}</p></div>
-    <div className={styles.body} data-object={object} hidden={!open}>
+    <div className={styles.body} data-object={object} data-rail={rail ? brush.kind : undefined} hidden={!open}>
       <fieldset disabled={off} className={styles.fields}>
         {(object ? objectFields(objects) : brushFields(model, held)).map(({label, name, value, limits: [min, max], step, slide: [low, high] = [min, max], suffix, title, set}) => <fieldset key={name} className={styles.field} disabled={!set || wiping && !objects.brush} title={title}>
           <span>{label}</span><Slider label={"Adjust "+name.toLowerCase()} value={Math.min(high, Math.max(low, value))} min={low} max={high} step={step} set={(v, live) => set?.(v, live)}/>
           <NumberBox label={name} value={value} min={min} max={max} step={step} suffix={suffix} set={v => set?.(v)}/>
         </fieldset>)}
       </fieldset>
-      <GroundLook model={model} shown={!object} off={held !== "texture" || off}/>
+      {rail && <RailFit model={model}/>}
+      <GroundLook model={model} shown={!object && !rail} off={held !== "texture" || off}/>
     </div>
   </section>;
 }

@@ -4,6 +4,8 @@ import type {Row} from "./road";
 import {STRIPS} from "./pavement";
 import {placementRandom} from "./scenerySites";
 import {roadRepeats} from "./songRules.json";
+import {sectionFinish} from "./measured/finishes";
+import type {SectionScans} from "./roadSections";
 
 interface Zone {start:number;end:number}
 export interface Paving {at:number;finish:number}
@@ -110,14 +112,14 @@ function finishes(low:number,high:number,joints:number[],stones:Zone[],period:nu
 
 /** Give each 16-strip pavement interval exactly one finish. Section boundaries
  * duplicate a vertex row for independent selection but have no faces. Pure. */
-export function roadGroups(stations:Float32Array,ends:number[],runs:Paving[]) {
+export function roadGroups(stations:Float32Array,ends:number[],runs:Paving[],scans?:SectionScans) {
   const groups:{start:number;count:number;finish:number;first:number;last:number}[]=[];
   let row=0,run=0,start=0;
-  for (const end of ends) for (;row<end;row++) {
+  for (const [section,end] of ends.entries()) for (;row<end;row++) {
     if (row+1===end) continue;
     const s=(stations[row]+stations[row+1])/2;
     while (run+1<runs.length && s>=runs[run+1].at) run++;
-    const {finish}=runs[run];
+    const finish=sectionFinish(scans,section,runs[run]?.finish ?? 0);
     let group=groups.at(-1);
     if (!group || group.finish!==finish) {
       group={start,count:0,finish,first:row,last:row};

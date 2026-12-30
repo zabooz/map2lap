@@ -3,6 +3,7 @@ import {crossSection, isLap, mostLanes, splitAt} from "./layout";
 import {profile} from "./profile";
 import type {Ribbon, Row} from "./road";
 import {FINE_PITCH} from "./insideEdges";
+import type {RoadTile} from "./terrainSkin";
 import {roadFaces} from "./measured/roadMesh";
 import {gridBytes,roadBudget,STRIPS} from "./roadBuffers";
 export {STRIPS} from "./roadBuffers";
@@ -151,18 +152,19 @@ function splits({plan,road}:Ribbon,stations:Float32Array,ends:number[]) {
 }
 
 /** The grid shared by tools and the visible pavement. Pure. */
-function roadGrid(surface:Ribbon,extraBudget:number,repeat:number,coarse?:(a:Row,b:Row)=>boolean,across?:number,span?:readonly [number,number],reserve?:(bytes:number)=>void) {
+function roadGrid(surface:Ribbon,extraBudget:number,repeat:number,coarse?:(a:Row,b:Row)=>boolean,across?:number,span?:readonly [number,number],reserve?:(bytes:number)=>void,tiles?:readonly (RoadTile|undefined)[]) {
   const {position,stations,ends}=pavement(surface,extraBudget,coarse,reserve),split=splits(surface,stations,ends);
   const columns=STRIPS+1, size=stations.length;
   const uv=new Float32Array(size*columns*2);
   const indices=new Uint32Array((size-ends.length)*STRIPS*6);
   let row=0,k=0;
-  for (const end of ends) {
+  for (const [section,end] of ends.entries()) {
+    const scale=tiles?.[section] ?? {metres:repeat,across,span};
     for (;row<end;row++) {
-      const s=stations[row]/repeat,wide=across ? rowWidth(position,row)/across : 1,left=split?.[2*row] ?? 1,all=split?.[2*row+1] ?? 2;
+      const s=stations[row]/scale.metres,wide=scale.across ? rowWidth(position,row)/scale.across : 1,left=split?.[2*row] ?? 1,all=split?.[2*row+1] ?? 2;
       for (let j=0;j<columns;j++) {
         const a=row*columns+j;
-        uv[a*2]=across ? .5+(j/STRIPS-.5)*wide : span ? (j/STRIPS*all-left+span[0])/span[1] : j/STRIPS;
+        uv[a*2]=scale.across ? .5+(j/STRIPS-.5)*wide : scale.span ? (j/STRIPS*all-left+scale.span[0])/scale.span[1] : j/STRIPS;
         uv[a*2+1]=s;
         if (row+1===end || j===STRIPS) continue;
         indices[k++]=a; indices[k++]=a+1; indices[k++]=a+columns;
@@ -181,9 +183,9 @@ export function guideMesh(surface:Ribbon) {
 
 /** The shared road surface in metres. Only the interactive view may limit its extra rows. across: how wide one repeat of a scan is that lies in metres,
  * from the middle of the road. span: a scan that lies on the lanes, with so many left of the middle and so many in all. Pure. */
-export function roadMesh(surface:Ribbon,limit:number|{memoryGb:number}=Infinity,repeat=PAINT_REPEAT,coarse?:(a:Row,b:Row)=>boolean,across?:number,span?:readonly [number,number]) {
+export function roadMesh(surface:Ribbon,limit:number|{memoryGb:number}=Infinity,repeat=PAINT_REPEAT,coarse?:(a:Row,b:Row)=>boolean,across?:number,span?:readonly [number,number],tiles?:readonly (RoadTile|undefined)[]) {
   const reserve=typeof limit==="number" ? undefined : roadBudget(limit.memoryGb,"export");
-  const guide=roadGrid(surface,typeof limit==="number" ? limit : Infinity,repeat,coarse,across,span,reserve),{position,ends}=guide;
-  const facets=roadFaces(surface,guide,STRIPS,repeat,across,span,reserve);
+  const guide=roadGrid(surface,typeof limit==="number" ? limit : Infinity,repeat,coarse,across,span,reserve,tiles),{position,ends}=guide;
+  const facets=roadFaces(surface,guide,STRIPS,repeat,across,span,reserve,tiles);
   return {...guide,normal:courseNormals(position,ends,isLap(surface.plan)),...facets && {facets}};
 }

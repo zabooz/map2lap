@@ -1,0 +1,4 @@
+.modes button { padding: 6px 2px; font-size: 13px; white-space: nowrap; }
+.modes button[aria-pressed=true] { color: var(--accent); }
+.types button { gap: 7px; padding: 5px 8px; font-size: 13px; }
+.types svg { flex: none; }

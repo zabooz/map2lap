@@ -14,9 +14,10 @@ import {heightChange, placedDesign, previewCapacity, scenery, type Ground, type 
 import {clearOf, sitesOf, type Gone} from "../objects/generated";
 import {missingModels, placeObjects} from "../objects/place";
 import {fittedKit} from "../objects/conform";
-import {initialRoad,initialScenery} from "../objects/initial";
+import {initialPaving,initialRoad,initialRoom,initialScenery} from "../objects/initial";
 import {packScenery, shadowField} from "../sceneryBatches";
 import {railModel, worldModels} from "../sceneryCatalog";
+import {railPanels} from "../brush/railPanels";
 import {pitSurface, shapeTerrain, terrainSites} from "../terrain";
 import {groundParts} from "./terrain";
 import {paintedLand,paintedRunoffs,reached} from "../ground/pieces";
@@ -25,8 +26,9 @@ import {asphaltTile,pavedLand} from "../ground/paving";
 import {sideStreets} from "../measured/roadPictures";
 import {landSkin} from "../terrainPalette";
 import {mostLanes} from "../lanes";
-import {lineStrips,roadTile} from "../roadLook";
-import {gridPaint,picturedRoad,streetDetails} from "../measured/roadParts";
+import {roadTile} from "../roadLook";
+import {roadAppearance,roadMarkings,sectionScans,sectionTiles,type SectionScans} from "../roadSections";
+import {gridPaint,picturedRoad} from "../measured/roadParts";
 
 export {decodeBytes,type Kit,type Mesh,type Part,type Paint} from "../model";
 export type Textures=Map<string,Uint8Array<ArrayBuffer>>;
@@ -45,23 +47,28 @@ function roadTangents(p:Float32Array) {
 
 /** Keep the same vertices, normals and continuous UVs at every change of finish.
  * Slice just the rows used by the run, including its shared transverse seams. Pure. */
-function streetParts(deck:ReturnType<typeof roadMesh>,tile?:RoadTile,runs?:Paving[]):Part[] {
-  const asphalt:Paint={...tile ? scanned(tile) : {texture:"road"},name:"Asphalt",wet:tile?.wet,
-    emissive:tile?.emissive ? [1.15,1.15,1.3] : undefined};
+function streetParts(deck:ReturnType<typeof roadMesh>,tile?:RoadTile,runs?:Paving[],extra?:SectionScans):Part[] {
+  const lighting=(t?:RoadTile)=>({wet:t?.wet,emissive:t?.emissive ? [1.15,1.15,1.3] : undefined});
+  const asphalt:Paint={...tile ? scanned(tile) : {texture:"road"},name:"Asphalt",...lighting(tile)};
+  const overrides=extra?.tiles.map(t=>({...scanned(t),...lighting(t)}));
+  const variants=tile?.variants?.map(({texture,normal,name=texture})=>({name,texture,normalMap:normal,wet:tile.wet}));
+  // Redrawing every section can leave the import palette attached without any picture faces.
+  const paints=[asphalt,...tile?.pictures ?? variants ?? [],...overrides ?? []];
+  const sortedRuns=variants && runs || [];
+  const single=!extra && sortedRuns.length<=1;
+  const relief=tile?.normal || extra?.tiles.some(t=>t.normal);
   if (deck.facets) {
-    if (tile?.pictures && deck.facets.picture) return picturedRoad(deck.facets,tile.pictures,asphalt);
+    if (tile?.pictures && deck.facets.picture) return picturedRoad(deck.facets,tile.pictures,asphalt,extra,overrides);
     const {position,normal,uv,indices,grip}=deck.facets;
-    const base={position,normal,uv,tangent:tile?.normal ? tangents(deck.facets) : undefined};
-    if (!runs || runs.length===1 || !tile?.variants) return [{...base,indices,grip,material:asphalt}];
-    const paints=[asphalt,...tile.variants.map(({texture,normal,name=texture})=>({name,texture,normalMap:normal,wet:tile.wet}))];
-    const sorted=roadFinishes(deck.facets,runs);
+    const base={position,normal,uv,tangent:relief ? tangents(deck.facets) : undefined};
+    if (single) return [{...base,indices,grip,material:asphalt}];
+    const sorted=roadFinishes(deck.facets,sortedRuns,extra);
     return sorted.groups.map(({start,count,finish})=>({...base,indices:sorted.indices.subarray(start,start+count),
       grip:sorted.grip.subarray(start/3,(start+count)/3),material:paints[finish]}));
   }
-  const tangent=tile?.normal ? roadTangents(deck.position) : undefined;
-  if (!runs || runs.length===1 || !tile?.variants) return [{...deck,material:asphalt,tangent}];
-  const paints=[asphalt,...tile.variants.map(({texture,normal,name=texture})=>({name,texture,normalMap:normal,wet:tile.wet}))];
-  return roadGroups(deck.stations,deck.ends,runs).map(({start,count,first,last,finish})=>{
+  const tangent=relief ? roadTangents(deck.position) : undefined;
+  if (single) return [{...deck,material:asphalt,tangent}];
+  return roadGroups(deck.stations,deck.ends,sortedRuns,extra).map(({start,count,first,last,finish})=>{
     const a=first*(STRIPS+1),b=(last+1)*(STRIPS+1);
     return {position:deck.position.subarray(a*3,b*3),normal:deck.normal.subarray(a*3,b*3),
       uv:deck.uv.subarray(a*2,b*2),tangent:tangent?.subarray(a*4,b*4),
@@ -88,7 +95,7 @@ function placed(sites:Sites,land:Ground,design:FastDesign|undefined,{objects,res
   const own=placedDesign(sites,design), wall=sites.facilities?.kit?.wall;
   const planned=initialScenery(kit,resources?.scenery,design,own ? scenery(sites,land,own,kit.models,previewCapacity(memoryGb,sites,land,skin,tile),kit.cutouts) : [],change,sites);
   const kept=clearOf(planned,sitesOf(planned),{objects,...gone},kit.models);
-  const items=objects ? kept.concat(placeObjects(objects,sites,land,kit.models,change).items) : kept;
+  const items=kept.concat(railPanels(sites,land,kit.models).items,objects ? placeObjects(objects,sites,land,kit.models,change).items : []);
   kit=fittedKit(kit,items);
   const {batches,count}=packScenery(items,kit.models), guards=format==="ac" ? items.filter(p=>p.guard) : [];
   const meshes=batches.map(({key,matrices,cells}):Mesh=>{
@@ -121,13 +128,14 @@ export function trackScene(plan:Layout,kit:Kit,memoryGb:number,format:Format="ac
   const surface=courseSurface(plan,road,profile(plan,road));
   const settings=terrainFor(plan);
   const design=plan.fastDesign;
-  const tile=roadTile(kit,design,plan.paving,mostLanes(plan));
-  const deck=roadMesh(surface,{memoryGb},tile?.metres,undefined,tile?.across,tile?.span);
+  const lanes=mostLanes(plan), tile=roadTile(kit,design,plan.paving,lanes);
+  const pavingLook=roadAppearance(plan), extra=sectionScans(kit,tile,design,pavingLook,lanes);
+  const deck=roadMesh(surface,{memoryGb},tile?.metres,undefined,tile?.across,tile?.span,sectionTiles(extra));
   const photos=coverPhotos(kit,plan.resources?.ground,settings,!!design);
   const skin=photos ? undefined : landSkin(kit.ground,design,settings);
   const sites=terrainSites(surface,settings.width,design,plan.sculpt,measuredTerrain(plan),
-    !("enabled" in settings) && !!settings.widthEdited);
-  const land=shapeTerrain(sites,settings,skin);
+    !("enabled" in settings) && !!settings.widthEdited,plan.resources?.scenery ? initialRoom(kit,surface,design) : undefined);
+  const land=shapeTerrain(sites,settings,skin,initialPaving(kit));
   const change=design ? undefined : heightChange(sites,land);
   const {items,meshes:models,...rest}=placed(sites,land,design,{objects:plan.objects,cleared:plan.cleared,noStand:plan.looks?.noStand,resources:plan.resources},kit,memoryGb,format,change);
   const paving=format==="ac" && !photos ? measuredTerrain(plan)?.paving : undefined,scan=kit.surfaces?.asphalt;
@@ -138,13 +146,13 @@ export function trackScene(plan:Layout,kit:Kit,memoryGb:number,format:Format="ac
   const pictures=photos && land.tileEnds ? photoParts(top,land.tileEnds,photos.tiles) : undefined;
   const painted=format==="ac" && !pictures ? paintedLand(top,plan.ground,sites.bounds,kit.paints ?? {},top.material.layers?.tiles,base) : undefined;
   const meshes:Mesh[]=[
-    {name:"Road",parts:streetParts(deck,tile,sites.streets)},
+    {name:"Road",parts:streetParts(deck,tile,sites.streets,extra)},
     {name:"Terrain",parts:pictures ? [] : [...painted?.parts ?? [top],...cliffs],
       surface:settings.form==="desert" ? "gravel" : "grass"},
   ];
   // The generated picture of the road, without scans, has its lines in it.
-  const lines=tile?.lines ? lineStrips(deck,tile.lines,isLap(plan)) : [];
-  lines.push(...streetDetails(deck.facets,tile));
+  const {strips:lines,details:markings}=roadMarkings(deck,tile,pavingLook,lanes,isLap(plan));
+  lines.push(...markings);
   if (lines.length) meshes.push({name:"road_lines",parts:lines,collision:false});
   const course=sites.course;
   if (land.hull) meshes.push({name:"Deck hull",parts:[land.hull],collision:false});

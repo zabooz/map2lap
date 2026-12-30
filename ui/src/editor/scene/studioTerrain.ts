@@ -14,12 +14,13 @@ import {studioDetail,viewBox} from "./studioDetail";
 import {applyHeights,uploadBrush} from "./studioSculpt";
 import {grains,ROCK_SHADER,SIDE} from "../../studio/rockEdge";
 import {partGeometry,roadFinish} from "./studioMaterials";
-import {lineStrips,visibleLines,type RoadLook} from "../../studio/roadLook";
+import {roadMarkings,sameScans,type RoadAppearance,type SectionScans} from "../../studio/roadSections";
+import {visibleLines} from "../../studio/roadLook";
 import type {MostLanes} from "../../studio/layout";
 import type {Paving} from "../../studio/streetPaving";
 import {courseFaces,courseFinishes,courseGuide} from "./studioSurface";
-import {streetDetails} from "../../studio/measured/roadParts";
 import {terrainGuide,type RoadGuide} from "../../studio/road";
+import type {ReportRoad} from "../../studio/edgeState";
 import type {RoadTile} from "../../studio/terrainSkin";
 import type {CancelTerrain,NetJob,ObjectJob,PaintJob,StrewnObjects,TerrainJob,TerrainMesh,TerrainResult,Sown,Wild} from "../../studio/terrain.worker";
 import {guestKey,type Guest} from "../../studio/objects/glbModel";
@@ -258,7 +259,8 @@ function soilGeometry({positions,rim,hull,tint}:Pick<TerrainMesh,"positions"|"ri
 }
 
 /** One local worker. Keep only the latest waiting gesture so long drags cannot build a backlog. */
-export function studioTerrain(canvas:HTMLCanvasElement,renderer:THREE.WebGLRenderer,pace:Pace,changed:()=>void,failed:()=>void,render:()=>void,worker=terrainWorker()) {
+export function studioTerrain(canvas:HTMLCanvasElement,renderer:THREE.WebGLRenderer,pace:Pace,changed:()=>void,failed:()=>void,render:()=>void,worker=terrainWorker(),
+                              reportRoad?:ReportRoad) {
   const group=new THREE.Group(), detail=grassDetail();
   const scenery=studioScenery(renderer,pace), own=studioObjects(renderer,pace), strewn=studioScenery(renderer,pace);
   let sky:THREE.Texture|null=null;
@@ -267,20 +269,22 @@ export function studioTerrain(canvas:HTMLCanvasElement,renderer:THREE.WebGLRende
   const glows=studioRoadLights();
   glows.bind(road);
   const marks=new THREE.Group(), lines=new THREE.Group(), whites=new Map<string,THREE.MeshLambertMaterial>();
-  let drawnLines:{geometry:THREE.BufferGeometry|null;look:string}={geometry:null,look:""}, tile:RoadTile|undefined;
+  let drawnLines:{geometry:THREE.BufferGeometry|null;look:string;sections?:RoadAppearance["sections"]}={geometry:null,look:""};
+  let tile:RoadTile|undefined,roadSections:SectionScans|undefined;
   /** Bring the lines to the drawn road. */
   function draw(geometry:THREE.BufferGeometry) {
     const request=waiting ?? last,style=visibleLines(tile,request?.paving,request?.lanes);
     const key=(tile?.pictures ? "picture" : "")+(style ? JSON.stringify(style) : "");
-    if (drawnLines.geometry===geometry && drawnLines.look===key) return;
-    drawnLines={geometry,look:key};
+    const sections=request?.paving?.sections;
+    if (drawnLines.geometry===geometry && drawnLines.look===key && drawnLines.sections===sections) return;
+    drawnLines={geometry,look:key,sections};
     for (const mesh of lines.children) (mesh as THREE.Mesh).geometry.dispose();
     lines.clear();
     const {lap,gone}=geometry.userData;
-    for (const part of streetDetails(courseFaces(geometry),tile && {...tile,lines:style},gone))
-      lines.add(new THREE.Mesh(partGeometry(part),scenery.paints.finish(part.material)));
-    if (!style || !geometry.userData.stations) return;
-    for (const part of lineStrips(courseGuide(geometry),style,lap,gone)) {
+    if (!geometry.userData.stations) return;
+    const {details,strips}=roadMarkings(courseGuide(geometry),tile,request?.paving,request?.lanes,lap,gone);
+    for (const part of details) lines.add(new THREE.Mesh(partGeometry(part),scenery.paints.finish(part.material)));
+    for (const part of strips) {
       const {name,colour}=part.material;
       if (!whites.has(name)) whites.set(name,new THREE.MeshLambertMaterial({color:new THREE.Color().fromArray(colour!),side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-4}));
       lines.add(new THREE.Mesh(partGeometry(part),whites.get(name)));
@@ -322,7 +326,7 @@ export function studioTerrain(canvas:HTMLCanvasElement,renderer:THREE.WebGLRende
     for (const key of Object.keys(details)) delete canvas.dataset[key];
     delete canvas.dataset.reveal;
   }
-  type Request={surface:RoadGuide;settings:TerrainOptions;memoryGb:number;design?:FastDesign;sculpt?:Relief;paving?:RoadLook;lanes?:MostLanes;heightMap?:HeightMap;resources?:Resources};
+  type Request={surface:RoadGuide;settings:TerrainOptions;memoryGb:number;design?:FastDesign;sculpt?:Relief;paving?:RoadAppearance;lanes?:MostLanes;heightMap?:HeightMap;resources?:Resources};
   let last:Request|null=null, waiting:Request|null=null, busy=false, paused=false, ticket=0, displayed=0;
   let vegetation=true;
   let layers:LayerMask[]=[],shadowPixels:Uint8Array=new Uint8Array(0);
@@ -334,7 +338,7 @@ export function studioTerrain(canvas:HTMLCanvasElement,renderer:THREE.WebGLRende
       hasSidewalk(d.world) && !!d.hidden?.includes("barriers"),JSON.stringify(d.edges)].join() : undefined;
   function samePlacement(next:Request,prior=last) {
     return prior && prior.surface===next.surface && prior.heightMap===next.heightMap && prior.resources===next.resources && prior.settings===next.settings && prior.memoryGb===next.memoryGb && prior.sculpt===next.sculpt &&
-      prior.paving?.surface===next.paving?.surface && prior.paving?.colour===next.paving?.colour &&
+      sameScans(prior.paving,next.paving,!!next.design) &&
       prior.design?.world===next.design?.world && prior.design?.seed===next.design?.seed &&
       prior.design?.density===next.design?.density && prior.design?.densityBase===next.design?.densityBase &&
       prior.design?.layerDensity===next.design?.layerDensity && layout(prior.design)===layout(next.design);
@@ -358,7 +362,7 @@ export function studioTerrain(canvas:HTMLCanvasElement,renderer:THREE.WebGLRende
     const {surface,settings,memoryGb,design,sculpt,paving,lanes,heightMap,resources}=next;
     // The design also selects soil masks and forest clearings with Roadside off.
     const reuse=!afterSkip && last && last.design?.world===design?.world && surface===last.surface && sculpt===last.sculpt && last.settings.width===settings.width &&
-      last.heightMap===heightMap && ("widthEdited" in last.settings && last.settings.widthEdited)===("widthEdited" in settings && settings.widthEdited) &&
+      last.heightMap===heightMap && last.resources?.scenery===resources?.scenery && ("widthEdited" in last.settings && last.settings.widthEdited)===("widthEdited" in settings && settings.widthEdited) &&
       ("enabled" in last.settings ? last.settings.form : null)===("enabled" in settings ? settings.form : null) &&
       (settings.form!=="favelas" || last.settings.seed===settings.seed) &&
       layout(last.design)===layout(design);
@@ -522,13 +526,17 @@ export function studioTerrain(canvas:HTMLCanvasElement,renderer:THREE.WebGLRende
     }
     // Another dab may have split the visible triangles while this job was running.
     if ("patch" in data && displayed!==ticket-1) { send(last!,true); return; }
+    if (data.report && last) reportRoad?.(last.surface,data.report);
     sky=data.sky ? scans.get(data.sky) ?? null : null;
     describe({sky:data.sky ?? "daylight"});
     roadFinish(road,scans,data.road);
     tile=data.road;
+    roadSections=data.roadSections;
     streets=data.road?.variants ? data.streets : undefined;
-    const variants=data.road?.pictures?.map(p=>({texture:p.texture ?? "",metres:1,normal:p.normalMap})) ??
-      (streets ? data.road!.variants! : []);
+    const variants:RoadTile[]=data.road?.pictures?.map(p=>({texture:p.texture ?? "",metres:1,normal:p.normalMap})) ??
+      ((streets || roadSections) && data.road?.variants || []).map(t=>({...t,span:data.road?.span,wet:data.road?.wet}));
+    const photos=data.road?.pictures?.length ?? 0;
+    variants.push(...roadSections?.tiles ?? []);
     while (finishes.length>1+variants.length) {
       const old=finishes.pop()!;
       roadFinish(old,new Map());
@@ -537,7 +545,7 @@ export function studioTerrain(canvas:HTMLCanvasElement,renderer:THREE.WebGLRende
     variants.forEach((tile,i)=>{
       const material=finishes[i+1] ??= new THREE.MeshPhongMaterial({side:THREE.DoubleSide,polygonOffset:true,polygonOffsetUnits:1});
       glows.bind(material);
-      roadFinish(material,scans,{...tile,span:data.road?.span,wet:data.road?.wet},!!data.road?.pictures);
+      roadFinish(material,scans,tile,i<photos);
     });
     lane.visible=!!data.lane;
     lane.geometry.dispose();
@@ -804,17 +812,18 @@ export function studioTerrain(canvas:HTMLCanvasElement,renderer:THREE.WebGLRende
       glows.selected.set(meta.selectedVertices ?? [0,0]);
       draw(geometry);
       const pictures=tile?.pictures && courseFaces(geometry)?.picture ? tile.pictures : undefined;
-      if (meta.streets!==streets || meta.pictured!==!!pictures) {
+      if (meta.streets!==streets || meta.pictured!==!!pictures || meta.roadSections!==roadSections) {
         geometry.clearGroups();
-        if ((streets || pictures) && meta.stations) for (const {start,count,finish} of courseFinishes(geometry,streets ?? [],pictures)) {
+        if ((streets || pictures || roadSections) && meta.stations) for (const {start,count,finish} of courseFinishes(geometry,streets ?? [],pictures,roadSections)) {
           geometry.addGroup(start,count,finish);
         }
         meta.streets=streets;
+        meta.roadSections=roadSections;
         meta.pictured=!!pictures;
       }
       if (pictures) resolution.course(geometry,finishes);
       describe({paving:String(new Set(geometry.groups.map(g=>g.materialIndex)).size || 1)});
-      return streets || pictures ? finishes : road.map ? road : null;
+      return streets || pictures || roadSections ? finishes : road.map ? road : null;
     },
     /** Place and colour of each lamp that the design shows. */
     /** Show the strokes of the texture brush. */
@@ -841,7 +850,7 @@ export function studioTerrain(canvas:HTMLCanvasElement,renderer:THREE.WebGLRende
       paused=true;
       worker.postMessage({cancelTerrain:ticket} satisfies CancelTerrain);
     },
-    update(surface:RoadGuide,settings:TerrainOptions,memoryGb:number,design?:FastDesign,sculpt?:Relief,paving?:RoadLook,lanes?:MostLanes,heightMap?:HeightMap,resources?:Resources) {
+    update(surface:RoadGuide,settings:TerrainOptions,memoryGb:number,design?:FastDesign,sculpt?:Relief,paving?:RoadAppearance,lanes?:MostLanes,heightMap?:HeightMap,resources?:Resources) {
       const next={surface,settings,memoryGb,design,sculpt,paving,lanes,heightMap,resources};
       const prior=waiting ?? last, before=prior?.settings;
       if (!paused && samePlacement(next,prior)) {

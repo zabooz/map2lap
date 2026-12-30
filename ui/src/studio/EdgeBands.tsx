@@ -8,10 +8,11 @@ const lines = (parts: Vec[][]) => parts.map(part => "M"+line(part)).join("");
 
 /** The road edges under the road: the shoulder, that of a design like an entered one, and red where the width does not fit. dressed: also the runoff in the colour of its surface,
  * the kerb and the barrier, which belong to Design. */
-export const EdgeBands = memo(function EdgeBands({strips,dressed}: {strips: EdgeStrip[]; dressed: boolean}) {
-  return <g className={styles.bands}>{strips.map(({section,side,surface,shoulderSurface,barrier,inner,shoulder,outer,kerb,tight}) =>
+export const EdgeBands = memo(function EdgeBands({strips,dressed,barriers}: {strips: EdgeStrip[]; dressed: boolean; barriers?: Vec[][]}) {
+  return <g className={styles.bands}>{strips.map(({section,side,surface,shoulderSurface,barrier,inner,shoulder,outer,walk,kerb,tight}) =>
     <g key={section+side} data-testid="studio-edge" data-surface={surface ?? "automatic"} data-shoulder={shoulderSurface ?? "automatic"}>
       <polygon points={line(inner)+" "+line([...shoulder].reverse())} className={styles.shoulder}/>
+      {walk && <polygon data-testid="studio-sidewalk" points={line(outer)+" "+line([...walk].reverse())} className={styles.walk} vectorEffect="non-scaling-stroke"/>}
       {dressed && <>
         <polygon points={line(shoulder)+" "+line([...outer].reverse())} className={styles.strip}/>
         {apart(inner,shoulder,.01) && apart(shoulder,outer,.01) && <polyline points={line(shoulder)} className={styles.divide} vectorEffect="non-scaling-stroke"/>}
@@ -19,7 +20,9 @@ export const EdgeBands = memo(function EdgeBands({strips,dressed}: {strips: Edge
         {barrier && <polyline points={line(outer)} className={styles.barrier} vectorEffect="non-scaling-stroke"/>}
       </>}
       {tight.length>0 && <path d={lines(tight)} data-testid="studio-edge-tight" className={styles.tight} vectorEffect="non-scaling-stroke"/>}
-    </g>)}</g>;
+    </g>)}
+    {dressed && barriers?.map((run,i) => <polyline key={i} data-testid="studio-section-barrier" points={line(run)} className={styles.barrier} vectorEffect="non-scaling-stroke"/>)}
+  </g>;
 });
 
 const apart = (a: Vec[], b: Vec[], by = 1) => a.some((p,i) => Math.hypot(p.x-b[i].x,p.y-b[i].y)>by);

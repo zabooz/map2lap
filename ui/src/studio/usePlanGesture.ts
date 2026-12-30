@@ -129,11 +129,13 @@ export function usePlanGesture(model: Studio, space: Space) {
       return {action:view ? {kind:"pan",origin:view.camera} : {kind:"tap",at:null},h:0};
     }
     if (design) {
-      const {pull} = (e.target as SVGElement).dataset;
-      const press = pull ? painter.pull(e,pull as "from" | "to" | "rim") : tool === "brush" ? painter.press(e) : null;
+      const {pull,emptyRail} = (e.target as SVGElement).dataset;
+      // When a whole stroke is on the asphalt, the dashed editing guide is its only hit target.
+      if (tool === "select" && emptyRail !== undefined) return {action:{kind:"tap",at:{stroke:+emptyRail}},h};
+      const press = pull ? painter.pull(e,pull) : tool === "brush" ? painter.press(e) : null;
       if (press) return {action:{kind:"brush",press},h:press.h};
       const tapped = (): Tapped => {
-        if (model.workspace !== "design" || !model.surface.paint.length || (at && !view)) return at;
+        if (model.workspace !== "design" || !model.surface.paint.length && !model.surface.rails.length || (at && !view)) return at;
         const stroke = painter.tap(e, !!at);
         return stroke < 0 ? at : {stroke};
       };
@@ -220,7 +222,7 @@ export function usePlanGesture(model: Studio, space: Space) {
     return mine;
   };
 
-  const pick = (at: Tapped) => at && "stroke" in at ? model.brush.pick(at.stroke) : select(at);
+  const pick = (at: Tapped) => at && "stroke" in at ? model.pickStroke(at.stroke) : select(at);
   const publish = (pen:ReturnType<typeof drawFrom>, drawn:Layout) => {
     const next=pen.finish(drawn);
     if (!change(next)) return;
@@ -322,6 +324,7 @@ export function usePlanGesture(model: Studio, space: Space) {
   },[]);
 
   const doubleClick = (e: MouseEvent) => {
+    if (design && model.railPoints.length > 1) return model.finishRail();
     if (design || tool !== "points" && tool !== "select" && tool !== "move") return;
     // The first click selected the section, which may have put another element under the pointer.
     const target = document.elementFromPoint(e.clientX,e.clientY);

@@ -1,5 +1,6 @@
 .bands { pointer-events: none; fill: none; stroke-linejoin: round; }
 .strip, .shoulder { fill: #67757c; fill-opacity: .8; }
+.walk { fill: #c7bfb0; stroke: #f0e9da; stroke-width: 1; }
 [data-surface=gravel] > .strip, [data-shoulder=gravel] > .shoulder { fill: #bfa470; }
 [data-surface=grass] > .strip, [data-shoulder=grass] > .shoulder { fill: #64964c; }
 .divide { stroke: #e8ecec; stroke-width: 1.5; }

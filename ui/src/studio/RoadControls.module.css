@@ -1,3 +1,4 @@
+.section { color: var(--accent); font-size: 13px; font-weight: 600; }
 .lines { border: 0; margin: 0; padding: 0; min-width: 0; gap: 7px; }
 .lines strong { font-size: 13px; font-weight: 600; }
 /* The note ends the window, whose lists reach its lower edge. */

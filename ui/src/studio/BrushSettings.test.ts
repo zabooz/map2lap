@@ -5,7 +5,7 @@ import type {Studio} from "./useStudio";
 const setLook = () => {};
 let told: [string, number] | null = null;
 const studio = (kind = "raise", mix = false, along = true, wiping = true) => ({sculpt: {look: {kind, size: 40, speed: 8, strength: .5, soft: 1}, setLook, setSize: () => {}},
-  ground: {look: {size: 8, strength: .7, soft: .5, patch: 4, mix}, setLook}, brush: {layer: "runoff", kind: along ? "along" : "free", width: 10, setWidth: () => {}},
+  ground: {look: {size: 8, strength: .7, soft: .5, patch: 4, mix}, setLook}, brush: {layer: "runoff", look: {fill:"gravel"}, kind: along ? "along" : "free", width: 10, setWidth: () => {}},
   objects: {group: {size: {radius: 10, density: 12, spacing: 2}, set: (key: string, value: number) => { told = [key, value]; }}, radius: 5, setRadius: (value: number) => { told = ["remove", value]; },
     brush: wiping, share: .3, setShare: (value: number) => { told = ["share", value]; }}}) as unknown as Studio;
 const usable = (...args: Parameters<typeof brushFields>) => brushFields(...args).filter(f => f.set).map(f => f.label);
@@ -23,6 +23,18 @@ test("every brush shows the same places and only its own values can be changed",
   expect(usable(studio(), "remove")).toEqual(["Size", "Strength"]);
   // A click deletes the object under it, whatever the brush would leave.
   expect(usable(studio("raise", false, true, false), "remove")).toEqual(["Size"]);
+});
+
+test("each barrier has only its shoulder offset and no paint tools or artificial freehand width", () => {
+  const model = studio();
+  model.brush.layer = "guardrail";
+  for (const [fill,min] of [["rail",.75],["concrete",1],["fence",1],["tyres",1.5]] as const) {
+    model.brush.look.fill=fill;
+    expect(brushFields(model,"brush")[0].limits).toEqual([min,40]);
+  }
+  expect(brushFields(model, "brush").map(f => [f.label, f.step])).toEqual([["Offset", .25]]);
+  model.brush.kind = "free";
+  expect(brushFields(model, "brush")).toEqual([]);
 });
 
 test("every brush reaches 100 metres in both controls, independently of runoff width", () => {

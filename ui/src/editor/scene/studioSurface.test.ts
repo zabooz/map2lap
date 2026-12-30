@@ -1,6 +1,6 @@
 import {expect, test} from "bun:test";
 import * as THREE from "three";
-import {add,blank,patch,trace} from "../../studio/layout";
+import {add,blank,patch,split,trace} from "../../studio/layout";
 import {packRoad} from "../../studio/measured/road";
 import {profile} from "../../studio/profile";
 import {ribbon} from "../../studio/road";
@@ -136,5 +136,34 @@ test("the paving, clipped texture UVs and line work move with the road and retur
     expect(erased.meshes.find(m=>m.name==="road_lines")).toBeUndefined();
     expect(erased.meshes[0].parts[0].material.texture).toBe("street_image_0");
     expect(trackScene(mapped,kit,2,format).meshes[0]).toEqual(original.meshes[0]);
+  }
+});
+
+test("editing only one half of a measured road keeps the other half's original paint, UVs and contact surfaces",async()=>{
+  const picture={uv:Float32Array.of(.1,.2, .3,.4, .5,.6, .7,.8, .9,1, 1.1,1.2),materials:Uint16Array.of(1,1,1,1)};
+  const data=readRoad(patchData),vertices=data.vertices.slice();
+  for (let k=2;k<vertices.length;k+=3) vertices[k]+=.03;
+  const paint={...data,vertices,picture:{uv:picture.uv,materials:Uint16Array.of(2,2,2,2)}};
+  const sheet=packRoad(0,2,{...data,picture,paint});
+  const mapped=split(patch(plan,0,{curve:{kind:"band",rows,surface:[sheet]}}),0,.5);
+  const kit:Kit={models:{},sheets:{},surfaces:{asphalt:{texture:"plain",metres:12},dark:{texture:"dark",metres:10,across:8}}};
+  const pictures=[{name:"Slabs",texture:"street_image_0"},{name:"White",texture:"street_image_1",marking:true}];
+  const pack=packRoadPictures(pictures,Object.fromEntries(pictures.map(p=>[p.texture,new Blob(["sheet"])])));
+  await attachRoad(kit,"street",undefined,undefined,async()=>pack);
+  const none={...DEFAULT_LINES,centre:"none",edge:"none"} as const;
+  for (const format of ["ac","glb"] as const) {
+    const changed=trackScene(patch(mapped,1,{paving:{surface:"dark",lines:none}}),kit,2,format);
+    const parts=changed.meshes[0].parts;
+    expect(parts.map(p=>p.material.texture)).toEqual(["street_image_0","dark"]);
+    expect(parts.map(p=>Array.from(p.grip!))).toEqual([[1,2],[1,0]]);
+    expect(parts[0].uv.slice(0,4)).toEqual(picture.uv.slice(0,4));
+    expect(Math.max(...parts[1].uv)).toBeCloseTo(10);
+    const onlyLines=trackScene(patch(mapped,1,{paving:{lines:none}}),kit,2,format);
+    expect(onlyLines.meshes[0].parts.map(p=>p.material.texture)).toEqual(["street_image_0"]);
+    for (const scene of [changed,onlyLines]) {
+      const ink=scene.meshes.find(m=>m.name==="road_lines")!.parts;
+      expect(ink.map(p=>p.material.texture)).toEqual(["street_image_1"]);
+      expect(ink[0].indices.every(i=>ink[0].position[3*i]<=50)).toBe(true);
+    }
   }
 });

@@ -2,7 +2,7 @@ import {expect, test} from "bun:test";
 import {dissolve, add, blank, patch, remove, reverse, setStart, split, type Layout} from "./layout";
 import {makeCorner} from "./corners";
 import {drop} from "./cut";
-import {edgeOf, setEdge} from "./edges";
+import {edgeOf, setEdge, type Edge} from "./edges";
 import {validate} from "./project";
 
 const route = add(blank(), [[0,0],[200,0],[200,200],[0,200]].map(([x,y]) => ({x,y})));
@@ -60,5 +60,17 @@ test("a file with an unknown surface or an impossible width is refused", () => {
   for (const edges of [null, [], {left: {surface: "ice"}}, {left: {shoulderSurface: "ice"}}, {left: {width: 41}}, {right: {width: -1}}, {left: {width: "5"}},
     {left: {shoulder: 11}}, {left: {shoulder: "2"}}, {left: {kerb: "on"}}, {right: {barrier: 1}}, {left: null}, {middle: {width: 2}}]) {
     expect(() => validate(patch(route, 0, {edges} as never))).toThrow(/valid Track Studio/);
+  }
+});
+
+test("sidewalk is a width in metres, zero means off and reset follows the original again", () => {
+  const path = setEdge(route, 1, "left", {sidewalk: 2.5});
+  expect(validate(path)).toBe(path);
+  expect(split(path, 1, .5).nodes[2].edges?.left?.sidewalk).toBe(2.5);
+  expect(reverse(path).nodes[1].edges?.right?.sidewalk).toBe(2.5);
+  expect(validate(setEdge(path, 1, "left", {sidewalk: 0})).nodes[1].edges?.left?.sidewalk).toBe(0);
+  expect(setEdge(path, 1, "left", {sidewalk: undefined})).toEqual(route);
+  for (const sidewalk of [-1, .1, 11, NaN, "2", null]) {
+    expect(() => validate(setEdge(path, 1, "left", {sidewalk} as Edge))).toThrow(/valid Track Studio/);
   }
 });

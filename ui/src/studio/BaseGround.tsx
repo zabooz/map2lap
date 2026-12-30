@@ -13,10 +13,10 @@ export interface Ready {name: string; on: boolean; shades: string[]; pick: () =>
 export const Swatch = ({shades}: {shades: string[]}) => <i className={styles.swatch} style={{background: `linear-gradient(${shades.join()})`}}/>;
 
 /** One button in the panel, and the window it opens. face: what the button shows. own: why there is no choice. */
-export function ChoiceWindow({title, hint, face, own, children}: {title: string; hint: string; face: ReactNode; own?: string; children: ReactNode}) {
+export function ChoiceWindow({title, hint, face, own, reset, children}: {title: string; hint: string; face: ReactNode; own?: string; reset?: ReactNode; children: ReactNode}) {
   const id = useId();
   return <div className={panel.stack+" "+styles.choice}>
-    <div className={panel.row}><span className={panel.name}>{title}</span>
+    <div className={panel.row}><span className={panel.name}>{title}</span>{reset}
       <button type="button" className={styles.open} disabled={!!own} aria-haspopup="dialog" popoverTarget={id} title={hint}>{own ?? face}</button></div>
     <div id={id} role="dialog" aria-label={title} popover="auto" className={styles.window}>
       <div className={panel.row}><strong>{title}</strong>
@@ -37,9 +37,9 @@ export function OwnColour({colour, paint, className, title}: {colour: string; pa
 
 /** Such a window with ready choices above any colour. name, shades: what is chosen now.
  * own: why there is no choice, where the land brings its own. */
-export function LandChoice({title, hint, note, name, shades, ready, colour, paint, own}: {title: string; hint: string; note: string; name: string; shades: string[];
-  ready: Ready[]; colour: string; paint: (colour: Colour, preview: boolean) => void; own?: string}) {
-  return <ChoiceWindow title={title} hint={hint} own={own} face={<><Swatch shades={shades}/>{name}</>}>
+export function LandChoice({title, hint, note, name, shades, ready, colour, paint, own, reset}: {title: string; hint: string; note: string; name: string; shades: string[];
+  ready: Ready[]; reset?: ReactNode; colour: string; paint: (colour: Colour, preview: boolean) => void; own?: string}) {
+  return <ChoiceWindow title={title} hint={hint} own={own} reset={reset} face={<><Swatch shades={shades}/>{name}</>}>
       <div className={panel.picker} role="group" aria-label={title+" ready to use"}>{ready.map(r =>
         <Pick key={r.name} name={r.name} on={r.on} icon={<Swatch shades={r.shades}/>} onClick={r.pick}/>)}</div>
       <p className={panel.note}>{note}</p>

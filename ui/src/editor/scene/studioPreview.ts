@@ -3,6 +3,7 @@ import {lighting} from "./studioAtlas";
 import type {Vec} from "../../studio/curves";
 import type {Ribbon} from "../../studio/road";
 import type {EdgePoint, EdgeStrip} from "../../studio/roadEdges";
+import type {ReportRoad} from "../../studio/edgeState";
 import type {GroundStroke} from "../../studio/ground/strokes";
 import type {StudioSeason} from "../../studio/season";
 import type {Relief} from "../../studio/sculpt/relief";
@@ -11,7 +12,8 @@ import {PAINT_REPEAT,STRIPS} from "../../studio/pavement";
 import {previewQueue,previewRoad,type PreviewRoad as Pavement} from "../../studio/previewRoad";
 import {startWorker} from "../../studio/startWorker";
 import {mostLanes} from "../../studio/layout";
-import {lineStrips, type RoadLook} from "../../studio/roadLook";
+import {lineStrips} from "../../studio/roadLook";
+import type {RoadAppearance} from "../../studio/roadSections";
 import {DECK} from "../../studio/bridges";
 import {tickStep, type Camera, type Repair} from "../../studio/drawing";
 import type {Drawing} from "../../studio/warnings";
@@ -254,7 +256,10 @@ export function edgeGeometry(strips:EdgeStrip[],surface?:Ribbon) {
       }
     }
   }
-  for (const {shoulderSurface="asphalt",inner,shoulder} of strips) band(inner,shoulder,BAND[shoulderSurface]);
+  for (const {shoulderSurface="asphalt",inner,shoulder,outer,walk} of strips) {
+    band(inner,shoulder,BAND[shoulderSurface]);
+    if (walk) band(outer,walk,0xc7bfb0);
+  }
   for (const {rows,bridge} of surface?.parts ?? []) if (bridge) for (const side of ["left","right"] as const) {
     const line=rows.map(r=>({...r[side],h:r.h+(side==="left" ? r.rise : -r.rise)}));
     band(line,line,0x9aa3a6,-DECK);
@@ -297,7 +302,7 @@ const GLIDE_S=.9;
 /** On-demand 3D view with the Editor's camera. Only the camera and the projected annotation positions leave the scene. The tools ask it what lies
  * under the pointer. */
 export function studioPreview(canvas:HTMLCanvasElement, annotate:(value:ProjectedHeights)=>void,
-                              terrainFailed:()=>void) {
+                              terrainFailed:()=>void,reportRoad?:ReportRoad) {
   const renderer = new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});
   renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
   const scene = new THREE.Scene();
@@ -642,7 +647,7 @@ export function studioPreview(canvas:HTMLCanvasElement, annotate:(value:Projecte
     if (own && land) land.objects(...own);
   };
   let coat:readonly GroundStroke[]=[], vegetation=true;
-  function terrain({show,settled,ahead}:{show:boolean;settled:boolean;ahead?:{take(map?:HeightMap):Worker|undefined}},surface:Ribbon,settings:TerrainOptions|null,memoryGb:number,design?:FastDesign,sculpt?:Relief,paving?:RoadLook,heightMap?:HeightMap,resources?:Resources) {
+  function terrain({show,settled,ahead}:{show:boolean;settled:boolean;ahead?:{take(map?:HeightMap):Worker|undefined}},surface:Ribbon,settings:TerrainOptions|null,memoryGb:number,design?:FastDesign,sculpt?:Relief,paving?:RoadAppearance,heightMap?:HeightMap,resources?:Resources) {
     if (!show && land?.shown) {
       land.show(false);
       lay();
@@ -664,7 +669,7 @@ export function studioPreview(canvas:HTMLCanvasElement, annotate:(value:Projecte
           roadMaterial();
           if (!plan && autoFit) fit(!!canvas.dataset.reveal || !!way);
           else render();
-        },terrainError,render,ahead?.take(heightMap));
+        },terrainError,render,ahead?.take(heightMap),reportRoad);
       } catch { terrainError(); return; }
       scene.add(land.group,land.veil);
       land.night(dark);

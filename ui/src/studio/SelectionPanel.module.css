@@ -24,6 +24,8 @@
 .fields:disabled > *, .fields:enabled fieldset:disabled, .fields:enabled button:disabled { opacity: .45; }
 .fields:enabled fieldset:disabled button { opacity: 1; }
 .name { flex: 0 0 72px; white-space: nowrap; }
+.row .paving { flex: 1; min-width: 0; height: 32px; font-size: 13px; }
+.paving:disabled { opacity: .45; }
 .row > .name:has(+ span) { margin-right: auto; }
 .row > button:first-of-type { margin-left: auto; }
 /* The road seen in driving direction, over a level line. */

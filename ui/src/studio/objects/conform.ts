@@ -5,9 +5,10 @@ import type {HeightChange,Placement} from "../scenery";
 import {normals} from "../terrainSkin";
 import {roadCut,type CutRoad} from "./carve";
 import {reach} from "./clearance";
-import {frame} from "./frame";
+import {axesOf} from "./frame";
 import {settled} from "./objects";
 import {bounds} from "./sceneryResource";
+import type {RoadsideEdit} from "./roadside";
 
 type Model=Kit["models"][string];
 
@@ -53,18 +54,19 @@ export function stripPose(model:Model,p:Placement,foot:number|null,change?:Heigh
   return {...p,h:p.h+base};
 }
 
-/** Apply a world-space vertical displacement at each vertex. Transform only the displacement
+/** Apply a world-space displacement at each vertex. Transform only the displacement
  * back into the model, preserving the local coordinates away from the brush. Pure. */
-function raised(part:Part,{x,z,scale}:Placement,m:number[],change:HeightChange) {
+function displaced(part:Part,{x,h,z,scale}:Placement,m:number[],change?:HeightChange,move?:RoadsideEdit["move"]) {
   const p=part.position;
   let position:Float32Array|undefined;
   for (let i=0;i<p.length;i+=3) {
     const a=p[i],b=p[i+1],c=p[i+2];
-    const dh=change(x+a*m[0]+b*m[3]+c*m[6],z+a*m[2]+b*m[5]+c*m[8]);
-    if (!dh) continue;
-    const dy=dh/(scale*scale);
+    const u=x+a*m[0]+b*m[3]+c*m[6],v=z+a*m[2]+b*m[5]+c*m[8];
+    const delta=move?.(u,h+a*m[1]+b*m[4]+c*m[7],v);
+    const dx=delta?.x ?? 0,dz=delta?.z ?? 0,dh=(delta?.h ?? 0)+(change?.(u+dx,v+dz) ?? 0);
+    if (!dx && !dh && !dz) continue;
     position ??= p.slice();
-    position[i]+=dy*m[1]; position[i+1]+=dy*m[4]; position[i+2]+=dy*m[7];
+    for (let j=0;j<3;j++) position[i+j]+=(dx*m[j*3]+dh*m[j*3+1]+dz*m[j*3+2])/(scale*scale);
   }
   if (!position) return part;
   // Retain authored normals on triangles outside the stroke, even in the same part.
@@ -86,20 +88,23 @@ function raised(part:Part,{x,z,scale}:Placement,m:number[],change:HeightChange) 
 /** Clip the shape itself, including all of its wheel and wall surfaces. The footprint planes
  * move into the local frame so a cut interpolates the original UVs exactly as for pavement.
  * Different instances of a shared model can end up with different shapes. Pure. */
-export function fitPlacement(model:Model,p:Placement,index:number,change?:HeightChange,limit?:Footprint,road?:CutRoad):Placement {
+export function fitPlacement(model:Model,p:Placement,index:number,change?:HeightChange,limit?:Footprint,road?:CutRoad,edge?:RoadsideEdit):Placement {
   if (change?.area) {
     const {x0,x1,z0,z1}=change.area,r=radius(model,p)*p.scale;
     if (p.x+r<x0 || p.x-r>x1 || p.z+r<z0 || p.z-r>z1) change=undefined;
   }
-  if (!change && !limit && !road) return p;
-  const a=p.pose,m=a ? [a[0],a[1],a[2],a[4],a[5],a[6],a[8],a[9],a[10]] : frame(p.yaw).map(v=>v*p.scale);
+  if (!change && !limit && !road && !edge) return p;
+  const m=axesOf(p);
   const planes=limit?.planes.map(({x,z,d})=>({x:m[0]*x+m[2]*z,h:m[3]*x+m[5]*z,z:m[6]*x+m[8]*z,d:d-p.x*x-p.z*z}));
   const cut=road && roadCut(road,p,m,radius(model,p)*p.scale);
-  if (!change && !limit && !cut) return p;
+  const replace=edge?.cut && roadCut(edge.cut,p,m,radius(model,p)*p.scale);
+  if (!change && !limit && !cut && !replace && !edge?.move) return p;
   let edited=false;
   const fit=(part:Part)=>{
-    const clipped=planes ? withinLand(part,{planes})[0] : part;
-    const draped=clipped && change ? raised(clipped,p,m,change) : clipped;
+    const clipped=planes && !edge?.move ? withinLand(part,{planes})[0] : part;
+    const original=clipped && replace ? replace(clipped) : clipped;
+    const moved=original && (change || edge?.move) ? displaced(original,p,m,change,edge?.move) : original;
+    const draped=moved && planes && edge?.move ? withinLand(moved,{planes})[0] : moved;
     const result=draped && cut ? cut(draped) : draped;
     if (result!==part) edited=true;
     return result ? [result] : [];

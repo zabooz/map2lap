@@ -15,12 +15,14 @@ test("the road and its height overlay use the same millimetres, including near a
 test("the plan keeps an unchanged section through a height edit but updates its edges, lanes, arrows and warnings",()=>{
   const plan=add(blank(),[{x:0,y:0},{x:350,y:0}]), road=trace(plan);
   const part=road.sections[0], strip=ribbon(plan,road,profile(plan,road)).parts[0];
-  const drawn={part,strip,index:0,active:false,zoom:1,width:7,lines:[[part.samples[0],part.samples.at(-1)!]]};
+  const points=[part.samples[0],part.samples.at(-1)!];
+  const drawn={part,strip,index:0,active:false,zoom:1,width:7,lines:[{centre:true,points}]};
   const raised=structuredClone(drawn);
   for (const row of raised.strip.rows) row.h+=3;
   expect(samePlanSection(drawn,raised)).toBe(true);
   for (const tweak of [{active:true},{index:1},{zoom:.8},{width:8},{lines:undefined},
-    {part:{...part,length:25}},{lines:[[{x:0,y:1},part.samples.at(-1)!]]}]) {
+    {part:{...part,length:25}},{lines:[{centre:true,points:[{x:0,y:1},part.samples.at(-1)!]}]},
+    {lines:[{centre:false,points}]},{paving:{surface:"dark" as const}},{own:{surface:"concrete" as const}}]) {
     expect(samePlanSection(drawn,{...raised,...tweak})).toBe(false);
   }
   for (const key of ["gap","tooTight","bridge","tunnel"] as const) {

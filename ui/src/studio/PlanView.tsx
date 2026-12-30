@@ -1,12 +1,15 @@
-import {memo, useEffect, useEffectEvent, useMemo, useRef, useState} from "react";
+import {memo, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties} from "react";
 import {ErrorBoundary} from "../components/ErrorBoundary";
 import {StudioPreview,type LandHeight} from "./StudioPreview";
-import {curveAt, point, sectionAt, type Vec} from "./curves";
+import {curveAt, minus, mul, plus, point, right, sectionAt, unit, type Vec} from "./curves";
+import {css} from "./BaseGround";
 import {fitCamera, planCoords as coords, repairCamera, samePlanSection, tickStep, toWorld, zoomAt, type PlanSection, type Size} from "./drawing";
 import {EdgeBands, EdgeGrips} from "./EdgeBands";
 import {HeightBands, HeightLabels} from "./PlanHeights";
 import {BankMark, Handles, Points, Sketch, StartMarks, type Placing} from "./PlanMarks";
-import {seams} from "./lanes";
+import {seams,type LaneLine} from "./lanes";
+import {linesOf, MARKING, roadColour, type RoadLines} from "./roadLook";
+import {sectionLook} from "./roadSections";
 import {ObjectRing, ObjectWheel, SelectFrame} from "./objects/ObjectMarks";
 import {BrushMarks, BrushRing, PaintedAreas} from "./brush/BrushMarks";
 import {Icon} from "./StudioIcons";
@@ -19,7 +22,36 @@ import styles from "./PlanView.module.css";
 
 const place = (p: Vec, zoom: number) => "translate("+p.x+" "+p.y+") scale("+1/zoom+")";
 
-const RoadSection = memo(function RoadSection({part, strip, index, active, zoom, width, lines}: PlanSection) {
+const dash = ([on,period]: readonly [number,number]) => on+" "+(period-on);
+/** One side of a double line, displaced along the normal of the lane divider. Pure. */
+function parallel(points:Vec[], offset:number) {
+  return points.map((p,j)=>{
+    const along=minus(points[j+1] ?? p,points[j-1] ?? p);
+    return coords(plus(p,mul(right(unit(along)),offset)));
+  }).join(" ");
+}
+
+/** Keep the gap between a pair of lines visible even at one pixel per stroke. */
+function RoadInk({paint, lanes, rows, zoom}: {paint:RoadLines; lanes:LaneLine[]; rows:PlanSection["strip"]["rows"]; zoom:number}) {
+  const {edge,edgeColour,centre,centreColour}=paint;
+  const inset=Math.max(MARKING.edge,1.5/zoom), shift=Math.max(MARKING.double,1/zoom);
+  const inside = (side:"left"|"right") => rows.map(row=>{
+    const opposite=row[side==="left" ? "right" : "left"];
+    return coords(plus(row[side],mul(unit(minus(opposite,row[side])),inset)));
+  }).join(" ");
+  return <g data-testid="studio-road-ink" fill="none" strokeWidth={Math.max(MARKING.width,1/zoom)}>
+    {edge!=="none" && (["left","right"] as const).map(side=>
+      <polyline key={side} data-mark="edge" stroke={edgeColour} strokeDasharray={edge==="dashed" ? dash(MARKING.dash.edge) : undefined}
+        points={inside(side)}/>)}
+    {centre!=="none" && lanes.map(({points,centre:divider},i)=>divider && centre==="double" ?
+      [-shift,shift].map(off=><polyline key={i+"_"+off} data-mark="double" stroke={centreColour} points={parallel(points,off)}/>) :
+      <polyline key={i} data-mark={divider ? centre : "lane"} stroke={divider ? centreColour : edgeColour}
+        strokeDasharray={!divider ? dash(MARKING.dash.lane) : centre==="dashed" ? dash(MARKING.dash.centre) : undefined}
+        points={points.map(coords).join(" ")}/>)}
+  </g>;
+}
+
+const RoadSection = memo(function RoadSection({part, strip, index, active, zoom, width, lines, paving, own}: PlanSection) {
   const centre = part.samples.map(coords).join(" ");
   const target = <polyline data-testid={strip.gap ? "studio-gap" : "studio-section"} data-section={index} points={centre} className={styles.target}
     strokeWidth={Math.max(20/zoom,width)}/>;
@@ -31,14 +63,17 @@ const RoadSection = memo(function RoadSection({part, strip, index, active, zoom,
   const edge = strip.rows.map(row => coords(row.right)).reverse().join(" ");
   const heading = curveAt(part,.5).direction;
   const angle = Math.atan2(heading.y,heading.x)*180/Math.PI;
+  const look = own || paving?.surface || paving?.lines || paving?.colour ? sectionLook(paving,own) : undefined;
+  const fill = look && (look.surface || look.colour) ? css(roadColour(look)) : undefined;
   return <g className={styles.part} data-active={active || undefined} data-buried={strip.tunnel || undefined}>
     {strip.bridge && <path data-testid="studio-bridge" d={"M"+left+"M"+edge} className={styles.deck} vectorEffect="non-scaling-stroke"/>}
     {strip.tunnel && <path data-testid="studio-tunnel" d={"M"+left+"M"+edge} className={styles.bore} vectorEffect="non-scaling-stroke"/>}
-    <polygon points={left+" "+edge} data-section={index} className={styles.asphalt}/>
+    <polygon points={left+" "+edge} data-section={index} className={styles.asphalt} style={fill ? {"--paving-color":fill} as CSSProperties : undefined}/>
     <path d={"M"+left+"M"+edge} className={styles.edges} vectorEffect="non-scaling-stroke"/>
+    {look ? width*zoom>=6 && <RoadInk paint={linesOf(look)} rows={strip.rows} zoom={zoom} lanes={lines ?? [{points:part.samples,centre:true}]}/> :
+      (lines?.map(line=>line.points.map(coords).join(" ")) ?? [centre]).map((points,k)=><polyline key={k} points={points} data-testid={lines && "studio-lane-line"} className={styles.centre} vectorEffect="non-scaling-stroke"/>)}
     {warningEdges(strip).map(([a,b],k)=><polygon key={k} className={styles.warning} data-testid="studio-road-warning"
       points={a.concat(b.reverse()).map(coords).join(" ")} vectorEffect="non-scaling-stroke"/>)}
-    {(lines?.map(line=>line.map(coords).join(" ")) ?? [centre]).map((points,k)=><polyline key={k} points={points} data-testid={lines && "studio-lane-line"} className={styles.centre} vectorEffect="non-scaling-stroke"/>)}
     {part.length*zoom > 65 && <path transform={place(point(part,.5),zoom)+" rotate("+angle+")"}
       d="M-5 -4 5 0 -5 4 -3 0Z" className={styles.arrow}/>}
     {target}
@@ -85,6 +120,8 @@ function Canvas({model,size}: {model: Studio; size: Size}) {
 
   const {plan,road,surface,tool,section,location,heightScale,showHeights} = model;
   const lines = useMemo(()=>seams(surface),[surface]);
+  const painted=model.design && !(showHeights && heightScale);
+  const paving=painted && (!plan.fastDesign || plan.paving?.surface) ? plan.paving : undefined;
   const ruler = tickStep(95/zoom), spacing = ruler*zoom/5;
   const marker = location !== null && road.sections.length ? sectionAt(road,location).position : null;
   const marks: Placing = {place:p=>place(p,zoom),trail:points=>points.map(coords).join(" "),path:points=>points.map(coords).join(" "),pin:p=>place(p,zoom)};
@@ -112,10 +149,11 @@ function Canvas({model,size}: {model: Studio; size: Size}) {
         {!model.preview3D && showHeights && heightScale && <HeightBands surface={surface} range={heightScale}/>}
         {/* Layout shows the road alone. What Design adds beside it shows there. */}
         {model.design && <PaintedAreas areas={surface.paint}/>}
-        <EdgeBands strips={model.strips} dressed={model.design}/>
+        <EdgeBands strips={model.strips} dressed={model.design} barriers={model.barriers}/>
         {/* A tunnel lies under the other road and a bridge over it. */}
         {[-1,0,1].flatMap(level => road.sections.map((part,i) => Number(surface.parts[i].bridge)-Number(surface.parts[i].tunnel)===level &&
-          <RoadSection key={plan.nodes[i].id} part={part} strip={model.drawing.parts[i]} index={i} active={i===section} zoom={zoom} width={plan.width} lines={lines?.[i]}/>))}
+          <RoadSection key={plan.nodes[i].id} part={part} strip={model.drawing.parts[i]} index={i} active={i===section} zoom={zoom} width={plan.width}
+            lines={lines?.[i]} paving={paving} own={painted ? plan.nodes[i].paving : undefined}/>))}
         {!model.design && gripping(tool) && <EdgeGrips strips={model.strips} width={12/zoom}/>}
         {gestures.ink && <Sketch plan={gestures.ink.plan ?? plan} ink={gestures.ink} smoothing={model.smoothing} view={marks}/>}
         {!model.design && model.start && <StartMarks shape={model.start} pen={model.pen} lane={model.lane} view={marks} named={!model.closed}/>}
@@ -123,7 +161,7 @@ function Canvas({model,size}: {model: Studio; size: Size}) {
         <Points model={model} view={marks}/>
         {!model.design && <BankMark model={model} view={marks}/>}
         {gestures.ring && <BrushRing {...gestures.ring} trail={points=>points.map(coords).join(" ")}/>}
-        {model.design && <BrushMarks surface={surface} brush={model.brush} ghost={gestures.ghost}
+        {model.design && <BrushMarks surface={surface} brush={model.brush} ghost={gestures.ghost} railPoints={model.railPoints} fittedRails={model.fittedRails}
           trail={points=>points.map(coords).join(" ")} pin={p=>place(p,zoom)}/>}
         <ObjectRing marks={gestures.marks} trail={points=>points.map(coords).join(" ")}/>
         {marker && <circle data-testid="studio-location" transform={place(marker,zoom)} className={styles.cursor} r={5}/>}

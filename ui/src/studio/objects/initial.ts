@@ -6,6 +6,11 @@ import type {TerrainSites} from "../terrain";
 import {POSE_SIZE,readScenery,scenePlacement,type SceneResource} from "./sceneryResource";
 import {newAsphalt,occupied} from "./clearance";
 import {fitPlacement} from "./conform";
+import {importedEdges,roadsideEdits,type ImportedEdges} from "./roadside";
+import {buildingWalls,roomAt} from "./room";
+import type {RoadGuide} from "../road";
+import type {GroundPoint} from "../terrainField";
+import type {WalkPaint} from "../verges";
 
 interface Distribution {
   id:string;
@@ -13,10 +18,49 @@ interface Distribution {
   items:Placement[];
   gates:number[];
   cut?:{limit:Footprint;items:Placement[]};
+  edges?:{points:GroundPoint[];found:ImportedEdges};
+  walls?:ReturnType<typeof buildingWalls>;
+  paving?:WalkPaint;
 }
 const distributions=new WeakMap<Kit,Distribution>();
 
 export const initialRoad=(kit:Kit)=>distributions.get(kit)?.source.road;
+
+/** The original finishes live in the scene even if the last visible slab was replaced. */
+export function initialPaving(kit:Kit) {
+  const saved=distributions.get(kit);
+  if (!saved || saved.paving) return saved?.paving;
+  const {refs,models}=saved.source, paving:WalkPaint={};
+  for (const {role,key} of refs) {
+    if (role!=="walk") continue;
+    for (const {material} of models[key]?.ready ?? []) {
+      const {name,texture}=material;
+      if ((name==="sidewalk" || name==="kerbstone") && texture && kit.sheets[texture]) paving[name]=material;
+    }
+    if (paving.sidewalk && paving.kerbstone) break;
+  }
+  return saved.paving=paving;
+}
+
+/** One measurement per road, shared between shoulder limits, section switches and model fitting. */
+export function initialEdges(kit:Kit,points:GroundPoint[]) {
+  const saved=distributions.get(kit);
+  if (!saved) return;
+  if (saved.edges?.points!==points) saved.edges={points,found:importedEdges(points,saved.source,saved.items)};
+  return saved.edges.found;
+}
+
+/** Only an edit that adds ground needs the original buildings before the terrain is cut. */
+export const needsRoom=(surface:RoadGuide)=>surface.parts.some(({edges})=>edges &&
+  [edges.left,edges.right].some(e=>e && (e.shoulder || e.shoulderSurface || e.sidewalk || e.barrier)));
+
+/** Keep the same clearance to the original houses in the terrain worker and in the export. */
+export function initialRoom(kit:Kit,surface:RoadGuide,design?:FastDesign) {
+  const saved=distributions.get(kit);
+  if (!saved || design || !needsRoom(surface)) return;
+  const walls=saved.walls ??= buildingWalls(saved.source,saved.items);
+  return (points:GroundPoint[])=>roomAt(initialEdges(kit,points)!,walls);
+}
 
 /** Load the project's models once per worker. Moved objects keep using them under another design. */
 export async function attachScene(kit:Kit,id?:string,read=readScenery) {
@@ -76,10 +120,14 @@ export function initialScenery(kit:Kit,id:string|undefined,design:FastDesign|und
   if (!saved || saved.id!==id) throw new Error("The Blueprint's scenery is missing.");
   const {road,poses,keys,refs}=saved.source;
   const base=clipped(saved,kit,sites?.limit),blocked=sites && newAsphalt(sites,road);
-  let items=change || blocked ? base.map((p,i)=>{
+  const edits=sites && roadsideEdits(sites,()=>initialEdges(kit,sites.points)!);
+  let items=change || blocked || edits ? base.map((p,i)=>{
     if (p.hidden) return p;
     const model=p.fitted ?? kit.models[p.key];
-    if (model?.conform) return fitPlacement(model,p,i,change,undefined,blocked);
+    if (model?.conform) {
+      const edge=edits?.(i,model,p);
+      return fitPlacement(model,p,i,change,edge && sites?.limit,blocked,edge);
+    }
     const item=change ? lifted(p,change) : p;
     if (!blocked || refs[keys[i]].role || !model) return item;
     const k=POSE_SIZE*i;

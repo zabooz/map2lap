@@ -10,7 +10,8 @@ import {clearances} from "./terrainClearance";
 import type {TerrainPart} from "./terrainStart";
 import type {HeightMap} from "./measured/map";
 import type {RoadGuide} from "./road";
-import {roadTile,type RoadLook} from "./roadLook";
+import {roadTile} from "./roadLook";
+import {sectionScans,type RoadAppearance,type SectionScans} from "./roadSections";
 import type {MostLanes} from "./layout";
 import {heightChange, placedDesign, previewCapacity, sceneryPreview, type Ground, type HeightChange, type Placement} from "./scenery";
 import {layerBatches,previewLayers,type SceneryPacket} from "./sceneryBatches";
@@ -22,6 +23,7 @@ import {prepareBrush} from "./sculpt/painter";
 import {netHeights,type NetGrid} from "./landNet";
 import {pitSurface, shapeTerrain, terrainSites, type TerrainSites} from "./terrain";
 import {landSkin,panorama} from "./terrainPalette";
+import {railPanels} from "./brush/railPanels";
 import type {RoadTile,TerrainSkin} from "./terrainSkin";
 import {workerKit,type StudioPacks} from "./workerKit";
 import {plantOf} from "./export/trees";
@@ -29,7 +31,8 @@ import type {OwnObjects} from "../editor/scene/studioObjects";
 import {admit,guestKey,type Guest} from "./objects/glbModel";
 import {clearOf,isBuilding,LANDSCAPE,modelKey,sitesOf,type Gone,type Site} from "./objects/generated";
 import {fittedKit} from "./objects/conform";
-import {attachScene,initialRoad,initialScenery} from "./objects/initial";
+import {attachScene,initialEdges,initialPaving,initialRoad,initialRoom,initialScenery,needsRoom} from "./objects/initial";
+import {sectionEdges,type RoadReport} from "./edgeState";
 import {attachPictures,coverPhotos,pavementDetails,type Photo} from "./ground/pictures";
 import {pavedLand,type GroundPaving} from "./ground/paving";
 import {pavingAtlas} from "./ground/pavingMask";
@@ -49,7 +52,7 @@ export interface NetJob {grid:NetGrid; turn:number}
 export interface CancelTerrain {cancelTerrain:number}
 /** surface and sculpt: only together, when one of them changed.
  * net: the points whose heights the page wants ahead of everything else. */
-export interface TerrainJob {ticket:number; net?:NetJob; surface?:RoadGuide; settings:TerrainOptions; memoryGb:number; design?:FastDesign; sculpt?:Relief; paving?:RoadLook; lanes?:MostLanes;
+export interface TerrainJob {ticket:number; net?:NetJob; surface?:RoadGuide; settings:TerrainOptions; memoryGb:number; design?:FastDesign; sculpt?:Relief; paving?:RoadAppearance; lanes?:MostLanes;
   /** The page still has the last mesh. These vertices already moved under the mouse. */
   stroke?:Uint32Array;
   /** Omit an unchanged base, use null when removing one. */
@@ -69,17 +72,18 @@ export interface Wild extends Pickable {turn:number; models:string[]; layers:(De
 export type Sown = ReturnType<typeof previewLayers> & {sources:{layer?:DesignLayer;lights:number[][]}[]; wild:Wild};
 type Landscape=(TerrainMesh & ReturnType<typeof previewGround>) | (NonNullable<ReturnType<typeof groundPatch>> & {rim:Uint32Array;verges?:Shell[]});
 export type TerrainResult = Landscape & Sown & {
+  report?:RoadReport;
   /** Omit an unchanged surface outline. Null removes it when returning to photos. */
   sideRoads?:{mask:PavingUpload;scan:GroundScan}|null;
   photos?:(Photo|null)[];
   levels?:Record<string,PictureLevel>;
-  models:ModelBank; shapes:Record<string,Shape>; reset:boolean; skin?:TerrainSkin; road?:RoadTile; sky?:string; scans:Scans;
+  models:ModelBank; shapes:Record<string,Shape>; reset:boolean; skin?:TerrainSkin; road?:RoadTile; roadSections?:SectionScans; sky?:string; scans:Scans;
   shells?:Shell[]; lane?:ReturnType<typeof pitSurface>; streets?:TerrainSites["streets"]};
 
 let sites:TerrainSites | undefined;
 let base:HeightMap | undefined;
 let sentPaving:HeightMap["paving"];
-let cached:{key:string;mesh:Ground;photoBounds?:TerrainResult["photoBounds"];asphalt?:GroundPaving;change?:HeightChange;preview:ReturnType<typeof sceneryPreview>}|undefined;
+let cached:{key:string;mesh:Ground;rails:ReturnType<typeof railPanels>;photoBounds?:TerrainResult["photoBounds"];asphalt?:GroundPaving;change?:HeightChange;preview:ReturnType<typeof sceneryPreview>}|undefined;
 /** Ordinary shapes are immutable. Fitted ones belong to one placement in the current
  * drawing. Send their bounds each time, and their mesh only when its geometry changed. */
 function modelCache() {
@@ -170,7 +174,9 @@ function sow(again:boolean):Sown|null {
   const keyOf=(i:number)=>items[all[i].from].key;
   const names=[...new Set(there.map(keyOf))], place=new Map(names.map((n,i)=>[n,i]));
   Object.assign(planted!,{shown:open,feet:there.map(i=>items[all[i].from]),built:open.filter(p=>isBuilding(kit.models,p.key))});
-  const {packet,shadows,layers}=previewLayers(open,kit.models,sites!.bounds), sources:Sown["sources"]=[];
+  // Drawn rails are edited as strokes, never as individual generated objects.
+  const rails=cached!.rails.items,visible=rails.length ? open.concat(rails) : open;
+  const {packet,shadows,layers}=previewLayers(visible,kit.models,sites!.bounds), sources:Sown["sources"]=[];
   if (fixedLights.length) sources.push({layer:"tunnels",lights:fixedLights});
   // Lamps in a tunnel of the layout belong to the road, whatever layers the design shows.
   const lamps=reflectionLights(cached!.mesh.verges.filter(v=>v.reflections));
@@ -269,10 +275,13 @@ async function generate({ticket,net,surface,settings,memoryGb,design,sculpt,pavi
   if (ticket<=cancelled) { self.postMessage({skipped:true}); return; }
   // Start the large local read while cutting the terrain. A point may move during that first cut.
   // Keep the measurements, their tile cache and the pictures, but don't build or send a superseded scene.
+  const scenery=attachScene(kit,resources?.scenery);
+  const fit=surface && !design && resources?.scenery && needsRoom(surface);
   const [cut]=await Promise.all([
-    Promise.resolve().then(()=>surface ? terrainSites(surface,settings.width,design,sculpt,base,!("enabled" in settings) && !!settings.widthEdited) : sites!),
+    (fit ? scenery : Promise.resolve()).then(()=>surface ? terrainSites(surface,settings.width,design,sculpt,base,
+      !("enabled" in settings) && !!settings.widthEdited,fit ? initialRoom(kit,surface) : undefined) : sites!),
     !design && attachPictures(kit,resources?.ground),
-    attachScene(kit,resources?.scenery),
+    scenery,
   ]);
   await attachRoad(kit,resources?.road,design,paving);
   // With warm pictures there was no event loop turn to receive an edit during the cut.
@@ -291,7 +300,7 @@ async function generate({ticket,net,surface,settings,memoryGb,design,sculpt,pavi
   const shells=surface ? fitted(facilities,sections) : undefined;
   const lane=pitSurface(sites!);
   const pictures=coverPhotos(kit,resources?.ground,settings,!!design);
-  const road=roadTile(kit,design,paving,lanes);
+  const road=roadTile(kit,design,paving,lanes),roadSections=sectionScans(kit,road,design,paving,lanes);
   const skin=pictures ? undefined : landSkin(ground,design,settings);
   const scan=kit.surfaces?.asphalt;
   const outline=!pictures && sites!.measured && scan ? base?.paving : undefined;
@@ -304,14 +313,14 @@ async function generate({ticket,net,surface,settings,memoryGb,design,sculpt,pavi
   let changed=false;
   let local:ReturnType<typeof groundPatch>;
   if (surface || cached?.key!==key) {
-    const raw=shapeTerrain(sites!,settings,skin);
+    const raw=shapeTerrain(sites!,settings,skin,initialPaving(kit));
     const {mesh,asphalt}=pavedLand(raw,pictures || outline ? undefined : scan);
     if (stroke && !reset && cached?.key===key && cached.asphalt?.end===asphalt?.end) {
       local=groundPatch(cached.mesh,mesh,stroke,asphalt ? [asphalt.photo] : pictures?.tiles,asphalt ? Uint32Array.of(asphalt.end) : mesh.tileEnds,cached.photoBounds);
     }
     if (mesh.sculpted) mesh.sculpted=local ? {...mesh.sculpted,bounds:cached!.mesh.sculpted!.bounds}
       : prepareBrush(mesh.sculpted,mesh.positions,mesh.triangles);
-    cached={mesh,asphalt,key,change:design ? undefined : heightChange(sites!,mesh),preview:sceneryPreview(sites!,mesh,bank,kit.cutouts)};
+    cached={mesh,asphalt,key,rails:railPanels(sites!,mesh,bank),change:design ? undefined : heightChange(sites!,mesh),preview:sceneryPreview(sites!,mesh,bank,kit.cutouts)};
     if (placer?.mesh!==mesh) placer=undefined;
     if (sower?.mesh!==mesh) sower=undefined;
     changed=true;
@@ -334,6 +343,8 @@ async function generate({ticket,net,surface,settings,memoryGb,design,sculpt,pavi
     if (parts.length) verges.push({name:"Pavement detail",parts,collision:false,paintable:true});
   }
   const items=initialScenery(kit,resources?.scenery,design,placed ? cached.preview({...placed,hidden:undefined},previewCapacity(memoryGb,sites!,mesh,skin,road)) : [],change,sites);
+  const room=fit && sites.verges?.rows.some(r=>Number.isFinite(r.room)) ? Float32Array.from(sites.verges.rows,r=>r.room) : undefined;
+  const report=surface && {room,designLines:design && kit.roads?.[design.world]?.bare?.lines,rails:cached.rails.fits,barriers:cached.rails.sections,edges:sectionEdges(surface,sites,!design && resources?.scenery ? initialEdges(kit,sites.points) : undefined)};
   if (shells) fixedLights=reflectionLights(shells,course);
   if (planted?.items!==items) {
     const all=sitesOf(items);
@@ -362,6 +373,7 @@ async function generate({ticket,net,surface,settings,memoryGb,design,sculpt,pavi
   }
   request(road?.texture);
   request(road?.normal);
+  for (const tile of roadSections?.tiles ?? []) { request(tile.texture); request(tile.normal); }
   for (const paint of road?.pictures ?? []) { request(paint.texture); request(paint.normalMap); }
   const photos=asphalt ? [asphalt.photo] : pictures?.tiles;
   for (const photo of photos ?? []) request(photo?.texture);
@@ -437,7 +449,7 @@ async function generate({ticket,net,surface,settings,memoryGb,design,sculpt,pavi
     } else sideRoads=null;
   }
   const viewMesh="positions" in viewData ? carryGround(viewData,transfer) : viewData;
-  self.postMessage({...viewMesh,photos,tileEnds,sideRoads,streets,verges,...sown,models,shapes,reset,skin,road,sky,lane,scans,levels,shells} satisfies TerrainResult,{transfer});
+  self.postMessage({...viewMesh,photos,tileEnds,sideRoads,streets,verges,report,...sown,models,shapes,reset,skin,road,roadSections,sky,lane,scans,levels,shells} satisfies TerrainResult,{transfer});
   sentPaving=outline;
   if (changed) await placeOwn();
 }

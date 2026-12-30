@@ -10,8 +10,8 @@ export const AutoNumbers = createContext<Studio | null>(null);
 export const SliderSession = createContext(0);
 
 /** Leave typing to the native field. A pause keeps its focus, Enter and blur finish the edit. */
-export function NumberBox({label, value, min, max, step = .1, suffix, set}: {
-  label:string; value:number|null; min:number; max:number; step?:number; suffix:string; set:(v:number)=>void;
+export function NumberBox({label, value, min, max, step = .1, suffix, empty = "Mixed", set}: {
+  label:string; value:number|null; min:number; max:number; step?:number; suffix:string; empty?:string; set:(v:number)=>void;
 }) {
   const shown = value===null ? null : Number(value.toFixed(suffix === "×" ? 3 : 2));
   const text = shown===null ? "" : String(shown);
@@ -35,7 +35,7 @@ export function NumberBox({label, value, min, max, step = .1, suffix, set}: {
     if (changed && Number.isFinite(v) && v !== shown) set(v);
   };
   return <span className={styles.number}>
-    <input ref={box} type="number" step={step} min={min} max={max} aria-label={label} defaultValue={text} placeholder={shown===null ? "Mixed" : undefined}
+    <input ref={box} type="number" step={step} min={min} max={max} aria-label={label} defaultValue={text} placeholder={shown===null ? empty : undefined}
       onInput={e => {
         clearTimeout(timer.current);
         dirty.current = true;

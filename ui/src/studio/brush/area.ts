@@ -28,18 +28,26 @@ function roads(guide: Guide) {
   return edges.length ? edgeField(edges) : () => ({d: Infinity, h: 0});
 }
 
+/** Width of the shoulder by section while drawing, by row once it has been fitted to the land. */
+export interface EdgeGuide {parts: Ribbon["parts"]; lap: number; shoulder: (section: number, row: number) => number}
+
 /** The side of the road from which a stroke counts its width, with the distance along the road at every point and the direction outward. */
-function edgeLine({parts, plan, road}: Guide, side: Side, low: number, high: number) {
+export function edgeLine({parts, lap, shoulder}: EdgeGuide, side: Side, low: number, high: number) {
   const line: (Vec & {s: number; u: number; v: number})[] = [], built: [number, number][] = [];
-  for (const turn of plan.closed ? [-road.length, 0, road.length] : [0]) parts.forEach(({rows, gap, bridge, tunnel}, i) => {
-    const first = rows[0].s+turn, last = rows.at(-1)!.s+turn, shoulder = plan.nodes[i].edges?.[side]?.shoulder ?? 0;
+  let base = 0;
+  for (const turn of lap ? [-lap, 0, lap] : [0]) parts.forEach(({rows, gap, bridge, tunnel}, i) => {
+    if (!i) base = 0;
+    const start = base;
+    base += rows.length-1;
+    const first = rows[0].s+turn, last = rows.at(-1)!.s+turn;
     if (last < low || first > high) return;
     if (gap || bridge || tunnel) built.push([first, last]);
     rows.forEach((r, j) => {
       const s = r.s+turn, near = Math.max(0, j-1), after = Math.min(rows.length-1, j+1);
       if (rows[after].s+turn < low || rows[near].s+turn > high || line.length && s <= line.at(-1)!.s+1e-6) return;
       const p = r[side], half = Math.hypot(p.x-r.x, p.y-r.y), u = (p.x-r.x)/half, v = (p.y-r.y)/half;
-      line.push({x: p.x+u*shoulder, y: p.y+v*shoulder, u, v, s});
+      const by = shoulder(i, start+j);
+      line.push({x: p.x+u*by, y: p.y+v*by, u, v, s});
     });
   });
   return {line, built};
@@ -58,7 +66,9 @@ export function outward(line: ReturnType<typeof edgeLine>["line"], s: number, by
  * the ends are square and the inside of a bend fills up. It stops at another road. Pure. */
 export function alongShape(guide: Guide, look: {layer: LayerId; fill: string; width: number; ease?: true; drape?: true}, {side, from, to}: Stretch,
                            near: ReturnType<typeof roads>): Shape | null {
-  const {width, ease} = look, {line, built} = edgeLine(guide, side, from-2*width-10, to+2*width+10);
+  const {width, ease} = look, {plan, road, parts} = guide;
+  const {line, built} = edgeLine({parts, lap: plan.closed ? road.length : 0, shoulder: i => plan.nodes[i].edges?.[side]?.shoulder ?? 0},
+    side, from-2*width-10, to+2*width+10);
   if (line.length < 2) return null;
   const points = line.map(p => ({x: p.x, z: p.y, h: p.s}));
   const field = edgeField(points.slice(1).map((b, i) => side === "left" ? link(points[i], b) : link(b, points[i])));
@@ -95,6 +105,7 @@ export function freeShape(look: {layer: LayerId; fill: string; width: number; er
 export function shapesOf(guide: Guide, strokes: Stroke[]): (Shape | null)[] {
   const near = roads(guide);
   return strokes.map(stroke => {
+    if (stroke.layer === "guardrail") return null;
     if (stroke.kind === "free") {
       const path = pathOf(guide.plan, guide.road, stroke);
       return path.length ? freeShape(stroke, path) : null;

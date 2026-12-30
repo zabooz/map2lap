@@ -105,7 +105,7 @@ function posts(scene:Landscape,put:(p:Placement)=>void,standWidth:number) {
 
 /** An instanced panel joins two posts in 3D. Share its end points with the
  * continuous AC envelope. Bank and vertical taper are separate from length. Pure. */
-function panel(key:string,a:Foot,b:Foot,side:number,length:number,origin:number):Placement {
+export function panel(key:string,a:Foot,b:Foot,side:number,length:number,origin:number):Placement {
   const sign=side ? 1 : -1;
   const axis=[b.x-a.x,b.h-a.h,b.z-a.z].map(v=>sign*v/length);
   const up=a.up.map((v,i)=>(v*a.rise+b.up[i]*b.rise)*.5);
@@ -209,7 +209,7 @@ function rails(scene:Landscape,side:number,put:(p:Placement,fixed?:boolean)=>voi
     function post(s:number):Foot|undefined {
       if (!access && occupied(course,s,side,w*.55)) return;
       const f=roadAt(guide,s),own=edgeAt(s);
-      if (!access && (own?.barrier===false || rowAt(s).bridge || rowAt(s).tunnel || open(s) || street(rowAt(s)))) return;
+      if (!access && (own?.barrier===false || own?.barrierType || rowAt(s).bridge || rowAt(s).tunnel || open(s) || street(rowAt(s)))) return;
       // A manually entered barrier has its own wall on retained ground.
       if (!sites.sockets!.auto && own?.barrier!==undefined) return;
       // Without strips the rail stands right beside the road.

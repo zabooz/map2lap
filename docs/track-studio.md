@@ -172,17 +172,18 @@ The Studio starts in 3D. `StudioViewBar.tsx` above the view groups 3D or 2D, **F
 night preview. Fit view only moves the camera. The loaded scene stays. Whatever has nothing to show in the current view is greyed out. The chosen view is a browser preference.
 **Vegetation** in the view bar hides plants and their shadows from the preview and skips them when selecting or erasing.
 It works across tabs and leaves the Blueprint, the Fast Design vegetation layer and exports unchanged.
-The right panel belongs to the selection. In Layout `SelectionPanel.tsx` shows its values and the fields that change them: **Road**, **Structure**,
-**Shape** and **Shoulder**, each at the same place for a section, a point and no selection. Without a selection the values at the top, lanes, lane width
-and shoulder apply to the whole track. A shoulder edit changes only the chosen field and sides of every existing section in one undo step.
+The right panel belongs to the selection. In Layout `SelectionPanel.tsx` shows **Road**, **Structure**, **Shape**, **Shoulder** and **Sidewalk**
+in the same places for a section, a point and no selection. Without a selection, lanes, lane width, shoulder and sidewalk apply to the whole track.
+Each edit changes the chosen field and sides of all eligible sections in one undo step.
 Different widths show as **Mixed**, different surfaces leave all surface buttons unselected.
-In Design the left panel holds the tools, **Shape terrain**, **Ground textures**, [Objects](#objects) and **Runoff**, and the right one sets (`DesignPanel` in `StudioInfoPanel.tsx`): **Terrain**, **Relief**, **Start & pit**, **Road**, and
-**Kerb & barrier** of the section clicked there. Values to read are in Layout and Fast Design.
+In Design the left panel holds **Shape terrain**, **Ground textures**, [Objects](#objects), **Runoff**, **Kerbs** and [Barriers](#barriers).
+The right panel (`DesignPanel` in `StudioInfoPanel.tsx`) sets **Terrain**, **Relief**, **Start & pit** and **Road**. The Road heading
+shows whether the controls set the track defaults or the selected section.
 Below the view, Layout has **Elevation** and **Problems**. Fast Design has the elevation graph.
 Design has the tabs **Transform**, **Brush** and **Elevation**. Tabs and tools follow each other.
 Transform and Brush take up the tool, Brush the one held last, and a tool taken up brings its tab (`DesignTabs`, `inUse`). Graph and values lie in one grid cell and share height and
 folding, so the view above never changes its size with a tab. Whichever is out of sight keeps its state. **Steepest** above the elevation graph selects the steepest place.
-All five brushes share it (`BrushSettings.tsx`): Shape terrain, Runoff, Ground textures, Groups and Delete. Each keeps its own values, and what a brush does not have
+Shape terrain, Runoff, Ground textures, Groups and Delete share the fields in `BrushSettings.tsx`. Each keeps its own values, and what a brush does not have
 is off. Beside the values are the textures, their mix and the colour of Ground textures (`ground/GroundLook.tsx`), off for the other brushes. With no brush in the hand
 it is the tab **Transform** and has **Turn**, **Raise** and **Size** instead. A drag of a slider there counts from the saved layout, so several objects
 keep their differences and it is one undo step. The block opens by itself when a tool is taken up. Brush size is the diameter, up to 100 m. Groups and Delete keep a radius.
@@ -347,11 +348,16 @@ that is there, a click puts the line at that place.
 
 ## Road edges
 
-A section can hold `edges` for its left and right side: a shoulder directly beside the road and the runoff behind it, each with a
-surface and a width, a kerb and a barrier. `edges.ts` owns these values. A missing one is automatic: a design with generated terrain supplies its own, any other track has none.
-**Roadside** in Fast Design sets them for the whole road (`dress.ts`): **Shoulders** and **Runoff** on or off with a width, the surface of the runoff, **Kerbs**, **Barriers** with
+A section can hold `edges` on either side for a shoulder, runoff, kerb, barrier and sidewalk. `edges.ts` owns these values.
+**On** and **Off** store a section override. **Reset** deletes it and restores the original street or the design's choice.
+A missing `sidewalk` keeps the original, zero switches it off and a positive value sets the clear width in metres beyond the barrier.
+The default entered width is 2 m. Gaps and tunnels are skipped when setting sidewalks for the whole track.
+The optional `sidewalkStyle` chooses concrete, paving slabs, cobbles or stone. On an imported Map2Lap road
+`initialPaving` in `objects/initial.ts` retains the sidewalk and kerbstone materials even when every original slab has been replaced.
+Concrete uses those materials when available. `verges.ts` assigns the chosen finish to the same pavement geometry in the preview and export.
+**Roadside** in Fast Design (`dress.ts`) sets **Shoulders** and **Runoff** on or off with a width, the surface of the runoff, **Kerbs**, **Barriers** with
 a type, and **Sidewalk** in Favelas and Morocco. What a section has of its own comes first, then these values (`fastDesign.edges`), then the design.
-**Shoulder** in Layout and **Kerb & barrier** in Design each choose Left, Right or Both on their own. The outer line of the shoulder can be pulled
+**Shoulder** and **Sidewalk** in Layout and **Kerbs** and **Barriers** in Design each choose Left, Right or Both on their own. The outer line of the shoulder can be pulled
 in Layout (`EdgeGrips`). Runoff has one tool, the **Runoff** brush. `width` and `surface` of a section come from older layouts. They hold until they are painted over or erased.
 The layout tools carry the values with their stretch of road, and Reverse swaps the sides.
 
@@ -359,8 +365,9 @@ The layout tools carry the values with their stretch of road, and Reverse swaps 
   to the road: it has its width on the whole of its section and runs out at 1:3 beside the neighbours. Between two entered ones the wider
   holds. For the runoff and everything automatic the narrower strip applies at a joint, so a wider one grows at 1:3 inside its own
   section. Terrain, plan and export all use these rows.
-- `roadEdges.ts` finds the road and pit outline for both the terrain and the plan. `EdgeBands.tsx` draws the plan bands (in Layout only the shoulder, that of a design looking and pulling like an entered one; painted runoff, kerbs, barriers and objects show in Design) and marks in
-  red where the entered width does not fit. That is not the taper, but a lack of room beside another leg or inside a bend.
+- `roadEdges.ts` finds the road and pit outline for both the terrain and the plan. `EdgeBands.tsx` draws the shoulders and entered
+  sidewalks in Layout. A red line marks a lack of room beside another leg, inside a bend or against an imported building.
+  `edgeState.ts` supplies section defaults and wall clearances from the terrain worker for the current road only.
 - The automatic shoulder is asphalt, 1.8 m wide in a design and none elsewhere. Choosing a surface for it lays one of 1.8 m. An entered surface starts behind the shoulder, or behind the kerb
   where that is wider. It uses the design's own ground where that suits the
   name, otherwise the Alpine scans. City and Space decks widen by the entered runoff.
@@ -372,10 +379,27 @@ The layout tools carry the values with their stretch of road, and Reverse swaps 
 - With guard rails in the design, a barrier is that rail at the outside. City and Morocco have a wall of their own, Favelas only at its lookouts. A section of Favelas that asks for a
   barrier gets a rail before the sidewalk. Tracks without a design get a plain concrete wall. Off removes the barrier on that side and leaves the sidewalk.
   A type chosen in Fast Design stands on the whole track and takes the place of these walls. All its models are in `barrierModel`, which takes the steel rail of Grand Prix for Favelas and Morocco.
-- The sidewalk has the 15 cm curb of Map2Lap's other roads and can be driven on: `1KERB_` for the curb and `1ROAD_` for the pavement. Song tracks keep their higher one.
+- A sidewalk has a 15 cm curb (`1KERB_`) and a level, driveable top (`1ROAD_`). Song tracks keep their higher curb.
 - Entered edges belong to the road. They ignore the **Roadside** switches of a design, and scenery keeps off them.
 - Files from before the switches were split have one named `edges`. `decode` in `project.ts` turns it into the four new ones.
 - Asphalt exports as `1ROAD_`, gravel, grass and kerbs under their own AC surfaces, the shoulder included, and concrete adds to `1WALL_studio`.
+
+## Barriers
+
+**Design → Barriers** offers a guard rail, a concrete wall, tyre stacks and a catch fence for all three placement modes.
+**Section** stores the model as `barrierType` on the chosen side. An explicit type replaces any automatic wall or rail on that side.
+The support for a rigid model extends through the last post so a continuing sidewalk can taper back in the next section.
+**Reset** clears the type and the switch together. An untyped On still uses the normal barrier of the design or a plain wall.
+
+The drawing modes store the same model keys as the `fill` of a `guardrail` stroke. **Follow road** anchors both ends to the road and measures
+the offset from the shoulder. Its minimum depends on the panel depth. **Freehand** takes a drag or a series of points. Enter or a double click finishes the line.
+The two views share the same gestures and handles. The Runoff eraser acts only on painted ground.
+
+- `brush/guardrails.ts` retains the full editable line, including on a lap across the start. A rail following a road
+  skips gaps, bridges and tunnels. `brush/railPanels.ts` fits posts to the finished land and checks each span against the
+  road and pit lane. The plan shows the resulting continuous runs. A line with no panels stays editable as a red dashed guide.
+- The terrain worker and `export/scene.ts` both use those panels, including their shared joints for the AC collision walls.
+  A drawn line belongs to the author. Changing the section barrier or hiding the Fast Design barrier layer leaves it alone.
 
 ## Painted ground
 
@@ -383,7 +407,7 @@ The layout tools carry the values with their stretch of road, and Reverse swaps 
 the entered width beside the stretch, so the inside of a tight bend fills up. Pieces of one surface that touch grow together, and a later
 stroke covers an earlier one.
 
-- `brush/` knows nothing of runoff. `layers.ts` lists what can be painted, with its surfaces and widths. A new kind of ground is a new layer
+- `brush/layers.ts` lists the stroke types with their surfaces and widths. A new kind of ground is a new layer
   there plus the code that builds something from its areas.
 - `strokes.ts` keeps what the author did, in order, as `strokes` in the project. An end of a stroke along the road is a node and a
   fraction of its section. A freehand point also stores its distance from the road, so everything moves with the road. A freehand stroke that reaches further than
@@ -664,8 +688,15 @@ The Terrain switch brings the landscape back. The plan projects the same landsca
   uploads large vertex and index arrays in pieces, preserving the original triangle order, material groups and
   CPU arrays for picking. The road guide stays visible while new pavement arrives. The net waits for the whole
   surface before opening. Later brush updates send only the changed ranges, including changes made during upload.
-- **Road** in the Design tab sets `plan.paving` (`roadLook.ts`): one of ten surfaces, a tint, and the lines. Without a choice a design paves the road with
-  its own picture, which has the lines in it and is stretched over the whole width. The author's surfaces come from `surface_kit` in
+- **Road** in Design sets one of ten surfaces, a tint and the lines. `plan.paving` holds the track defaults and the lane count.
+  `Knot.paving` on the outgoing section can override the surface with its tint, the lines, or both. Each Reset clears just that choice.
+  Cutting a section copies its finish to both halves. Reversing the route keeps the finish on the same piece of road.
+  `roadSections.ts` keeps appearance edits separate from the fitted road so that paint changes can reuse the land and objects.
+  `sectionScans` and `roadMarkings` serve both the preview and the export. An imported section keeps its road pictures
+  when only its lines change. A design uses its unmarked scan for custom lines. For neon roads
+  `songcassette.road(lines=False)` supplies the same enamel panels without the light strips. The new lines replace
+  those strips while the road keeps its lighting. Reset brings the design picture back.
+  The author's surfaces come from `surface_kit` in
   `tools/studio_scenery.py` without lines and lie in metres from the middle of the road (`RoadTile.across`; `uv1` in the preview). `lineStrips` lays the lines
   as strips of paint two centimetres above the deck, in the preview and in the export (`road_lines`). They keep their width and have no grip of their own.
   Measured surfaces retain the grip of each triangle even when the picture changes.
@@ -970,6 +1001,10 @@ all work independently of the installed source.
   wheel surfaces join along shared 3D edges, even across texture seams. A corner contact or a crossing
   at a different height keeps two pieces independent. If a collision surface has no identifiable owner,
   the tile keeps its group. Saved scenery packs retain their original placements and clearing indices.
+- `objects/roadside.ts` matches Map2Lap's `walk` and `guardrail` objects to the road by direction, distance, side and height.
+  A wider shoulder moves the original surfaces and their collision faces together. The shift fades into side streets.
+  A section override replaces or removes only the matching part of an original strip. `objects/room.ts` uses the saved
+  building collision walls to limit the available space. The building geometry and the saved scenery pack stay unchanged.
 - `objects/initial.ts` keeps the stable site numbers of this distribution for selection, clearings and Undo.
   Changes of height preserve the original planting depth. A narrower terrain or a moved road can hide an
   object without deleting it. A design supplies a new distribution. Objects the author has adopted or added

@@ -22,12 +22,16 @@ const BARE:readonly Pave[]=["setts","gravel","dirt"];
 /** The lines that show: those that the author chose, else what is usual on the surface. Pure. */
 export const linesOf=({surface="asphalt",lines}:RoadLook={}):RoadLines=>lines ?? (BARE.includes(surface) ? {...DEFAULT_LINES,edge:"none",centre:"none"} : DEFAULT_LINES);
 /** surface: without it a design paves the road and paints its lines, and without a design it is asphalt. colour: tints the surface. */
-export interface RoadLook {surface?:Pave; colour?:`#${string}`; lines?:RoadLines; lanes?:number}
+export interface SectionLook {surface?:Pave; colour?:`#${string}`; lines?:RoadLines}
+export interface RoadLook extends SectionLook {lanes?:number}
 
 /** Pure. */
-export const validLook=(look:RoadLook)=>!!look && typeof look==="object" && (look.surface===undefined || PAVES.includes(look.surface)) && (look.colour===undefined || validColour(look.colour)) &&
+export const validLook=(look:RoadLook)=>!!look && typeof look==="object" && !Array.isArray(look) && !("sections" in look) &&
+  (look.surface===undefined || PAVES.includes(look.surface)) && (look.colour===undefined || validColour(look.colour)) &&
   (look.lanes===undefined || typeof look.lanes==="number" && validLanes(look.lanes)) &&
   (look.lines===undefined || !!look.lines && EDGES.includes(look.lines.edge) && CENTRES.includes(look.lines.centre) && COLOURS.includes(look.lines.edgeColour) && COLOURS.includes(look.lines.centreColour));
+/** Only the track or its points carry lanes. A tint belongs to a chosen surface. Pure. */
+export const validSectionLook=(look:SectionLook)=>validLook(look) && !("lanes" in look) && (!look.colour || !!look.surface);
 /** Whether the surface and lines of the author show, not those of a design. Pure. */
 export const ownRoad=(design:FastDesign|undefined,look:RoadLook|undefined)=>!design || !!look?.surface;
 /** The colour of the road from afar. Pure. */
@@ -68,6 +72,7 @@ const LINE=.16,INSET=.18,APART=.14;
 const LIFT=.02;
 /** Metres painted and metres from one dash to the next. */
 const DASH={centre:[4,12],edge:[3,6],lane:[3,8]} as const;
+export const MARKING={width:LINE,edge:INSET+LINE/2,double:(APART+LINE)/2,dash:DASH};
 /** How far a line may leave the road between two of its points, and how long it may go on without one. Metres. */
 const SAG=.004,REACH=8;
 const paints={white:{name:"White line",colour:[.80,.80,.78,1]},yellow:{name:"Yellow line",colour:[.73,.35,.025,1]}};

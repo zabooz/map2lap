@@ -7,8 +7,9 @@
 .part { --edge: var(--map-route); --paint: #f0fff9; pointer-events: none; }
 .part[data-active] { --edge: var(--accent); --paint: var(--accent-ink); }
 .warning { fill: var(--error); fill-opacity: .85; stroke: var(--error); stroke-width: 2; pointer-events: none; }
-.asphalt { pointer-events: fill; cursor: grab; fill: color-mix(in srgb, #394a50 80%, var(--edge)); }
-.part[data-active] .asphalt { fill: var(--edge); }
+.asphalt { pointer-events: fill; cursor: grab; fill: var(--paving-color, color-mix(in srgb, #394a50 80%, var(--edge))); }
+.part[data-active] .asphalt { fill: color-mix(in srgb, var(--paving-color, var(--edge)) 55%, var(--edge)); }
+.part[data-active] .edges { stroke-width: 2.5; }
 .edges { stroke: var(--edge); stroke-width: 1.8; fill: none; }
 .deck { stroke: var(--text); stroke-width: 7; fill: none; opacity: .75; }
 .bore { stroke: var(--text); stroke-width: 7; stroke-dasharray: 9 6; fill: none; opacity: .75; }

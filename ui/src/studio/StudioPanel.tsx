@@ -21,6 +21,7 @@ import {roadBoundary} from "./terrainField";
 import {stands,worlds} from "../designCatalog";
 import {FINISH_ROAD} from "./objects/ObjectControls";
 import {BrushControls} from "./brush/BrushControls";
+import {KerbControls,BarrierControls} from "./BarrierControls";
 import {GroundControls} from "./ground/GroundControls";
 import {ObjectControls} from "./objects/ObjectControls";
 import {SculptControls} from "./sculpt/SculptControls";
@@ -47,8 +48,6 @@ export const shapes = [
   ["arc","Arc","M2 16A13 13 0 0 1 28 16"],
   ["spiral","Spiral","M2 17C2 4 17 0 24 6S25 19 19 16Q15 14 18 11"],
 ] as const;
-
-export const switches = [["auto","Automatic"],["on","On"],["off","Off"]] as const;
 
 /** One titled group of controls, as in the Editor's sidebar. It always keeps its place. While it does not apply it is off. */
 export function Group({title,label,actions,off=false,children}: {title:ReactNode; label:string; actions?:ReactNode; off?:boolean; children:ReactNode}) {
@@ -340,7 +339,10 @@ export function StudioPanel({model,...installation}: {model:Studio} & Installati
     <div role="tabpanel" className={styles.content} id={"studio-tools-"+workspace}
       aria-labelledby={"studio-tab-"+workspace}>
     <TrackGenerator model={model}/>
-    {workspace==="fast" ? <FastDesignControls model={model}/> : workspace==="design" ? <><SculptControls model={model}/><GroundControls model={model}/><ObjectControls model={model}/><BrushControls model={model}/></> : <>
+    {workspace==="fast" ? <FastDesignControls model={model}/> : workspace==="design" ? <>
+      <SculptControls model={model}/><GroundControls model={model}/><ObjectControls model={model}/>
+      <BrushControls model={model}/><KerbControls model={model}/><BarrierControls model={model}/>
+    </> : <>
     <TrackGroup model={model}/>
     <AutoNumbers value={model}><StartGroup model={model}/></AutoNumbers>
     <Tools model={model}/>

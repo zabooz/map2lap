@@ -64,12 +64,14 @@ export function setLaneWidth(plan: Layout, width: number | undefined, place?: Pl
   return pointsOf(plan, place).reduce((value, i) => patchPoint(value, i, {width: width === undefined ? undefined : metres(width*countAt(plan, i))}), plan);
 }
 
-/** The lines between the lanes of every section for the view from above, each a list of places. Undefined where the road has two lanes everywhere. Pure. */
-export function seams({plan, road, parts}: Pick<Ribbon, "plan" | "road" | "parts">): Vec[][][] | undefined {
+export interface LaneLine {points:Vec[]; centre:boolean}
+
+/** Separate opposing directions from lanes going the same way. On a two-lane road the route itself is the only seam. Pure. */
+export function seams({plan, road, parts}: Pick<Ribbon, "plan" | "road" | "parts">): LaneLine[][] | undefined {
   const {wide, plain} = mostLanes(plan);
   if (plain) return;
   return parts.map(({rows}, i) => {
-    const lines: Vec[][] = [];
+    const lines: LaneLine[] = [];
     const splits = rows.map((row, j) => splitAt(plan, i, !j ? 0 : j === rows.length-1 ? 1 : sectionAt(road, row.s).t));
     for (let k = -LANES[1]; k <= wide; k++) {
       let line: Vec[] = [];
@@ -77,9 +79,9 @@ export function seams({plan, road, parts}: Pick<Ribbon, "plan" | "road" | "parts
         const place = (splits[j][0]+k)/splits[j][1];
         // Close to the edge it would run into the line there.
         if (place > .02 && place < .98 && (k || parted(splits[j]))) line.push(plus(left, mul(minus(right, left), place)));
-        else { if (line.length > 1) lines.push(line); line = []; }
+        else { if (line.length > 1) lines.push({points:line,centre:k===0}); line = []; }
       });
-      if (line.length > 1) lines.push(line);
+      if (line.length > 1) lines.push({points:line,centre:k===0});
     }
     return lines;
   });

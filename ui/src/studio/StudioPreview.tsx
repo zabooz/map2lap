@@ -1,4 +1,5 @@
 import {useEffect, useEffectEvent, useImperativeHandle, useMemo, useRef, useState, type PointerEvent, type ReactNode, type Ref, type RefObject} from "react";
+import {roadAppearance} from "./roadSections";
 import {flushSync} from "react-dom";
 import {studioPreview, type ProjectedHeights} from "../editor/scene/studioPreview";
 import {distance, sectionAt, type Vec} from "./curves";
@@ -92,7 +93,7 @@ function Tools({model,on,scene,canvas,screen,children}: {model:Studio; on:boolea
     </svg>}
     {on && design && <svg className={styles.marks}>
       {gestures.ring && <BrushRing {...gestures.ring} land={p=>scene.current?.landHeight(p) ?? null} trail={points=>text(points.map(p=>shown(p,p.h)))}/>}
-      <BrushMarks land={p=>scene.current?.landHeight(p) ?? null} surface={model.surface} brush={model.brush} ghost={gestures.ghost} trail={points=>text(points.map(p=>shown(p,p.h)))}
+      <BrushMarks land={p=>scene.current?.landHeight(p) ?? null} surface={model.surface} brush={model.brush} ghost={gestures.ghost} railPoints={model.railPoints} fittedRails={model.fittedRails} trail={points=>text(points.map(p=>shown(p,p.h)))}
         pin={p=>{ const at = shown(p,p.h); return at ? "translate("+at.x.toFixed(1)+" "+at.y.toFixed(1)+")" : undefined; }}/>
       <ObjectRing marks={gestures.marks} trail={points=>text(points.map(p=>shown(p,p.h)))}/>
     </svg>}
@@ -108,17 +109,21 @@ export function StudioPreview({model,planCamera,heights}: {model:Studio; planCam
   const [screen,setScreen] = useState<ProjectedHeights|null>(null);
   const {surface,drawing,section,road,elevation,heightScale,showHeights,showGrid,terrain,showTerrain,strips,tool,overProfile} = model;
   useImperativeHandle(heights,()=>p=>scene.current?.landHeight(p) ?? null,[]);
-  const {fastDesign:design,sculpt,paving,cleared}=model.plan,memoryGb=model.controls.memoryGb,noStand=model.plan.looks?.noStand;
+  const {paving:defaults,nodes,closed}=model.plan;
+  const paving=useMemo(()=>roadAppearance({paving:defaults,nodes,closed}),[defaults,nodes,closed]);
+  const {fastDesign:design,sculpt,cleared}=model.plan,memoryGb=model.controls.memoryGb,noStand=model.plan.looks?.noStand;
   const gone=useMemo(()=>cleared || noStand ? {cleared,noStand} : undefined,[cleared,noStand]);
   const inPlan = !!planCamera, {objects} = model, own = objects.shown;
   useCameraKeys(model.active && !inPlan,(held,seconds)=>scene.current?.fly(held,seconds));
   const cursor = model.location ?? model.pointStation;
   const speeds=useEffectEvent(()=>model.controls), attach=useEffectEvent(objects.attach);
+  const reportRoad=useEffectEvent(model.setMeasured);
   useEffect(()=>{
     const view = studioPreview(ref.current!,
       // In the same picture as the scene. A step later the marks would swim over the road while the camera turns.
       value=>flushSync(()=>setScreen(value)),
-      ()=>notice("Terrain unavailable","Reopen the terrain preview to try again."));
+      ()=>notice("Terrain unavailable","Reopen the terrain preview to try again."),
+      (surface,report)=>reportRoad({surface,report}));
     scene.current = view;
     attach(view);
     view.controls(speeds());
@@ -175,13 +180,15 @@ export function StudioPreview({model,planCamera,heights}: {model:Studio; planCam
     scene.current?.mark(cursor===null || !road.length ? null : {...sectionAt(road,cursor).position,h:elevation.at(cursor).height},overProfile);
   },[cursor,overProfile,road,elevation,inPlan]);
 
+  const hint = tool==="brush" && model.brush.layer==="guardrail" ?
+    (model.brush.mode==="free" ? "Drag a barrier or click points · Enter to finish · " : "Drag beside the road to place a barrier · ")+camera : hints[tool];
   return <div data-testid="studio-preview" className={styles.preview} data-plan={inPlan} data-design={model.design} hidden={inPlan && !showTerrain}>
     <Tools model={model} on={!inPlan} scene={scene} canvas={ref} screen={screen}>
       <canvas ref={ref} aria-label={inPlan ? "Terrain plan" : "3D layout preview"}/>
     </Tools>
     {!inPlan && <>
     <PreviewHeights model={model} screen={screen}/>
-    {(model.design || section<0 || hints[tool]) && <span>{hints[tool] ||
+    {(model.design || section<0 || hint) && <span>{hint ||
       (model.workspace==="design" ? "Click to select, or drag an object to move it · " : "Click to select · ")+camera}</span>}
     </>}
   </div>;

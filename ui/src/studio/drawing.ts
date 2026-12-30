@@ -3,6 +3,8 @@ import {clamp, curveAt, distance, minus, mul, plus, point, station, type Route, 
 import type {MarkedPart} from "./warnings";
 import {add, crossSections, without, type Layout} from "./layout";
 import type {Elevation} from "./profile";
+import type {LaneLine} from "./lanes";
+import type {SectionLook} from "./roadLook";
 import type {Problem} from "./joints";
 import type {Ribbon} from "./road";
 import {closeCircuit} from "./startPit";
@@ -47,7 +49,8 @@ function millimetres(value:number) {
 export const planCoords = (p: Vec) => millimetres(p.x)+","+millimetres(p.y);
 
 export interface PlanSection {
-  part: Section; strip: MarkedPart; index: number; active: boolean; zoom: number; width:number; lines?: Vec[][];
+  part: Section; strip: MarkedPart; index: number; active: boolean; zoom: number; width:number; lines?: LaneLine[];
+  paving?:SectionLook; own?:SectionLook;
 }
 const samePoint=(a:Vec,b:Vec)=>a.x===b.x && a.y===b.y;
 const sameLine=(a:Vec[],b:Vec[])=>a===b || a.length===b.length && a.every((p,i)=>samePoint(p,b[i]));
@@ -56,6 +59,7 @@ const sameLine=(a:Vec[],b:Vec[])=>a===b || a.length===b.length && a.every((p,i)=
  * another section changes the distances to the start, without redrawing these same edges. Pure. */
 export function samePlanSection(a:PlanSection,b:PlanSection) {
   if (a.index!==b.index || a.active!==b.active || a.zoom!==b.zoom || a.width!==b.width) return false;
+  if (a.own!==b.own || a.paving!==b.paving) return false;
   const {strip:x,part:p}=a, {strip:y,part:q}=b;
   if (x.warnings!==y.warnings) return false;
   if (x.gap!==y.gap || x.tunnel!==y.tunnel || x.bridge!==y.bridge || x.tooTight!==y.tooTight) return false;
@@ -64,7 +68,8 @@ export function samePlanSection(a:PlanSection,b:PlanSection) {
   if (x!==y && (x.rows.length!==y.rows.length || x.rows.some(({left,right},i)=>
     !samePoint(left,y.rows[i].left) || !samePoint(right,y.rows[i].right)))) return false;
   const {lines}=b;
-  return a.lines===lines || !!a.lines && !!lines && a.lines.length===lines.length && a.lines.every((line,i)=>sameLine(line,lines[i]));
+  return a.lines===lines || !!a.lines && !!lines && a.lines.length===lines.length &&
+    a.lines.every((line,i)=>line.centre===lines[i].centre && sameLine(line.points,lines[i].points));
 }
 
 /** World position of a pixel relative to the plan viewport. Pure. */

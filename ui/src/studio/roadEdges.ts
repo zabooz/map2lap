@@ -1,8 +1,8 @@
 import {areaField} from "./brush/area";
 import {bareCourse, designCourse} from "./designCourse";
 import {edgesOf} from "./pitWays";
-import {edgeOf, setEdge, SHOULDER_WIDTH, type Edge, type EdgeSurface, type Side, type Sides} from "./edges";
-import {dressed, dressOf, type Dress} from "./dress";
+import {setEdge, SHOULDER_WIDTH, type Edge, type EdgeSurface, type Side, type Sides} from "./edges";
+import {dressOf, type Dress} from "./dress";
 import type {FastDesign} from "./fastDesign";
 import {clamp, type Vec} from "./curves";
 import type {Layout} from "./layout";
@@ -10,7 +10,8 @@ import {generatedTerrain} from "./landscape";
 import type {RoadGuide, Row} from "./road";
 import {boundary, edgeField, joinedField, roadBoundary, type GroundPoint} from "./terrainField";
 import {mouths} from "./tunnelTube";
-import {atRow, automaticShoulder, paves, vergePlan, type VergeRow, type VergeSite} from "./vergePlan";
+import {atRow, edgeWorld, CURB, paves, vergePlan, type VergeRow, type VergeSite} from "./vergePlan";
+export {edgeShoulder, edgeWorld} from "./vergePlan";
 
 /** Closed outlines of the portal cuts before fitting the shoulders. The road and the cuts have separate distance fields, so both
  * ends of each cut need a cap even where the approach joins it. Pure. */
@@ -72,19 +73,6 @@ function blocked({guide, off}: ReturnType<typeof roadBoundary>) {
   };
 }
 
-/** The design whose own edges show where nothing is entered. Pure. */
-export function edgeWorld(design?: FastDesign) {
-  return generatedTerrain(design) && design!.roadside ? design!.world : undefined;
-}
-
-const entry = (plan: Layout, i: number, sides: Sides): Edge => edgeOf(plan, i, sides === "both" ? "left" : sides);
-/** The entered width of the shoulder, or the one that applies while none is entered. Both sides together show the left one. Pure. */
-export function edgeShoulder(plan: Layout, i: number, sides: Sides) {
-  const world = edgeWorld(plan.fastDesign), built = !!plan.nodes[i].structure, own = entry(plan, i, sides);
-  const edge = dressed(own, world && dressOf(plan.fastDesign!).edge, built) ?? own;
-  return edge.shoulder ?? automaticShoulder(edge, world, built);
-}
-
 /** Pure. */
 export const setShoulder = (plan: Layout, i: number, sides: Sides, shoulder: number) =>
   setEdge(plan, i, sides, {shoulder: clamp(shoulder, ...SHOULDER_WIDTH)});
@@ -93,7 +81,7 @@ export const setShoulder = (plan: Layout, i: number, sides: Sides, shoulder: num
 export interface EdgePoint extends Vec {h: number}
 export interface EdgeStrip {
   section: number; side: Side; surface: EdgeSurface | undefined; shoulderSurface: EdgeSurface | undefined; barrier: boolean;
-  inner: EdgePoint[]; shoulder: EdgePoint[]; outer: EdgePoint[];
+  inner: EdgePoint[]; shoulder: EdgePoint[]; outer: EdgePoint[]; walk?: EdgePoint[];
   kerb: EdgePoint[][]; tight: EdgePoint[][]; // stretches with a kerb, and those where the entered width does not fit
 }
 
@@ -133,7 +121,7 @@ function shoulderDress(design: FastDesign): Dress {
 
 /** The road edges as flat bands for the plan: the entered ones, and the shoulders that a design lays along all other sections. Uses the same
  * rows as the terrain and the export. Pure. */
-export function edgeStrips(surface: RoadGuide, design?: FastDesign): EdgeStrip[] {
+export function edgeStrips(surface: RoadGuide, design?: FastDesign, room?: Float32Array): EdgeStrip[] {
   const world = edgeWorld(design);
   // A design can be chosen before the road is drawn.
   if (!surface.parts.some(part => part.rows.length > 1 && (world || part.edges))) return [];
@@ -142,14 +130,16 @@ export function edgeStrips(surface: RoadGuide, design?: FastDesign): EdgeStrip[]
   const paint = surface.paint?.length ? areaField(surface.paint) : undefined;
   const gone = surface.cleared?.length ? areaField(surface.cleared) : undefined;
   const {rows} = vergePlan(site, driving.points, vergeField, [], {beside: driving.beside, bridge: driving.bridge, tunnel: driving.tunnel, deck: deckField, tube: tubeField,
+    room: room && (k => room[k] ?? Infinity),
     painted: paint && ((x, z) => paint(x, z).d < 0), cleared: gone && ((x, z) => gone(x, z).d < 0), ...world && {auto: true, dress: shoulderDress(design!)}});
-  const point = (d: (r: VergeRow) => number) => (r: VergeRow): EdgePoint => {
-    const {x, z, h} = atRow(r, d(r));
+  const point = (d: (r: VergeRow) => number, lift = 0) => (r: VergeRow): EdgePoint => {
+    const {x, z, h} = atRow(r, d(r), lift*r.lift);
     return {x, y: z, h};
   };
   const outer = point(r => r.rim), drawn = new Set<VergeRow>(), strips: EdgeStrip[] = [], automatic: (() => void)[] = [];
   const lay = (section: number, side: Side, mine: VergeRow[], edge?: Edge, tunnel = false) =>
-    strips.push({section, side, surface: edge?.surface, shoulderSurface: edge?.shoulderSurface, barrier: !!edge?.barrier && !tunnel, inner: mine.map(point(() => 0)),
+    strips.push({section, side, surface: edge?.surface, shoulderSurface: edge?.shoulderSurface, barrier: !!edge?.barrier && !edge.barrierType && !tunnel, inner: mine.map(point(() => 0)),
+      walk: edge?.sidewalk && !tunnel ? mine.map(point(r => r.paved ? r.outer : r.rim, CURB)) : undefined,
       shoulder: mine.map(point(r => r.shoulder)), outer: mine.map(outer), kerb: edge?.kerb ? runs(mine, point(() => .4), r => r.kerb) : [],
       // Nobody asked for the width of an automatic one. Beside the pit lane it simply narrows.
       tight: edge ? runs(mine, outer, r => r.tight) : []});

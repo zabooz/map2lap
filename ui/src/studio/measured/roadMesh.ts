@@ -1,3 +1,4 @@
+import type {RoadTile} from "../terrainSkin";
 import {splitAt} from "../layout";
 import type {Ribbon,RoadGuide} from "../road";
 import type {RoadFacets} from "./road";
@@ -118,7 +119,7 @@ function contacts(grid:Grid,columns:number,run:Run,p:Float32Array,t:Uint32Array,
 
 /** Actual drawing and driving triangles of a road containing transverse measurements.
  * The ordinary grid remains the coordinate system for all Studio tools. */
-export function roadFaces(surface:Ribbon,grid:Grid,strips:number,repeat:number,across?:number,span?:readonly [number,number],reserve?:(bytes:number)=>void) {
+export function roadFaces(surface:Ribbon,grid:Grid,strips:number,repeat:number,across?:number,span?:readonly [number,number],reserve?:(bytes:number)=>void,tiles?:readonly (RoadTile|undefined)[]) {
   if (!surface.road.sections.some(p=>"line" in p && p.line.surface)) return;
   const runs=runsOf(surface,grid),columns=strips+1;
   let size=0,count=0;
@@ -140,6 +141,7 @@ export function roadFaces(surface:Ribbon,grid:Grid,strips:number,repeat:number,a
   for (const run of runs) {
     const {section,profile,first,last}=run,offset=vertex,from=face;
     if (profile) {
+      const scale=tiles?.[section] ?? {metres:repeat,across,span};
       const {vertices:v,indices:t,grip:g}=profile.data,rows=surface.parts[section].rows,part=surface.road.sections[section];
       if (profile.data.picture) {
         picture!.uv.set(profile.data.picture.uv,vertex*2);
@@ -157,8 +159,8 @@ export function roadFaces(surface:Ribbon,grid:Grid,strips:number,repeat:number,a
         widths[vertex]=width;
         if (lanes && laneWidths) { lanes[vertex]=f*all-left; laneWidths[vertex]=width/all; }
         stations[vertex]=s;
-        uv[2*vertex]=across ? .5+metres[vertex]/across : span ? (f*all-left+span[0])/span[1] : f;
-        uv[2*vertex+1]=s/repeat;
+        uv[2*vertex]=scale.across ? .5+metres[vertex]/scale.across : scale.span ? (f*all-left+scale.span[0])/scale.span[1] : f;
+        uv[2*vertex+1]=s/scale.metres;
         vertex++;
       }
       grip.set(g,face/3);

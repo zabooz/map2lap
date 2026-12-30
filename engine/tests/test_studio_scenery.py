@@ -139,6 +139,29 @@ class StudioScenery(unittest.TestCase):
                     self.assertEqual(image.size, Image.open(io.BytesIO(source["textures"][original["diffuse"]])).size)
                 self.assertIn(compact["models"][key]["sheet"], compact["sheets"])
 
+    def test_unmarked_neon_road_keeps_the_cassette_panels_without_the_lights(self):
+        sheets = {}
+        road = studio_scenery._road("cassette", sheets, True)
+        bare = road["bare"]
+        self.assertEqual(bare["metres"], road["metres"])
+        self.assertEqual(bare["lines"]["centre"], "double")
+        self.assertEqual(bare["texture"], "cassette_road_bare")
+        self.assertIn(road["counts"][3], sheets)
+
+        def pixels(tile):
+            with Image.open(io.BytesIO(b64decode(sheets[tile["texture"]]))) as image:
+                return np.asarray(image).astype(float)
+
+        lit, panel = pixels(road), pixels(bare)
+        self.assertEqual(lit.shape, panel.shape)
+        # The two light strips sit 15 cm either side of the centre at 64 pixels per metre.
+        middle = lit.shape[1]//2
+        for column in (middle-10, middle+10):
+            self.assertGreater(lit[:, column, 2].mean()-panel[:, column, 2].mean(), 120)
+        # Inside the plate the same enamel, bevels and surface streaks remain after WebP compression.
+        self.assertLess(np.abs(lit[:, 100:155]-panel[:, 100:155]).mean(), 4)
+        self.assertGreater(panel[:, middle-30:middle+30, 2].std(), 4)
+
     def test_all_designs_share_their_song_road_families_including_wet_and_emissive_finishes(self):
         sheets = {}
         roads = studio_scenery.road_kit(sheets, True)

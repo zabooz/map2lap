@@ -1,0 +1,10 @@
+.thirds { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
+.thirds button { display: flex; align-items: center; justify-content: center; min-height: 31px; padding: 2px 6px; font-size: 13px;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--raised); color: var(--text); }
+.thirds button:hover:enabled { color: var(--accent); border-color: var(--accent); }
+.thirds button[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.row { display: flex; align-items: center; gap: 6px; }
+.name { flex: 0 0 72px; white-space: nowrap; }
+.row .switch { flex: 1; }
+.switch button { padding: 5px 2px; font-size: 13px; }
+.switch button[aria-pressed=true] { color: var(--accent); }

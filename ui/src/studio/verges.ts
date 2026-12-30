@@ -1,6 +1,6 @@
 import {worlds} from "../designCatalog";
 import type {Shell} from "./designShells";
-import type {EdgeSurface} from "./edges";
+import type {EdgeSurface,SidewalkStyle} from "./edges";
 import {isEarth} from "./landscape";
 import type {Paint,Part,Surface} from "./model";
 import rules from "./songRules.json";
@@ -50,6 +50,8 @@ const kerbed=(a?:VergeRow,b?:VergeRow)=>!!a?.kerb && !!b?.kerb && a.edge?.kerb!=
  * Without automatic strips, and on bridges and in tunnels, a strip of unnamed surface is asphalt. Pure. */
 function paved({world,auto}:VergePlan,{edge,bridge,tunnel}:VergeRow):EdgeSurface|undefined {
   if (bridge || tunnel) return edge?.surface ?? "asphalt";
+  // These decks have no automatic runoff. The base added for a wide panel needs a surface of its own.
+  if (edge?.barrierType && (world==="city" || world==="space")) return edge.surface ?? "asphalt";
   return edge && (edge.surface ?? (!auto || edge.width!==undefined && (world==="city" || world==="space" || world==="touge") ? "asphalt" : undefined));
 }
 
@@ -125,15 +127,31 @@ function entered(draw:Draw,plan:VergePlan,skin?:TerrainSkin) {
   }
 }
 
-/** The pavement of a street with the curb of Map2Lap's other roads: a face that leans back, a bevelled nose and a level top, all of it for driving.
- * The bank of the road does not go on across it. */
-function sidewalk(draw:Draw,world:VergePlan["world"]) {
-  const rio=world==="favelas",repeat=rio ? 4 : 3,finish=stone(world);
-  const step=(across:number,lift:number):Vertex=>r=>atRow(r,Math.min(r.outer,r.rim+across),lift*r.lift);
+/** The original Map2Lap sheets for the walking surface and the curb. */
+export interface WalkPaint {sidewalk?:Paint;kerbstone?:Paint}
+
+/** The curb leans back up to a bevelled nose and a level top, independent of the banking.
+ * A material change divides the faces at the shared cross section. Wheel contacts keep exactly the same profile. */
+function sidewalk(draw:Draw,world:VergePlan["world"],rows:VergeRow[],paint?:WalkPaint) {
+  const style=(r:VergeRow):SidewalkStyle=>r.own?.sidewalkStyle ?? (world==="morocco" ? "stone" : "paving");
+  const step=(across:number,lift:number):Vertex=>r=>atRow(r,Math.min(r.outer,r.rim+r.offset+across),lift*r.lift);
   const face=[step(0,-.16),step(.02,CURB-.025),step(.045,CURB)];
-  const uv:MapUV=(r,p)=>[r.s/repeat,(p.h-r.p.h)/repeat];
-  for (let k=0;k<2;k++) draw("curb",finish,face[k],face[k+1],uv,"kerb");
-  draw("pavement",finish,face[2],step(Infinity,CURB),(r,_,j)=>[r.s/repeat,j*(r.outer-r.rim)/repeat],"road");
+  for (const kind of new Set(rows.filter(r=>r.paved).map(style))) {
+    const active:Active=a=>a.paved && style(a)===kind;
+    const concrete={name:"paving_concrete",texture:"paving_concrete",normalMap:"paving_concrete_nm"};
+    const finish=kind==="concrete" ? paint?.sidewalk ?? concrete :
+      kind==="cobbles" ? {name:"favelas_setts_bare",texture:"favelas_setts_bare",normalMap:"favelas_setts_bare_nm"} :
+      stone(kind==="stone" ? "morocco" : "favelas");
+    const curb=kind==="concrete" ? paint?.kerbstone ?? concrete : finish;
+    const repeat=kind==="stone" ? 3 : 4;
+    // The generator maps a 45 m slab and 9 m of curb to their own sheets (engine/sidewalks.py).
+    const uv:MapUV=(r,p)=>[r.s/(curb===paint?.kerbstone ? 9 : repeat),(p.h-r.p.h)/repeat];
+    const slab:MapUV=finish===paint?.sidewalk ? (r,_,j)=>[r.s/45,j ? .005 : .195] : (r,_,j)=>[r.s/repeat,j*(r.outer-r.rim)/repeat];
+    for (let k=0;k<2;k++) draw("curb",curb,face[k],face[k+1],uv,"kerb",active);
+    draw("pavement",finish,face[2],step(Infinity,CURB),slab,"road",active);
+    // Without a retaining wall the back of a raised sidewalk would be open above the land.
+    if (!world || !isEarth(world)) draw("pavement_back",curb,step(Infinity,CURB),step(Infinity,0),uv,undefined,active);
+  }
 }
 
 /** The paving of a street in Favelas or Morocco, which their walls share. */
@@ -144,17 +162,17 @@ function stone(world:VergePlan["world"]):Paint {
 
 /** The wall of the design before the sidewalk: along the quay of Morocco, and at the lookouts of Favelas. One that a section asks for belongs to the
  * road and does not follow the design's Barriers switch. */
-function parapet(draw:Draw,{world,sidewalk}:VergePlan) {
+function parapet(draw:Draw,{world}:VergePlan) {
   const rio=world==="favelas",repeat=rio ? 4 : 3,finish=stone(world);
-  const foot=sidewalk ? CURB : 0,high=(r:VergeRow)=>(rio ? CURB+r.rise : .64)*r.lift;
+  const high=(r:VergeRow)=>(rio ? CURB+r.rise : .64)*r.lift;
   const inner:Vertex=r=>atRow(r,r.rim,high(r)),outer:Vertex=r=>atRow(r,r.cap,high(r));
   const uv:MapUV=(r,p)=>[r.s/repeat,(p.h-r.p.h)/repeat];
   for (const asked of [false,true]) {
-    const active:Active=(a,b)=>!a.tunnel && !!a.edge?.barrier===asked && a.edge?.barrier!==false && (!rio || !a.concrete && a.rise+(b?.rise ?? 0)>.02);
+    const active:Active=(a,b)=>!a.tunnel && !a.edge?.barrierType && !!a.edge?.barrier===asked && a.edge?.barrier!==false && (!rio || !a.concrete && a.rise+(b?.rise ?? 0)>.02);
     const name=asked ? "wall" : "parapet";
     draw(name,finish,r=>atRow(r,r.rim,-.16*r.lift),inner,uv,"wall",active);
     draw(name+"_top",finish,inner,outer,(r,_,j)=>[r.s/repeat,j*(r.cap-r.rim)/repeat],undefined,active);
-    draw(name+"_back",finish,outer,r=>atRow(r,r.cap,foot*r.lift),uv,undefined,active);
+    draw(name+"_back",finish,outer,r=>atRow(r,r.cap,r.paved ? CURB*r.lift : 0),uv,undefined,active);
   }
 }
 
@@ -175,7 +193,7 @@ function gutter(draw:Draw,rim:Vertex,free:Active) {
     draw("drain",finish,lip[k],lip[k+1],(r,_,j)=>[(channel[k+j]?.[0] ?? gutter)/gutter,r.s/rules.inlet],"road",free);
   draw("drain",finish,r=>atRow(r,r.shoulder),r=>atRow(r,from(r)),(r,_,j)=>[j,r.s/rules.inlet],"road",(a,b)=>free(a,b,0) && !kerbed(a,b));
   // A bridge has its parapet there and a tunnel its wall.
-  draw("service",finish,rim,r=>atRow(r,r.outer),(r,_,j)=>[j,r.s/rules.inlet],"road",a=>!a.bridge && !a.tunnel);
+  draw("service",finish,rim,r=>atRow(r,r.outer),(r,_,j)=>[j,r.s/rules.inlet],"road",a=>!a.bridge && !a.tunnel && !a.paved);
 }
 
 /** A 24 cm precast wall. The vertical contact face and visible back stop at the same stations.
@@ -195,18 +213,18 @@ function precast(draw:Draw,label:string,plain:boolean,active:Active) {
 function deckWall(draw:Draw,{barriers,wall}:VergePlan) {
   const finish={name:"City concrete",texture:"city_concrete"};
   if (wall) {
-    precast(draw,"concrete",false,a=>!a.edge?.barrier);
-    precast(draw,"barrier",false,a=>!!a.edge?.barrier);
+    precast(draw,"concrete",false,a=>a.edge?.barrier===undefined);
+    precast(draw,"barrier",false,a=>!!a.edge?.barrier && !a.edge.barrierType);
   }
   // Only an open shoulder needs a tyre surface under the lamps. Behind
   // a wall the Song service ledge is visual, outside the driving corridor.
-  draw("service",finish,r=>atRow(r,r.rim),r=>atRow(r,r.outer),(r,_,j)=>[r.s/4,.22+j*.23],barriers && wall ? undefined : "road");
+  draw("service",finish,r=>atRow(r,r.rim),r=>atRow(r,r.outer),(r,_,j)=>[r.s/4,.22+j*.23],barriers && wall ? undefined : "road",a=>!a.paved);
 }
 
 /** Reuse the terrain's original sand, ice or meadow scan. The working apron
  * and every runoff have their own physical material, with no grass beneath. land: the shaped ground at the outer edge, for the foot of a wall. Finished
  * land meets the edge itself. Pure. */
-export function vergeMeshes(plan:VergePlan,land?:Float32Array,skin?:TerrainSkin) {
+export function vergeMeshes(plan:VergePlan,land?:Float32Array,skin?:TerrainSkin,paint?:WalkPaint) {
   const {world,auto}=plan,meshes:Shell[]=[];
   for (const side of [0,1]) {
     const rows=plan.rows.filter(r=>r.side===side),built=rows.some(r=>r.bridge || r.tunnel);
@@ -253,12 +271,11 @@ export function vergeMeshes(plan:VergePlan,land?:Float32Array,skin?:TerrainSkin)
       const finish={name:world+"_runoff",texture:tile?.texture,normalMap:tile?.normal};
       runoff(draw,"runoff",finish,(_,p)=>[p.x/repeat,p.z/repeat],meadow(world) ? "grass" : "gravel",free);
     }
-    if (plan.sidewalk) sidewalk(draw,world);
+    if (plan.sidewalk) sidewalk(draw,world,rows,paint);
     if (plan.wall && (world==="favelas" || world==="morocco")) parapet(draw,plan);
     if (world && isEarth(world)) {
-      const level=plan.sidewalk ? CURB : 0;
       const wall=world+"_masonry";
-      const top:Vertex=r=>atRow(r,r.outer,level*r.lift);
+      const top:Vertex=r=>atRow(r,r.outer,r.paved ? CURB*r.lift : 0);
       const foot:Vertex=(r,i)=>({...top(r,i),h:land ? land[3*(2*i+side)+1] : atRow(r,r.outer).h});
       draw("retaining",{name:wall,texture:wall,normalMap:wall+"_nm"},top,foot,
         (r,p)=>[r.s/rules.masonry,-p.h/rules.masonry],undefined,a=>!a.bridge && !a.tunnel);

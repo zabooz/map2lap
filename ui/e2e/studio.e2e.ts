@@ -714,7 +714,7 @@ test("shoulder, kerb and barrier belong to one side of a section, and the should
   // Kerb and barrier belong to Design, for the section that is clicked there.
   await expect(page.getByRole("group",{name:"Kerb"})).toHaveCount(0);
   await page.getByRole("tab",{name:"Design",exact:true}).click();
-  const equipment = page.getByRole("region",{name:"Kerb & barrier"}), kerb = equipment.getByRole("group",{name:"Kerb"}).getByRole("button",{name:"On"});
+  const equipment = page.getByRole("region",{name:"Barriers",exact:true}), kerb = button(page.getByRole("region",{name:"Kerbs",exact:true}),"On");
   await expect(kerb).toBeDisabled();
   await button(page,"2D").click();
   // Design gives the plan a different height when it opens the editing tools.
@@ -723,7 +723,7 @@ test("shoulder, kerb and barrier belong to one side of a section, and the should
   await expect(button(equipment,"Both")).toHaveAttribute("aria-pressed","true");
   await expect(kerb).toBeEnabled();
   await kerb.click();
-  await equipment.getByRole("group",{name:"Barrier"}).getByRole("button",{name:"On"}).click();
+  await equipment.getByRole("group",{name:"Barrier",exact:true}).getByRole("button",{name:"On"}).click();
   expect(await first()).toEqual({left:{kerb:true,barrier:true},right:{shoulderSurface:"gravel",shoulder:2,kerb:true,barrier:true}});
   await button(page,"3D").click();
   // The 3D view builds the same edges without any design.
@@ -2194,13 +2194,14 @@ test("the tabs below Design and its tools follow each other, and the view keeps 
   await designView(page,"3D");
   const graph=page.getByTestId("studio-elevation"), tab=(name: string)=>page.getByRole("tab",{name,exact:true}), on=(name: string)=>expect(tab(name)).toHaveAttribute("aria-selected","true");
   const boxes=()=>Promise.all([preview(page),tab("Transform"),tab("Elevation")].map(l=>l.boundingBox())), place=await boxes();
+  const section=button(page.getByRole("group",{name:"Drag moves"}),"Section");
   await on("Transform");
   await expect(graph).toBeHidden();
   await tab("Elevation").click();
   await expect(graph).toBeVisible();
   await expect(objectDock(page)).toBeHidden();
   expect(await boxes()).toEqual(place);
-  await button(page,"Section").click();
+  await section.click();
   const at=await centre(graph);
   await dragMouse(page,at,{x:at.x,y:at.y-20});
   expect(Math.max(...(await saved(page)).levels.map(k=>k.h))).toBeGreaterThan(1);
@@ -2210,7 +2211,7 @@ test("the tabs below Design and its tools follow each other, and the view keeps 
   await expect(brushDock(page)).toBeVisible();
   await expect(graph).toBeHidden();
   await tab("Elevation").click();
-  await expect(button(page,"Section")).toHaveAttribute("aria-pressed","true");
+  await expect(section).toHaveAttribute("aria-pressed","true");
   await button(page,"Lower").click();
   await on("Brush");
   // And a tab takes up its tool.

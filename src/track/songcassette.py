@@ -95,11 +95,11 @@ def lane_lights(x, y, panels, lane):
 
 
 @functools.lru_cache(maxsize=8)
-def road(panels=3, lane=4., length=16.):
+def road(panels=3, lane=4., length=16., *, lines=True):
     """A road atlas of that many four-metre lanes, each a row of 8 m enamel cassettes. PNG bytes. Pure.
 
     It tiles every length metres along the road, like songtrack._neon_panels. A small dark diamond sits where two
-    cassette corners meet at a divider."""
+    cassette corners meet at a divider. Studio needs the same panels without lights to paint its own lines."""
     rng = np.random.default_rng(7)
     # 64 pixels per metre keep the 3 cm outline sharp; wide roads stay below 2048 pixels.
     per_metre = min(64, 2048//int(panels*lane))
@@ -114,7 +114,9 @@ def road(panels=3, lane=4., length=16.):
     rgb = _blend(rgb, inside < .028, CARBON)
     rgb = _blend(rgb, (lx > .35) & (lx < .85) & (ly > .42) & (ly < .47), INSET_ENAMEL+25, .9)
     rgb = _blend(rgb, _ticks(lx, ly, lane-1.35, .32), INSET_ENAMEL+10, .8)
-    return _png(rgb + lane_lights(x[0], y[:, 0], panels, lane))
+    if lines:
+        rgb = rgb + lane_lights(x[0], y[:, 0], panels, lane)
+    return _png(rgb)
 
 
 @functools.lru_cache(maxsize=1)

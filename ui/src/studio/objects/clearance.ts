@@ -30,7 +30,7 @@ export function tunnelHeights(sites:Pick<TerrainSites,"points"|"lanes"|"tunnel"|
 
 /** Heights of asphalt on every level, including the pit lanes. A tunnel cut indexes
  * only its lined rows and excludes those same rows when testing other levels. Pure. */
-export function asphalt({points, lanes}: Pick<TerrainSites, "points"|"lanes">,saved?:Float32Array,only?:ReadonlyMap<GroundPoint,number>) {
+export function asphalt({points, lanes}: {points:GroundPoint[]; lanes:{own:GroundPoint[]}[]},saved?:Float32Array,only?:ReadonlyMap<GroundPoint,number>) {
   let minX=Infinity,minZ=Infinity,maxX=-Infinity,maxZ=-Infinity;
   const cells = new Map<number, GroundPoint[][]>();
   const long:GroundPoint[][]=[];

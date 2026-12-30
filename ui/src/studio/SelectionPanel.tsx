@@ -7,17 +7,19 @@ import {cornerInfo, CORNER_RADIUS, makeCorner} from "./corners";
 import {fitArc, twoRadii} from "./arcs";
 import {curveAt, distance, manual, PHI} from "./curves";
 import {applyCurve, crossSection,sectionAtPoint, movePoint, next, patchPoint, patchSection, LANES, type Layout} from "./layout";
-import {chosenSides, edgeOf, setEdge, SHOULDER_WIDTH, type Edge, type EdgeGroup} from "./edges";
+import {SHOULDER_WIDTH, SIDEWALK, SIDEWALKS, SIDEWALK_WIDTH, type Edge, type SidewalkStyle} from "./edges";
+import {EdgeSwitch, SideChoice, useChosenEdge} from "./EdgeControls";
+import {hasSidewalk} from "./dress";
 import {laneAt, laneLimits, setLanes, setLaneWidth, type Place} from "./lanes";
 import {BANK, CORNER} from "./project";
-import {edgeShoulder, edgeWorld} from "./roadEdges";
+import {edgeWorld} from "./roadEdges";
 import {worlds} from "../designCatalog";
 import {gradeText, selectionInfo, trackInfo} from "./selectionInfo";
 import {boundaryRange,slideBoundary} from "./sectionBoundary";
 import {heightText} from "./heightMap";
 import type {P3, PitDeck} from "./startPit";
 import {setLength, setRadius} from "./sizes";
-import {Pick, Reset, Shape, shapes, switches} from "./StudioPanel";
+import {Pick, Reset, Shape, shapes} from "./StudioPanel";
 import {NumberBox} from "./StudioFields";
 import {Icon} from "./StudioIcons";
 import {canReshape, requestRadius, reshape, toCorner, toCurve} from "./useShapeKeys";
@@ -25,7 +27,6 @@ import {laneDeck, laneModel} from "./laneModel";
 import {type Studio} from "./useStudio";
 import styles from "./SelectionPanel.module.css";
 
-const sides = [["left","Left"],["right","Right"],["both","Both"]] as const;
 const surfaces = [["auto","Auto"],["asphalt","Asphalt"],["gravel","Gravel"],["grass","Grass"]] as const;
 const structures = [["ground","Ground","The ground follows the road"],["bridge","Bridge","The road runs on a bridge and the ground stays below"],
   ["tunnel","Tunnel","The road runs in a tunnel and the ground stays above"]] as const;
@@ -166,51 +167,58 @@ function PointShape({model}: {model:Studio}) {
   </Block>;
 }
 
-/** Read the same sides and sections that the next edit will touch. A gap and a route's final point have no outgoing road. */
-function useChosenEdge({plan,road,section:i,selectedNode,edgeSides,change}: Studio, group:EdgeGroup, whole=false) {
-  const side = edgeSides[group];
-  const choice = useMemo(()=>{
-    const picked = i>=0 && !!plan.nodes[i] && !plan.nodes[i].gap && (selectedNode<0 || plan.nodes[selectedNode].curve.kind==="corner");
-    const sections = whole ? road.sections.flatMap((_,k)=>plan.nodes[k].gap ? [] : [k]) : picked ? [i] : [];
-    const on = sections.length>0, sides = chosenSides(side);
-    const edge = on ? edgeOf(plan,sections[0],sides[0]) : {};
-    const mixed = (key:keyof Edge) => sections.some(k=>sides.some(s=>plan.nodes[k].edges?.[s]?.[key]!==edge[key]));
-    const entered = sections.some(k=>sides.some(s=>plan.nodes[k].edges?.[s]?.shoulder!==undefined));
-    // Automatic widths may differ between the ground and a bridge even without any overrides.
-    const first = on && group==="shoulder" ? edgeShoulder(plan,sections[0],sides[0]) : 0;
-    const width = group==="shoulder" && (mixed("shoulder") || sections.some(k=>sides.some(s=>edgeShoulder(plan,k,s)!==first))) ? null : first;
-    return {sections,on,edge,mixed,entered,width};
-  },[plan,road,i,selectedNode,side,whole,group]);
-  const set = (patch:Edge) => change(setEdge(plan,choice.sections,side,patch));
-  return {...choice,side,set};
-}
-
-const SideChoice = ({model,group}: {model:Studio; group:EdgeGroup}) =>
-  <div className={styles.thirds}>{sides.map(([value,name])=><Pick key={value} name={name} on={model.edgeSides[group]===value} onClick={()=>model.setEdgeSide(group,value)}/>)}</div>;
-/** What an edge without a value of its own does. */
-const automatic = ({plan}: Studio) => {
+/** Where a shoulder gets its defaults, and what moves when its width changes. */
+const shoulderNote = ({plan}: Studio) => {
   const world = edgeWorld(plan.fastDesign);
-  return world ? "Automatic follows the "+worlds[world].name+" design." : "Automatic adds nothing until a design brings edges.";
+  if (!plan.fastDesign && plan.resources?.scenery) return "Matching sidewalks and rails move with the shoulder.";
+  return world ? "Auto follows the "+worlds[world].name+" design." : "Auto uses asphalt. Reset restores the original width.";
 };
 
-/** Kerb and barrier of the section selected in Design. */
-export function Equipment({model}: {model:Studio}) {
-  const {on,edge,mixed,set} = useChosenEdge(model,"equipment");
-  const toggle = (key:"kerb"|"barrier",name:string,hint:string) => <div className={styles.row} role="group" aria-label={name} title={hint}>
-    <span className={styles.name}>{name}</span>
-    <Seg className={styles.switch} choices={switches} value={!on || mixed(key) ? null : edge[key]===undefined ? "auto" : edge[key] ? "on" : "off"}
-      onChoose={value=>set({[key]:value==="auto" ? undefined : value==="on"})}/></div>;
-  return <Block title="Kerb & barrier" off={!on}>
-    <SideChoice model={model} group="equipment"/>
-    {toggle("kerb","Kerb","Red and white kerb along the road")}
-    {toggle("barrier","Barrier","Guard rail or wall at the outside of the runoff")}
-    <p className={styles.note}>{on ? selectionInfo(model).title+". "+automatic(model) : "Click a section of the road to change its kerb and barrier."}</p>
+/** A raised path outside the shoulder. An imported or designed sidewalk can vary in width. */
+function Sidewalk({model,whole}: {model:Studio; whole:boolean}) {
+  const {on,edge,mixed,changed,set,state,tight}=useChosenEdge(model,"sidewalk",whole);
+  const design=model.plan.fastDesign, imported=!design && !!model.plan.resources?.scenery;
+  const base=imported ? null : hasSidewalk(edgeWorld(design)) && !design?.hidden?.includes("sidewalk");
+  const value=state("sidewalk",base);
+  const width=on && !mixed("sidewalk") ? edge.sidewalk : undefined;
+  const original=imported && !changed("sidewalk") && value===true;
+  const mixedStyle=mixed("sidewalkStyle") || imported && mixed("sidewalk") && !edge.sidewalkStyle;
+  const standard=design?.world==="morocco" ? "stone" : "paving";
+  const style=!on || value===null || mixedStyle || original ? "" : edge.sidewalkStyle ?? (imported && !edge.sidewalk ? "concrete" : standard);
+  // Keep the existing finish of every side when setting just its width. Old Blueprints with
+  // an entered width used the design's paving even on an imported road.
+  const widen=(old:Edge,sidewalk:number)=>({sidewalk,...imported && !old.sidewalk && {sidewalkStyle:"concrete" as const}});
+  const note=!on && model.plan.nodes[model.section]?.structure==="tunnel" ? "The tunnel walls follow the road." :
+    tight && width ? "The sidewalk narrows where space is limited." :
+    mixed("sidewalk") || on && value===null && model.edgeState ? "The selection has different sidewalks." :
+    imported && !changed("sidewalk") && value ? "Original sidewalk. Set a width or surface to rebuild it." :
+    imported ? "Reset restores the original street." :
+    base ? "Reset follows the design." : "Outside the shoulder and runoff.";
+  return <Block title="Sidewalk" off={!on}>
+    <SideChoice model={model} group="sidewalk"/>
+    <EdgeSwitch name="Sidewalk" hint="Raised pavement with a curb" value={value} changed={changed("sidewalk")}
+      set={v=>set(old=>v ? widen(old,old.sidewalk || SIDEWALK) : {sidewalk:v===false ? 0 : undefined})}/>
+    <label className={styles.row}><span className={styles.name}>Surface</span>
+      <select className={styles.paving} aria-label="Sidewalk surface" value={style} disabled={value===false}
+        onChange={event=>{
+          const sidewalkStyle=event.target.value as SidewalkStyle;
+          set(old=>({sidewalk:old.sidewalk || SIDEWALK,sidewalkStyle}));
+        }}>
+        {!style && <option value="" disabled>{original ? "Original" : "Mixed"}</option>}
+        {SIDEWALKS.map(([key,label])=><option key={key} value={key}>{key==="concrete" && imported ? "Concrete · Map2Lap" : label}</option>)}
+      </select>
+    </label>
+    <fieldset className={styles.row} disabled={value===false}><span className={styles.name}>Width</span>
+      <NumberBox label="Sidewalk width" value={width || (value===false ? SIDEWALK : null)} min={SIDEWALK_WIDTH[0]} max={SIDEWALK_WIDTH[1]}
+        empty={value && !changed("sidewalk") ? imported ? "Original" : "Design" : undefined}
+        step={.25} suffix="m" set={sidewalk=>set(old=>widen(old,sidewalk))}/></fieldset>
+    <p className={styles.note} data-tight={!!width && tight}>{whole && on && "Whole track. "}{note}</p>
   </Block>;
 }
 
 /** The strip directly beside the road, with a side of its own to change. */
 function Shoulder({model,whole}: {model:Studio; whole:boolean}) {
-  const {on,side,edge,mixed,entered,width,set} = useChosenEdge(model,"shoulder",whole);
+  const {on,side,edge,mixed,entered,width,set,tight:limited} = useChosenEdge(model,"shoulder",whole);
   const tight = on && model.strips.some(s=>(whole || s.section===model.section) && s.tight.length && (side==="both" || s.side===side));
   return <Block title="Shoulder" off={!on}>
     <SideChoice model={model} group="shoulder"/>
@@ -221,7 +229,8 @@ function Shoulder({model,whole}: {model:Studio; whole:boolean}) {
       <span className={styles.name}>Surface</span>
       <Seg className={styles.switch} choices={surfaces} value={!on || mixed("shoulderSurface") ? null : edge.shoulderSurface ?? "auto"}
         onChoose={v=>set({shoulderSurface:v==="auto" ? undefined : v})}/></div>
-    <p className={styles.note} data-tight={tight}>{whole && on && "Whole track. "}{tight ? "Too wide in places. It narrows at the red line." : automatic(model)}</p>
+    <p className={styles.note} data-tight={tight || limited}>{whole && on && "Whole track. "}{tight ? "Too wide in places. It narrows at the red line." :
+      limited ? "The road edge narrows where space is limited." : shoulderNote(model)}</p>
   </Block>;
 }
 
@@ -261,5 +270,6 @@ export function SelectionPanel({model,collapse}: {model:Studio; collapse:()=>voi
     <Carrier model={sub ?? model} on={on || !!sub} lane={sub ? {deck:laneDeck(model)} : undefined}/>
     {onPoint ? <PointShape key="point" model={model}/> : <SectionShape key="section" model={sub ?? model} on={on || !!sub}/>}
     <Shoulder model={model} whole={free}/>
+    <Sidewalk model={model} whole={free}/>
   </aside>;
 }

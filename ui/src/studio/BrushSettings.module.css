@@ -14,6 +14,13 @@
 .field input[type=number] { flex: 1; width: 0; }
 .fields:disabled > *, .field:disabled > * { opacity: .5; }
 .fields:disabled > :disabled > * { opacity: 1; }
+.body[data-rail] { grid-template-columns: repeat(auto-fit,minmax(min(100%,255px),1fr)); align-content: start; gap: 12px 24px; }
+.body[data-rail] .fields { grid-template: 34px / minmax(0,1fr); }
+.body[data-rail=free] .fields { display: none; }
+.fit { display: grid; align-content: start; gap: 4px; }
+.stats { display: flex; align-items: center; flex-wrap: wrap; gap: 0 16px; font-variant-numeric: tabular-nums; min-height: 34px; }
+.stats b { color: var(--accent); font-size: 15px; }
+.stats span { border-left: 1px solid var(--line); padding-left: 16px; }
 /* No brush has more than four values of its own. They come first in the one stack that fits here, and the others follow below. */
 @container (max-width: 860px) {
   .body { grid-template-columns: minmax(0,1fr) minmax(0,1.5fr); gap: 14px; }

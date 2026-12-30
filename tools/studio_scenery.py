@@ -334,7 +334,7 @@ def _road_source(family):
         metres = songasfalto.TILE if family == "favelas" else songhalongroad.TILE
         return lambda kind, lines: source.surface(kind, 2, 4., lines=lines), source.NAMES[1:], metres
     return {"alpine": lambda kind, lines: songalpine.road(2, lines=lines), "touge": lambda kind, lines: songtouge._road(2, lines=lines),
-            "cassette": lambda kind, lines: (songcassette.road(2), None)}[family], (), 16.
+            "cassette": lambda kind, lines: (songcassette.road(2, lines=lines), None)}[family], (), 16.
 
 
 ROADS = (*ROAD_LINES, "cassette")
@@ -344,7 +344,7 @@ def _road(family, sheets, full):
     """Bake the two-lane atlas of one road and the pictures that go with it. Studio stretches the pair across the edited width.
 
     For another number of lanes each road has the same asphalt without lines ("bare"), on which Studio draws them in the colours and
-    dashes given here. Neon lines are light in the picture itself, so that road has one picture per number ("counts")."""
+    dashes given here. Neon roads also use one lit picture per lane count ("counts") until the author chooses the markings."""
     from track import songcassette, songgproad, songnorwayroad, songredwoodroad
 
     def store(name, raw, edges=(), lanes=2):
@@ -376,6 +376,7 @@ def _road(family, sheets, full):
     road = dict(tile(family+"_road", 0, edges), emissive=emissive)
     if emissive:
         road["counts"] = {lanes: store(f"cassette_road_{lanes}", songcassette.road(lanes), neon, lanes) for lanes in (1, 3, 4, 5, 6)}
+        road["bare"] = dict(tile(family+"_road", 0, lines=False, bare="_bare"), lines=_lines("double", False))
         return road
     parks = {"norway": songnorwayroad, "redwood": songredwoodroad, "grandprix": songgproad}
     if family in parks:
