@@ -1927,6 +1927,30 @@ test("the plants of a Fast Design are installed as TreeFX trees",async ({page})=
   expect(await read("extension/ext_config.ini")).toContain("LIST_0 = trees/trees.txt");
 });
 
+test("a winter track is installed in its season and Play starts with it",async ({page})=>{
+  await open(page);
+  const project:Layout={...add(blank(),[{x:0,y:0},{x:400,y:0}]),name:"Snow Test",season:"winter",fastDesign:{world:"alpine",seed:4,density:20,roadside:true}};
+  await page.getByTestId("studio-file").setInputFiles({name:"snow.m2l.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(project))});
+  await expect(page.getByLabel("Blueprint name")).toHaveValue("Snow Test");
+  await button(page,"Export & install").click();
+  await expect(page.getByRole("dialog").getByText(/ · Winter/)).toBeVisible();
+  const response=page.waitForResponse("**/api/studio/install",{timeout:45000});
+  await button(page,"Install track").click();
+  expect((await response).ok(),await (await response).text().catch(()=>"")).toBe(true);
+  const url="/api/studio/track/m2l_studio_snow_test";
+  const {files}=await (await page.request.get(url)).json() as {files:{path:string;size:number;revision:string}[]};
+  const read=async (path:string)=>{
+    const {size,revision}=files.find(f=>f.path===path)!;
+    return (await page.request.get(`${url}/file?path=${encodeURIComponent(path)}&r=${revision}&from=0&to=${size}`)).text();
+  };
+  expect(await read("extension/ext_config.ini")).toContain("[INCLUDE: map2lap_seasons.ini]");
+  expect(files.map(f=>f.path)).toEqual(expect.arrayContaining(["extension/map2lap_seasons.ini","extension/map2lap_snow_cover.lua","extension/trees/trees_seasonal.txt"]));
+  await page.getByTestId("nav-my-tracks").click();
+  await page.getByTestId("my-tracks-list").getByRole("button",{name:/Snow Test/}).click();
+  await page.locator("#actions").getByRole("button",{name:"▶ Play"}).click();
+  await expect(page.getByRole("dialog",{name:"Play"}).getByRole("combobox",{name:"Season"})).toHaveValue("winter");
+});
+
 test("a running game blocks installation and keeps the finished Studio ZIP available",async ({page,backend})=>{
   await backend.post("/__test/ac-running",{running:true});
   await open(page);

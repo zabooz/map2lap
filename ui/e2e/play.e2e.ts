@@ -71,6 +71,21 @@ test("Play switches between Hotlap and a Race grid without moving the dialog", a
     ai: {opponents: 5, strength: 92, aggression: 24, car: "car_a"}, weather: {airTemperature: 17}});
 });
 
+test("a track exported in winter starts Play in its own season", async ({page}) => {
+  let season: string | undefined = "winter";
+  await page.route("**/api/tracks", async route => {
+    const response = await route.fetch(), data = await response.json();
+    Object.assign(data.tracks.find((track: {name: string}) => track.name === "alpha"), {season});
+    await route.fulfill({response, json: data});
+  });
+  for (season of ["winter", undefined]) {
+    await page.goto("/");
+    await page.getByTestId("nav-my-tracks").click();
+    await page.locator("#actions").getByRole("button", {name: "▶ Play"}).click();
+    await expect(page.getByRole("dialog", {name: "Play"}).getByRole("combobox", {name: "Season"})).toHaveValue(season ?? "summer");
+  }
+});
+
 test("Play asks before using a manual line or starting a failed Race solo", async ({page}) => {
   await page.route("**/api/tracks", async route => {
     const response = await route.fetch();

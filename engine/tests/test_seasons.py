@@ -205,6 +205,60 @@ class SeasonTest(unittest.TestCase):
                 for name in other:
                     self.assertFalse(matches(name), (season, name))
 
+    def test_studio_grass_takes_the_season_except_on_the_planets(self):
+        import json
+        import re
+        from track import songdesign
+
+        studio = ['1GRASS_studio_0', '1GRAVEL_ground_studio_3', '1ROAD_ground_studio_1', '1GRASS_studio_edge_grass_left_0',
+                  '1GRAVEL_studio_edge_runoff_right_1', 'nocol_fringe_grass_0', 'nocol_fringe_gravel_0']
+        never = ['1ROAD_studio_0', '1WALL_studio_2', '1PIT_studio_0', 'nocol_studio_lines_0', 'nocol_amalfi_sea_0',
+                 '1ROAD_studio_edge_shoulder_left_0', '1KERB_studio_edge_kerb_left_0', 'nocol_fringe_asphalt_0']
+
+        def prepared(track, season):
+            """The mesh names that the season's two ground adjustments and the snow script select."""
+            seasons.install(track, season)
+            text = (track / 'extension/map2lap_seasons.ini').read_text()
+            selectors = [line.split('=', 1)[1].split(', ') for line in text.splitlines() if line.startswith('MESHES=')]
+            chosen = [{n for n in studio + never if any(fnmatch.fnmatchcase(n, p.replace('?', '*')) for p in one)} for one in selectors]
+            script = track / 'extension/map2lap_snow_cover.lua'
+            snowy = script.is_file() and script.read_text()
+            return chosen, snowy and re.search(r'^local groundCover = (true|false)$', snowy, re.M)[1] == 'true', snowy
+
+        worlds = {None: True, **{key: w['group'] == 'Earth' for key, w in songdesign.WORLDS.items()}}
+        self.assertEqual(set(worlds.values()), {True, False})
+        for world, seasonal in worlds.items():
+            with self.subTest(world=world), tempfile.TemporaryDirectory() as folder:
+                track = Path(folder)
+                (track / 'data').mkdir()
+                (track / 'data/map2lap.json').write_text('{"studio": true}')
+                plan = {'version': 1, **({'fastDesign': {'world': world}} if world else {})}
+                (track / 'data/studio.m2l.json').write_text(json.dumps(plan))
+                for season in ('winter', 'autumn'):
+                    chosen, cover, snowy = prepared(track, season)
+                    self.assertEqual(chosen, [set(studio)] * 2 if seasonal else [], season)
+                    if season == 'winter':
+                        self.assertEqual(cover, seasonal)
+                        for kind in ('GRASS', 'GRAVEL'):
+                            self.assertIn(f"name:match('^1{kind}_studio_')", snowy)
+                        self.assertNotRegex(snowy, r'__[A-Z_]+__')      # every placeholder is filled in
+
+    def test_the_studio_preview_knows_which_trees_shed_their_leaves(self):
+        import re
+        page = (ROOT / 'ui/src/studio/season.ts').read_text(encoding='utf-8')
+        sheds = re.compile(re.search(r'const SHEDS=/(.+)/;', page)[1])
+        for name in treefx.OWNED_SPECIES:
+            self.assertEqual(name in treefx.DECIDUOUS, bool(sheds.search('forest_' + name)), name)
+
+    def test_an_unreadable_studio_blueprint_does_not_stop_play(self):
+        for raw in ('', '[]', '{"fastDesign": []}', '{"fastDesign": {"world": "gone"}}'):
+            with self.subTest(raw=raw), tempfile.TemporaryDirectory() as folder:
+                track = Path(folder)
+                (track / 'data').mkdir()
+                (track / 'data/studio.m2l.json').write_text(raw)
+                seasons.install(track, 'winter')
+                self.assertIn('1GRASS_studio_?', (track / 'extension/map2lap_seasons.ini').read_text())
+
     def test_winter_selects_roof_materials_without_facades_or_autumn_tint(self):
         for season in seasons.SEASONS:
             adjustments = seasons.config(season).decode().split('[MATERIAL_ADJUSTMENT_...]')[1:]

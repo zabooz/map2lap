@@ -24,6 +24,9 @@ with no draft, Save or Undo entry. The weather helper: [rust.md](rust.md#csp-wea
 - **Online CSP loads no weather controller** and guesses the type from the weather name: `weather.online_name` gives
   names that yield the offline types; the race server sends the same. Online, fog cannot mix with rain or snow.
 - In Kunos lobbies each client writes the season date to `LIGHTING.__CM_DATE`; CSP 0.2.11 uses the local date there.
+- The ground's season goes by mesh names, in two places that must agree: `seasons.GROUND_MESHES` and `isGround` in
+  `assets/weather/snow_cover.lua`. Studio's land and runoff are `1GRASS_studio_` and `1GRAVEL_studio_`; its ragged rims
+  (`nocol_fringe_gra`) only get CSP's own winter. Studio designs of the Space group keep their ground.
 - Native autumn tint on TreeFX stays zero: deciduous atlases bring their own colours, evergreens stay green.
 - Wipers: snow clearing needs an active wiper mode and a changing phase; the phase alone drifts while parked.
 - Tree spacing in the same tab is a persistent edit ([editor-tools.md](editor-tools.md)).

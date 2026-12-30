@@ -41,6 +41,9 @@ import {studioShells} from "./studioShells";
 import {studioScenery} from "./studioScenery";
 import {studioRoadLights} from "./studioRoadLights";
 import {coat,PAINT_SHADER,studioGroundPaint} from "./studioGroundPaint";
+import {SEASON_SHADER,seasonedGround} from "./studioSeason";
+import {seasonNumber} from "./seasons";
+import type {StudioSeason} from "../../studio/season";
 import type {GroundStroke} from "../../studio/ground/strokes";
 import {painter,relight,type Sculpted} from "../../studio/sculpt/painter";
 import type {Relief} from "../../studio/sculpt/relief";
@@ -63,7 +66,7 @@ function grassDetail() {
 /** Warm grass on sunlit slopes, and exposed rock on steep cuts. It reaches the road as it is: a strip of another colour would look like a shoulder, with the grip of grass. */
 function groundMaterial(detail:THREE.DataTexture,shade:THREE.DataTexture,paint:ReturnType<typeof studioGroundPaint>["uniforms"] & ReturnType<typeof studioPaving>["uniforms"]) {
   return new THREE.ShaderMaterial({
-    uniforms:{...paint,front:{value:Infinity},back:{value:0},edge:{value:1},ink:{value:new THREE.Color()},detail:{value:detail},heights:{value:new THREE.Vector2()},plan:{value:false},night:{value:false},
+    uniforms:{...paint,front:{value:Infinity},back:{value:0},edge:{value:1},ink:{value:new THREE.Color()},detail:{value:detail},heights:{value:new THREE.Vector2()},plan:{value:false},night:{value:false},m2lSeason:{value:1},
       palette:{value:landColours().map(()=>new THREE.Color())},pattern:{value:0},
       tileCount:{value:0},metres:{value:new THREE.Vector4(1,1,1,1)},wallMetres:{value:0},wallDye:{value:new THREE.Vector3()},wallMean:{value:0},baseDye:{value:new THREE.Vector3()},baseMean:{value:0},
       soilR:{value:detail},soilG:{value:detail},soilB:{value:detail},soilA:{value:detail},wall:{value:detail},
@@ -114,6 +117,7 @@ function groundMaterial(detail:THREE.DataTexture,shade:THREE.DataTexture,paint:R
       varying vec2 vergeDistance;
       ${PAINT_SHADER}
       ${PAVING_SHADER}
+      ${SEASON_SHADER}
       ${ROCK_SHADER}
       /** A scan in another colour, or in its own without a mean. */
       vec3 dyed(vec3 scan,vec3 dye,float mean) {
@@ -205,6 +209,8 @@ function groundMaterial(detail:THREE.DataTexture,shade:THREE.DataTexture,paint:R
         // Over ground and walls alike, and as bright as on the runoff beside it.
         if (d>=0.) paint(p.xz,1.,colour,relief);
         vec3 lit=normalize(up+relief-up*dot(relief,up));
+        // Streets stay clear, as in AC.
+        if (d>=0.) colour=mix(seasoned(colour,lit.y),colour,paved*(1.-painted));
         colour*=daylight(lit);
         colour*=1.-texture2D(shade,(p.xz-bounds.xy)/bounds.zw).r;
         if (night) {
@@ -295,7 +301,7 @@ export function studioTerrain(canvas:HTMLCanvasElement,renderer:THREE.WebGLRende
   const soil=new THREE.Mesh(new THREE.BufferGeometry(),new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide}));
   const lane=new THREE.Mesh(new THREE.BufferGeometry(),new THREE.MeshPhongMaterial({side:THREE.DoubleSide}));
   const shells=studioShells(scenery.paints);
-  const verges=studioShells(scenery.paints,material=>coat(material,paint.uniforms));
+  const verges=studioShells(scenery.paints,material=>coat(material,paint.uniforms),material=>seasonedGround(material,baseMaterial.uniforms.m2lSeason));
   marks.add(lines);
   group.add(top,soil,lane,marks,scenery.group,own.group,strewn.group,shells.group,verges.group);
   group.visible=false;
@@ -785,6 +791,10 @@ export function studioTerrain(canvas:HTMLCanvasElement,renderer:THREE.WebGLRende
       own.night(value);
       strewn.night(value);
       glows.night(value);
+    },
+    season(value:StudioSeason) {
+      const season=baseMaterial.uniforms.m2lSeason.value=seasonNumber(value);
+      for (const plants of [scenery,own,strewn]) plants.season(season);
     },
     get sky() { return sky; },
     /** The painted lines of a road that has no design's picture. */

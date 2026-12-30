@@ -42,6 +42,7 @@ import {useSettings} from "./hooks/useSettings";
 import {useStored} from "./hooks/useStored";
 import {fetchTrackEditorState, useTrackEditorState, kunosKey, useKunosTracks, useMusicTracks, useTracks} from "./hooks/useTracks";
 import {useKunosImport} from "./hooks/useKunosImport";
+import {weatherOf} from "./editor/scene/weather";
 import {KIND_LABELS, musicTiming, settingLabel} from "./musicSettings";
 import type {BuildOptions, EditorLoadStatus, Mode, MusicKind, SongChoice, SongDrive, Tab, TimedMode, Track, TrackGroup} from "./types";
 
@@ -323,8 +324,8 @@ export function App() {
   const goTitle = busy ? undefined : !acOk ? NO_AC : !mine ? undefined : picked?.edited ? "Open it in the Editor" : "Build it again with this version and replace it";
 
   const startPlay = (name: string, kind?: Mode | MusicKind, abTiming?: boolean) => {
-    const lanes = tracks.find(track => track.name === name)?.lanes;
-    choose(lanes ? {name, lanes} : name, timedMode(kind, abTiming));
+    const track = tracks.find(track => track.name === name), lanes = track?.lanes;
+    choose(lanes ? {name, lanes} : name, timedMode(kind, abTiming), undefined, weatherOf(track));
   };
   const playSong = (name: string, song: SongDrive) => choose({name, song}, musicTiming(song.kind), songStartHour(song.world));
   const playButton = (name: string, kind?: Mode | MusicKind, abTiming?: boolean) => (
@@ -422,9 +423,9 @@ export function App() {
             <Suspense fallback={<div>Loading garage…</div>}>
               <Garage key={settings.settings?.ac_path} view={garageView} details={garageDetails} tracks={tracks} busy={busy || starting}
                 onDrive={(t, initialCar, skin, remember) => choose({name: t.name, initialCar, skin, garage: {
-                  remember, tracks: tracks.filter(track=>track.kn5_bytes).map(({name,title,kind,ab_timing}) =>
-                    ({name,title,timedMode:timedMode(kind,ab_timing)})),
-                }}, timedMode(t.kind, t.ab_timing))} />
+                  remember, tracks: tracks.filter(track=>track.kn5_bytes).map(({name,title,kind,ab_timing,season}) =>
+                    ({name,title,season,timedMode:timedMode(kind,ab_timing)})),
+                }}, timedMode(t.kind, t.ab_timing), undefined, weatherOf(t))} />
             </Suspense>
           </ErrorBoundary>}
           {tab === "music" && <MusicPane view={musicView} detailsHost={musicDetails} details={(choice, ownJob) => <>

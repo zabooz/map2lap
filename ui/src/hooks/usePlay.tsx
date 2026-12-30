@@ -7,7 +7,7 @@ import type {SongDrive, TimedMode} from "../types";
 
 const STARTING_MS = 5000;       // how long Play stays "Starting …": AC's window takes a while, the server answers at once
 export type RadioDrive = {station: string};
-export type TestTrack = {name:string; title:string; timedMode?:TimedMode};
+export type TestTrack = {name:string; title:string; season?:"autumn"|"winter"; timedMode?:TimedMode};
 type GarageDrive = {tracks:TestTrack[]; remember:(name:string)=>void};
 export type SessionMode = "practice" | "hotlap" | "race";
 export type GripEdits = {preset?: string; start?: number; variation?: number};

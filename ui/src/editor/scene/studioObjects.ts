@@ -22,7 +22,7 @@ export function studioObjects(renderer?: THREE.WebGLRenderer, pace?: Pace) {
     show(current, plants ? undefined : i=>plantIds.has(current!.ids[i]));
   };
   return {
-    ...picker, group, follow: scenery.follow, night: scenery.night, bare: scenery.bare,
+    ...picker, group, follow: scenery.follow, night: scenery.night, season: scenery.season, bare: scenery.bare,
     plantIds,
     vegetation(visible:boolean) {
       if (plants===visible) return;

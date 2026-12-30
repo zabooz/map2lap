@@ -3,7 +3,9 @@
 .tools { position: absolute; inset: 0; }
 .tools:is([data-tool=points],[data-tool=freehand],[data-tool=brush],[data-tool=texture]) canvas { cursor: crosshair; }
 .marks { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; touch-action: none; }
-.preview span { position: absolute; bottom: 18px; left: 18px; right: 18px; font-size: 13px; color: var(--muted); pointer-events: none; }
+.preview span { position: absolute; bottom: 18px; left: 18px; right: 18px; font-size: 13px; color: var(--muted); pointer-events: none;
+  /* Also readable over snow and sand. */
+  text-shadow: 0 0 2px var(--bg), 0 0 4px var(--bg), 0 0 7px var(--bg); }
 .preview[data-plan=true] { pointer-events: none; background: transparent; opacity: .48; }
 .preview[data-plan=true][data-design=true] { opacity: .8; }
 @container (max-width: 510px) {

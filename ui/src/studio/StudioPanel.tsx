@@ -12,6 +12,8 @@ import {TrackGenerator} from "./TrackGenerator";
 import {DesignPicker} from "./DesignPicker";
 import type {FastDesign} from "./fastDesign";
 import {LaneFields} from "./LaneFields";
+import {seasonOf,withSeason} from "./season";
+import {SeasonChoice} from "./SeasonChoice";
 import {SceneryControls} from "./SceneryControls";
 import {DEFAULT_TERRAIN,chooseWorld,generatedTerrain,LANDSCAPES,measuredTerrain,setGeneration,TERRAIN_LIMITS,worldLimits,type TerrainSettings} from "./landscape";
 import {measuredWidth} from "./measured/map";
@@ -186,6 +188,7 @@ export function TerrainControls({model,action}:{model:Studio; action:ReactNode})
       {!deck && <>
         <BaseGround value={plan.terrain?.cover} choose={(cover,preview)=>update({cover},preview)} own={own}/>
         <Cliffs value={plan.terrain?.cliff} choose={(cliff,preview)=>update({cliff},preview)} own={own}/></>}
+      <SeasonChoice plan={plan} choose={season=>{if (season!==seasonOf(plan)) change(withSeason(plan,season));}}/>
     </section>
     <Group title={deck ? "Asteroid belt" : "Relief"} label="Landform" off={flat} actions={<>
       <button className={styles.icon} aria-label="Previous variation" disabled={flat} onClick={()=>update({seed:terrain.seed===1 ? TERRAIN_LIMITS.seed[1] : terrain.seed-1})}>

@@ -24,6 +24,22 @@ class StudioServerTest(unittest.TestCase):
         self.assertEqual(status, 500)
         self.assertIn("compress", body["error"])
 
+    def test_the_page_gets_the_files_of_a_season_and_an_explanation_without_one(self):
+        import io
+        import json
+        import zipfile
+        self.handler.path = "/api/studio/season"
+        for season, expected in (("winter", 200), ("spring", 400)):
+            body = json.dumps({"season": season, "world": "touge", "trees": ""}).encode()
+            self.handler.headers, self.handler.rfile = {"Content-Length": str(len(body))}, io.BytesIO(body)
+            status, answer, *_ = self.handler.do_POST()
+            self.assertEqual(expected, status)
+            if status == 200:
+                with zipfile.ZipFile(io.BytesIO(answer)) as files:
+                    self.assertEqual({"extension/map2lap_seasons.ini", "extension/map2lap_snow_cover.lua"}, set(files.namelist()))
+            else:
+                self.assertIn("season", answer["error"])
+
     def test_insufficient_memory_releases_the_installation_and_explains_the_failure(self):
         with (patch.object(server.route_race, "ac_running", return_value=False),
               patch.object(server, "_build_blocker", return_value=None),

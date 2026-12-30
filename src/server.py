@@ -14,6 +14,7 @@ from concurrent.futures.process import BrokenProcessPool
 import configparser
 import json
 import gzip
+import io
 import logging
 import math
 import os
@@ -29,6 +30,7 @@ import threading
 import time
 import traceback
 import webbrowser
+import zipfile
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -51,7 +53,7 @@ from app import (acplugin, ailanejobs, assetloader, assetsync, builtroad, csp, d
 from app.paths import ROOT, SRC  # noqa: E402
 from track import songpresets  # noqa: E402
 from app import garage, garagebench, garagebodydecals, garagesidewall, musicsource, musictrack, multiplayer, official, racecarassets, raceview, sitefeed  # noqa: E402
-from app import kunosimport, kunostracks, kunosview, lobby, lobbydigest, lobbyfresh, studioinstall, studiotextures, studiotrees, trackfiles  # noqa: E402
+from app import kunosimport, kunostracks, kunosview, lobby, lobbydigest, lobbyfresh, studioinstall, studioseason, studiotextures, studiotrees, trackfiles  # noqa: E402
 from server_editor import EditorHandlers, IMAGE_TYPES  # noqa: E402
 from server_library import LAYOUT, LibraryHandlers, MATERIAL_UPLOADS  # noqa: E402
 from server_roadtools import RoadToolHandlers  # noqa: E402
@@ -1857,6 +1859,27 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
         except OSError:
             return self._send(500, {"error": "Could not store the pictures of this track. Check the free space."})
 
+    def _studio_season(self):
+        """The files that make a Studio export autumn or winter, as an uncompressed ZIP."""
+        if not self._own_page():
+            return self._send(403, {"error": "Only the page itself can prepare a Studio track."})
+        length = self.headers.get("Content-Length", "")
+        if not length.isdecimal() or len(length) > 10 or not 0 < int(length) <= studioinstall.MAX_LISTING:
+            self.close_connection = True
+            return self._send(413, {"error": "This track has too many plants."})
+        try:
+            body = self._body()
+            made = studioseason.files(body["season"], body.get("world"), body.get("trees", ""))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return self._send(400, {"error": "Map2Lap does not have this season. Refresh Map2Lap and export again."})
+        except OSError:
+            return self._send(500, {"error": "Could not prepare the season of this track. Check the free space."})
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as archive:
+            for path, data in made.items():
+                archive.writestr(path, data)
+        return self._send(200, out.getvalue(), "application/zip")
+
     def _install_studio(self):
         """One local upload. Serialize publishing with game launches and track saves. ?replace=: the installed track whose place it takes."""
         if not self._own_page("application/zip"):
@@ -2491,6 +2514,8 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             return self._install_studio()
         if self.path == "/api/studio/textures":
             return self._studio_textures()
+        if self.path == "/api/studio/season":
+            return self._studio_season()
         if self.path == "/api/studio/resources":
             return self._studio_resource()
         if self.path == "/api/studio/draft":

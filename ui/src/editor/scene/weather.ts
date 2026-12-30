@@ -6,6 +6,8 @@ export type WeatherOptions = {kind: "dry" | "rain" | "snow"; intensity: "light" 
 export const DEFAULT_WEATHER: WeatherOptions = {kind: "dry", intensity: "light", windDirection: 0, windSpeed: 0, fog: false, windscreenSnow: true, season: "summer",
   airTemperature: 20, roadTemperature: 26};
 export const MAX_WIND_KMH = 100;
+/** The usual weather in the season that a track was exported in. Pure. */
+export const weatherOf = (track?: {season?: Season}): WeatherOptions => ({...DEFAULT_WEATHER, season: track?.season ?? "summer"});
 
 /** Snow always has winter scenery; the remembered selection remains available when snowfall is turned off. Pure. */
 export const effectiveSeason = (options: WeatherOptions): Season => options.kind === "snow" ? "winter" : options.season;

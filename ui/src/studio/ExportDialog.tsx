@@ -14,6 +14,7 @@ import type {Guest} from "./objects/glbModel";
 import type {ExportJob, ExportMessage, GuestJob} from "./export.worker";
 import type {Layout} from "./layout";
 import {pitOf} from "./startPit";
+import {seasonNames,seasonOf} from "./season";
 import {studioWorker} from "./offline";
 import {Icon} from "./StudioIcons";
 import type {Shelf} from "./files/kept";
@@ -175,6 +176,7 @@ export function ExportDialog({model,acReady,onInstalled}:{model:Studio} & Instal
     // Without the list a new track is still possible.
     readShelf(new AbortController().signal).then(setShelf).catch(()=>setShelf({saved:[],installed:[]}));
   };
+  const season=seasonOf(plan);
   const world=SONG_DESIGNS.find(name=>designKey(name)===plan.fastDesign?.world);
   const action=direct ? replacing ? "Replace track" : "Install track" : ac ? "Download ZIP" : format==="glb" ? "Download GLB" : "Download blueprint";
   return <>
@@ -190,7 +192,7 @@ export function ExportDialog({model,acReady,onInstalled}:{model:Studio} & Instal
       </div>
       <div className={styles.summary}>
         <strong>{plan.name.trim() || "Untitled track"}</strong>
-        <span>{closed ? "Circuit" : "Route"} · {(surface.length/1000).toFixed(2)} km · Terrain{world && " · "+world}</span>
+        <span>{closed ? "Circuit" : "Route"} · {(surface.length/1000).toFixed(2)} km · Terrain{world && " · "+world}{season!=="summer" && " · "+seasonNames[season]}</span>
       </div>
       <div className={styles.choices}>
         <button type="button" aria-pressed={ac} onClick={()=>setFormat("ac")}>
@@ -221,7 +223,7 @@ export function ExportDialog({model,acReady,onInstalled}:{model:Studio} & Instal
         </>
           : <p>Road and terrain are separate meshes in metres. {world
           ? "Fast Design models include textures and individually movable objects with shared mesh data."
-          : "Add a Fast Design to include its scenery and textures."}</p>}
+          : "Add a Fast Design to include its scenery and textures."}{season!=="summer" && " The season is only in Assetto Corsa."}</p>}
       </div>
       <div className={styles.footer}>
         <button type="button" className={styles.cancel} onClick={()=>dialog.current?.close()}>Cancel</button>

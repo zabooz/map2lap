@@ -4,6 +4,7 @@ import {studioPreview, type ProjectedHeights} from "../editor/scene/studioPrevie
 import {distance, sectionAt, type Vec} from "./curves";
 import type {Camera} from "./drawing";
 import {measuredTerrain} from "./landscape";
+import {seasonOf} from "./season";
 import {EdgeGrips} from "./EdgeBands";
 import {PreviewHeights} from "./PlanHeights";
 import {BankMark, Handles, Points, Sketch, StartMarks, type Placing} from "./PlanMarks";
@@ -161,6 +162,8 @@ export function StudioPreview({model,planCamera,heights}: {model:Studio; planCam
   useEffect(()=>{ scene.current?.vegetation(objects.showVegetation); },[objects.showVegetation]);
   const night=model.night;
   useEffect(()=>{ scene.current?.night(night); },[night]);
+  const season=seasonOf(plan);
+  useEffect(()=>{ scene.current?.season(season); },[season]);
   useEffect(()=>{
     if (inPlan) return;
     const pin = ({s,h}:{s:number;h:number}) => ({...sectionAt(road,s).position,h});

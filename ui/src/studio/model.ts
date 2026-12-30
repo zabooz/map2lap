@@ -29,7 +29,8 @@ export interface Kit {
 /** A temporary geometry key, never a saved model ID. */
 export const fittedKey=(key:string)=>key.startsWith("@land/");
 
-export type ModelBank=Record<string,{parts:Part[]}>;
+/** plant: the species of one that TreeFX draws in AC. */
+export type ModelBank=Record<string,{parts:Part[];plant?:string}>;
 
 export interface Paint {
   name:string; colour?:number[]; texture?:string; cutout?:boolean; transparent?:boolean; normalMap?:string; wet?:boolean; emissive?:number[];

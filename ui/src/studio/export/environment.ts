@@ -111,8 +111,9 @@ function sources({plan,meshes,surface,course,bounds}:Scene,add:Add) {
   }
 }
 
-/** Only trusted scripts and textures from the build. Positions come from this layout, not a song. */
-export function worldFiles(scene:Scene,effects:Effects|undefined,base:string,add:Add,defaultSurfaces:string) {
+/** Only trusted scripts and textures from the build. Positions come from this layout, not a song. base, last: settings of the track before
+ * and after those of the design. */
+export function worldFiles(scene:Scene,effects:Effects|undefined,base:string,add:Add,defaultSurfaces:string,last="") {
   const world=scene.plan.fastDesign?.world;
   const recipe=world && effects?.worlds[world];
   add("data/surfaces.ini",recipe && effects ? decodeBytes(effects.assets[recipe.surfaces]) : defaultSurfaces);
@@ -126,5 +127,5 @@ export function worldFiles(scene:Scene,effects:Effects|undefined,base:string,add
       add("extension/map2lap_glints.png",maskPng(2048,rows,pixels,3));
     }
   }
-  if (base || recipe) add("extension/ext_config.ini",base+(recipe?.config ?? ""));
+  if (base || recipe || last) add("extension/ext_config.ini",base+(recipe?.config ?? "")+last);
 }

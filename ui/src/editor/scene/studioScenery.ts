@@ -9,6 +9,8 @@ import {mergeGeometries} from "three/addons/utils/BufferGeometryUtils.js";
 import {CACHE_PIXELS,studioAtlas,worthCaching} from "./studioAtlas";
 import {partGeometry,studioMaterials} from "./studioMaterials";
 import {freely,MOST} from "./studioPace";
+import {foliageOf} from "../../studio/season";
+import {bindSeason,type SeasonValue} from "./seasons";
 
 type Camera=THREE.PerspectiveCamera|THREE.OrthographicCamera;
 type Batch=InstanceBatch & {fx?:Effect;flow:boolean;detail:Uint8Array;pixels:Float32Array;near:THREE.InstancedMesh;cached?:THREE.InstancedMesh;cacheable:boolean;hidden?:boolean};
@@ -28,9 +30,11 @@ export function pictureSize(triangles:number[],total:number,now=0,room=MOST) {
   return CACHE_PIXELS;
 }
 
-/** One transform buffer per asset, including buildings with multiple textured material groups. */
-function original(key:string,parts:Part[],paints:ReturnType<typeof studioMaterials>) {
-  const materials=parts.map(p=>paints.finish(p.material));
+/** One transform buffer per asset, including buildings with multiple textured material groups. plant: its species, whose leaves follow the season. */
+function original(key:string,parts:Part[],paints:ReturnType<typeof studioMaterials>,season:SeasonValue,plant?:string) {
+  const foliage=plant && foliageOf(plant);
+  const materials=parts.map(p=>foliage ? paints.finish(p.material,foliage,m=>bindSeason(m as THREE.MeshLambertMaterial,season,true,foliage!=="evergreen",foliage==="golden"))
+    : paints.finish(p.material));
   let geometry:THREE.BufferGeometry|undefined;
   return {parts,materials,fx:effect(key,parts),flow:parts.some(p=>!!p.material.flow),
     get draw() {
@@ -71,13 +75,23 @@ export function studioScenery(renderer?:THREE.WebGLRenderer,pace=freely()) {
   const batches:Batch[]=[],lights:THREE.PointLight[]=[];
   const bulbs:{distance:number;spec:Light;point:number[]}[]=[];
   const frustum=new THREE.Frustum(),projection=new THREE.Matrix4(),sphere=new THREE.Sphere(),volume=new THREE.Box3();
+  const weather:SeasonValue={value:1};
   let dark=false,small=0,bare:((cell:InstanceCell)=>boolean)|undefined;
   function night(value:boolean) {
     if (dark===value) return;
     dark=value;
     paints.night(value);
-    // Distant models bake their lighting into a view atlas. Drop only these
-    // views and rebuild lazily, keeping original geometry and matrices.
+    redraw();
+  }
+  /** value: seasonNumber. */
+  function season(value:number) {
+    if (weather.value===value) return;
+    weather.value=value;
+    redraw();
+  }
+  /** Distant models bake their light and their leaves into a view atlas. Drop only these
+   * views and rebuild lazily, keeping original geometry and matrices. */
+  function redraw() {
     for (const batch of batches) if (batch.cached) {
       batch.cached.removeFromParent();
       batch.cached.dispose();
@@ -221,7 +235,8 @@ export function studioScenery(renderer?:THREE.WebGLRenderer,pace=freely()) {
     return moving;
   }
   return {
-    group,follow,paints,reset,night,
+    group,follow,paints,reset,night,season,
+    materials:(key:string)=>assets.get(key)?.materials ?? [],
     /** Leave out the cells whose ground does not show yet. */
     bare(test?:(cell:InstanceCell)=>boolean) { bare=test; },
     load(models:ModelBank,sheets:Scans={},sky?:string,shapes:Record<string,unknown>=models) {
@@ -230,10 +245,10 @@ export function studioScenery(renderer?:THREE.WebGLRenderer,pace=freely()) {
       for (const key of temporary) if (!shapes[key] || models[key]) {
         assets.get(key)?.dispose(); assets.delete(key); temporary.delete(key);
       }
-      for (const [key,{parts}] of Object.entries(models)) {
+      for (const [key,{parts,plant}] of Object.entries(models)) {
         if (fittedKey(key)) temporary.add(key);
         if (assets.has(key)) { singles?.dispose(); assets.get(key)!.dispose(); }
-        assets.set(key,original(key,parts,paints));
+        assets.set(key,original(key,parts,paints,weather,plant));
       }
     },
     hide(hidden:DesignLayer[]=[]) {

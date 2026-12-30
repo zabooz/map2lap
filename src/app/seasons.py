@@ -2,6 +2,7 @@
 from collections import Counter
 from functools import cache
 import hashlib
+import json
 import math
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -15,7 +16,10 @@ SEASONS = ('spring', 'summer', 'autumn', 'winter')
 # On dense slopes the last partial upload then draws shrubs using stale tree positions and sizes.
 TREE_BATCH_SIZE = 1000
 # Saved paints hide the source ground and draw tracknative's non-colliding region copies instead.
-GROUND_MESHES = '1ROAD_ground_?, 1GRASS_ground_?, 1GRAVEL_ground_?, nocol_ground_m2l_?, nocol_far_?'
+# Track Studio calls its land 1GRASS_studio, the runoff beside the road 1GRAVEL_studio_edge or 1GRASS_studio_edge, and their ragged
+# rims nocol_fringe_grass or _gravel (ui/src/studio/export/grip.ts, assetto.ts). Keep the names in assets/weather/snow_cover.lua in step.
+GROUND_MESHES = ('1ROAD_ground_?, 1GRASS_ground_?, 1GRASS_studio_?, 1GRAVEL_ground_?, 1GRAVEL_studio_?, '
+                 'nocol_ground_m2l_?, nocol_far_?, nocol_fringe_gra?')
 # Dedicated roof texture families only; office glass and concrete walls must not receive roof snow.
 # Keep the Editor's isRoofMaterial selector in scene/seasons.ts in step with this list.
 ROOF_KINDS = ('rsl', 'rsh', 'rme', 'rfl', 'fbc', 'veg', 'pol', 'sol', 'tha', 'rgl', 'grv', 'bit', 'rtl', 'cop')
@@ -33,10 +37,34 @@ def resolve(options):
     return 'winter' if options['kind'] == 'snow' else options['season']
 
 
-def config(season, tree_list=False, *, bright_snow=False):
-    """Native material/TreeFX conditions, without changing global CSP settings or session date. Pure."""
+def _has_seasons(track):
+    """Whether the ground of the track folder changes with the season. A Studio design of the Space group is a planet or a deck:
+    lava and red sand under snow look wrong, and some of them draw their ground themselves. Any other track lies on Earth."""
+    from track import songdesign
+    try:
+        plan = json.loads((Path(track) / 'data/studio.m2l.json').read_bytes())
+        return songdesign.WORLDS[plan['fastDesign']['world']]['group'] == 'Earth'
+    except (OSError, ValueError, KeyError, TypeError):
+        return True                 # (no Studio track, one without a design, or a blueprint that cannot be read)
+
+
+def _ground(condition, key, value):
+    """The adjustment that gives all ground meshes the shader value key while condition holds. Pure."""
+    return f'''[MATERIAL_ADJUSTMENT_...]
+MESHES={GROUND_MESHES}
+CONDITION={condition}
+KEY_0={key}
+VALUE_0={value}
+OFF_VALUE_0=0
+'''
+
+
+def config(season, tree_list=False, *, bright_snow=False, ground=True):
+    """Native material/TreeFX conditions, without changing global CSP settings or session date. ground: whether the land takes
+    the season too. Pure."""
     winter, autumn = (0.5 if season == 'winter' else 0), (0.85 if season == 'autumn' else 0)
     cover = bright_snow and season == 'winter'
+    land = _ground('M2L_SEASON_WINTER', 'seasonWinter', 1) + _ground('M2L_SEASON_AUTUMN', 'seasonAutumn', 0.5) if ground else ''
     return f'''[CONDITION_...]
 NAME=M2L_SEASON_WINTER
 INPUT=ONE
@@ -47,19 +75,7 @@ NAME=M2L_SEASON_AUTUMN
 INPUT=ONE
 LUT=(|0={autumn}|1={autumn}|)
 LAG=0
-[MATERIAL_ADJUSTMENT_...]
-MESHES={GROUND_MESHES}
-CONDITION=M2L_SEASON_WINTER
-KEY_0=seasonWinter
-VALUE_0=1
-OFF_VALUE_0=0
-[MATERIAL_ADJUSTMENT_...]
-MESHES={GROUND_MESHES}
-CONDITION=M2L_SEASON_AUTUMN
-KEY_0=seasonAutumn
-VALUE_0=0.5
-OFF_VALUE_0=0
-[MATERIAL_ADJUSTMENT_...]
+{land}[MATERIAL_ADJUSTMENT_...]
 MATERIALS={', '.join(kind + '_?' for kind in ROOF_KINDS)}
 CONDITION=M2L_SEASON_WINTER
 KEY_0=seasonWinter
@@ -81,6 +97,7 @@ def install(track, season='summer'):
     ext = Path(track).resolve() / 'extension'
     ext.mkdir(parents=True, exist_ok=True)
     bright_snow = season == 'winter' and (Path(track) / 'data/map2lap.json').is_file()
+    ground = _has_seasons(track)
     aliases = {}
     for path in (ext / 'trees').glob('*.bin'):
         if path.name.startswith('m2l_runtime_'):
@@ -125,6 +142,7 @@ def install(track, season='summer'):
         bales = balesnow.prepare(ext.parent)
         cover = (Path(ROOT) / 'assets/weather/snow_cover.lua').read_bytes()
         cover = cover.replace(b'__HAS_BALES__', b'true' if bales else b'false')
+        cover = cover.replace(b'__GROUND_COVER__', b'true' if ground else b'false')
         cover = cover.replace(b'__ROOF_KINDS__', ' '.join(ROOF_KINDS).encode())
         paved = _paved_regions(Path(track))
         paved_file = ext / 'map2lap_snow_paved.txt'
@@ -135,7 +153,7 @@ def install(track, season='summer'):
     cars = parkedmodels.seasonal_script(ext.parent, season == 'winter')
     if cars is not None:
         _write(ext / parkedmodels.SCRIPT, cars)
-    _write(ext / 'map2lap_seasons.ini', config(season, listing.is_file(), bright_snow=bright_snow))
+    _write(ext / 'map2lap_seasons.ini', config(season, listing.is_file(), bright_snow=bright_snow, ground=ground))
 
 
 def _paved_regions(track):

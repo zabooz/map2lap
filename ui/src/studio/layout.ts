@@ -78,6 +78,7 @@ export interface Layout extends TrackShape {
   pit?: PitLane | "none"; // without it a design adds pits of its own where they fit
   ground?: GroundStroke[]; // textures painted on the land, in the order they were painted
   terrain?: TerrainSettings;
+  season?: "autumn" | "winter"; // of the land and its plants, summer without it
   paving?: RoadLook; // the surface and lines of the road
   sculpt?: Relief; // the land shaped by hand
   resources?: Resources; // immutable model and picture packs in the library

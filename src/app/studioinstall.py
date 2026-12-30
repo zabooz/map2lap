@@ -15,7 +15,7 @@ import zlib
 import numpy as np
 from PIL import Image
 
-from app import mytracks, settings, studioconvert, studiodesign, studiotrees, system, version
+from app import mytracks, settings, studioconvert, studiodesign, studioseason, studiotrees, system, version
 from app.paths import SRC
 from track import kn5, wateranimation
 
@@ -24,6 +24,8 @@ MAX_UPLOAD = 2**32-1
 # Match MAX_FILE in ui/src/studio/project.ts. Sculpt tiles and long paint strokes can exceed 200 MB together.
 MAX_PROJECT = 256 * 1024**2
 MAX_METADATA = 8 * 1024**2
+# A line per plant, 90 bytes each: far more plants than a track can draw.
+MAX_LISTING = 128 * 1024**2
 WORK = re.compile(r"\.studio-map2lap-([0-9]+)-[a-z0-9_]{8}")
 # The most grid places of a drawn track: SLOTS in ui/src/studio/startPit.ts.
 SLOTS = 32
@@ -73,7 +75,7 @@ def _project(archive):
             if not isinstance(project, dict):
                 raise ValueError("Invalid Studio blueprint.")
             # Keep only what installation reads. The full recipe is streamed unchanged into the track.
-            keys = ("name", "version", "nodes", "closed", "width", "source", "fastDesign", "geo", "credits")
+            keys = ("name", "version", "nodes", "closed", "width", "source", "fastDesign", "geo", "credits", "season")
             return {k: project[k] for k in keys if k in project}
     return {}
 
@@ -129,7 +131,21 @@ def _bundle(archive, project):
             visuals.add("extension/"+studiodesign.SOURCES[world])
         if world in studiodesign.WET:
             visuals.update(GLINTS)
+    if season := studioseason.of(project):
+        known = set(fixed)
+        config = fixed[CONFIG] if placed or planted or CONFIG in visuals else b""
+        fixed.update(studioseason.files(season, design and design["world"], _listing(archive) if planted else ""))
+        fixed[CONFIG] = config + studioseason.CONFIG.encode("ascii")
+        visuals.update(fixed.keys() - known, {CONFIG})
     return fixed, visuals
+
+
+def _listing(archive):
+    """The plant list in an archive of a drawing."""
+    entry = next(e for e in archive.infolist() if e.filename.endswith("/"+studiotrees.LIST))
+    if entry.file_size > MAX_LISTING or entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+        raise ValueError("The Studio track has too many plants.")
+    return archive.read(entry).decode("utf-8")
 
 
 def _plant(archive, entry, path):
@@ -603,9 +619,10 @@ def _finish(ac, stage, layout, source, original=None, replace=None):
     mytracks.save(stage, dict(studio=True, title=title, built=time.time(), version=version.VERSION,
                               track_version=version.TRACK_VERSION, kind="circuit" if lap else "route",
                               length_m=length, width=layout["width"], points=[], line=None, area=None, area_m=None, tiles=1))
-    if lanes:
+    extra = {key: value for key, value in (("lanes", lanes), ("season", None if original else studioseason.of(layout))) if value}
+    if extra:
         path = stage / "data/map2lap.json"
-        path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "lanes": lanes}, ensure_ascii=False), encoding="utf-8")
+        path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), **extra}, ensure_ascii=False), encoding="utf-8")
     if original:
         studioconvert.finish(original, stage / (name+".kn5"))
     return {"name": name, "title": title}

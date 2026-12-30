@@ -8,6 +8,7 @@ import {attachRoad} from "./measured/roadPictures";
 import {compressed, leavesOf} from "./export/dds";
 import {textures} from "./export/textures";
 import {planted} from "./export/trees";
+import {seasonal} from "./export/season";
 import type {Layout} from "./layout";
 import {projectFile} from "./project";
 import {admit, type Guest} from "./objects/glbModel";
@@ -35,6 +36,7 @@ async function build({plan,format,memoryGb,painted,helper,cores=1}:ExportJob) {
   const scene=trackScene(plan,kit,memoryGb,format);
   progress("Preparing textures",.34);
   const plants=format==="ac" ? await planted(scene.meshes.filter(m=>m.matrices),kit.models) : undefined;
+  const season=format==="ac" ? await seasonal(plan,plants?.list ?? "") : undefined;
   // TreeFX brings the pictures of its plants.
   const shown=plants ? {...scene,meshes:[...scene.meshes.filter(m=>!m.matrices),...plants.rest]} : scene;
   const drawn=await textures(shown,kit,format==="ac",done=>progress("Preparing textures",.34+.16*done),team);
@@ -42,7 +44,7 @@ async function build({plan,format,memoryGb,painted,helper,cores=1}:ExportJob) {
   const {images,warning}=format==="ac" ? await compressed(drawn,leavesOf(shown.meshes.flatMap(m=>m.parts))) : {images:drawn};
   progress(format==="ac" ? "Packing Assetto Corsa files" : "Writing Blender scene",.68);
   const name=format==="ac" ? acFolder(plan.name) : slug(plan.name);
-  const file=project ? await assetto(scene,images,kit,name,project,team,plants) : glb(scene,images);
+  const file=project ? await assetto(scene,images,kit,name,project,team,plants,season) : glb(scene,images);
   self.postMessage({file,name:name+(format==="ac" ? ".zip" : ".glb"),count:scene.count,warning:[warning,plants?.warning].filter(Boolean).join(" ") || undefined} satisfies ExportMessage);
 }
 

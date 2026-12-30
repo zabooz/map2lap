@@ -43,6 +43,16 @@ function script.update()
   baleModel = baleHolder:loadKN5('map2lap_bale_snow.kn5')
 end
 
+-- False on the planets of Track Studio (seasons.py), whose ground has no winter.
+local groundCover = __GROUND_COVER__
+-- The visible ground that snow covers. Paved ground (1ROAD_ground_) stays clear. Keep seasons.GROUND_MESHES in step.
+-- A ragged rim (nocol_fringe_) only gets CSP's own winter: this opaque pass would light the asphalt between its blades.
+local function isGround(name, roadRegions)
+  local region = name:match('^nocol_ground_m2l_region_(%d+)_')
+  return name:match('^1GRASS_ground_') or name:match('^1GRASS_studio_') or name:match('^1GRAVEL_ground_')
+    or name:match('^1GRAVEL_studio_') or name:match('^nocol_far_') or (region and not roadRegions[region])
+end
+
 local batches
 local function texture(mesh, slot)
   local filename = mesh:getTextureSlotFilename(1, slot)
@@ -86,9 +96,7 @@ local function collect()
   for kind in roofs:gmatch('%w+') do roofKinds[kind] = true end
   for i = 1, #meshes do
     local name = meshes:name(i)
-    local region = name:match('^nocol_ground_m2l_region_(%d+)_')
-    if not meshes:isPhysicsOnlyMesh(i) and (name:match('^1GRASS_ground_') or name:match('^1GRAVEL_ground_')
-        or name:match('^nocol_far_') or (region and not roadRegions[region])
+    if not meshes:isPhysicsOnlyMesh(i) and (groundCover and isGround(name, roadRegions)
         or roofKinds[(meshes:materialName(i) or ''):match('^([^_]+)_')]) then
       local batch = batchFor(meshes:at(i))
       if batch then result[#result + 1] = batch end

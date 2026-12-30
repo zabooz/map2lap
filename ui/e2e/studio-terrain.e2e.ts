@@ -6,6 +6,7 @@ import {STORAGE_KEY} from "../src/studio/project";
 import {encodeTile} from "../src/studio/measured/map";
 import {addObjects} from "../src/studio/objects/objects";
 import {unzipSync} from "fflate";
+import type {Page} from "@playwright/test";
 
 // The land takes its place at once. Its way into sight has a test of its own.
 test.use({contextOptions:{reducedMotion:"reduce"}});
@@ -331,6 +332,53 @@ test("night preview works with a hand-placed lamp and stays selected after hidin
   await expect(canvas).toHaveAttribute("data-night","true");
   await night.click();
   await expect(canvas).toHaveAttribute("data-night","false");
+});
+
+/** The mean red, green and blue of the middle of the view, which shows the land with its road. */
+async function landColour(page:Page) {
+  const shot=await page.getByTestId("studio-preview").locator("canvas").screenshot();
+  return page.evaluate(async base64=>{
+    const image=await createImageBitmap(await (await fetch("data:image/png;base64,"+base64)).blob());
+    const copy=new OffscreenCanvas(image.width,image.height), c=copy.getContext("2d")!;
+    c.drawImage(image,0,0);
+    const {data}=c.getImageData(Math.floor(.35*image.width),Math.floor(.42*image.height),Math.floor(.3*image.width),Math.floor(.2*image.height)), sum=[0,0,0];
+    for (let i=0;i<data.length;i++) if (i%4<3) sum[i%4]+=4*data[i]/data.length;
+    return sum;
+  },shot.toString("base64"));
+}
+
+test("the season changes the land in the 3D view, belongs to the blueprint and is off on a planet",async ({page})=>{
+  const errors:string[]=[];
+  page.on("console",m=>{ if (/GL_INVALID_|Shader Error/.test(m.text())) errors.push(m.text()); });
+  await page.goto("/");
+  await page.getByTestId("nav-studio").click();
+  const plan=add({...blank(),name:"Meadow"},[{x:-200,y:0},{x:200,y:0}]);
+  await page.getByTestId("studio-file").setInputFiles({name:"meadow.m2l.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(plan))});
+  await expect(page.getByLabel("Blueprint name")).toHaveValue("Meadow");
+  await page.getByRole("tab",{name:"Design",exact:true}).click();
+  const canvas=page.getByTestId("studio-preview").locator("canvas"), season=page.getByRole("group",{name:"Season",exact:true});
+  await expect(canvas).toHaveAttribute("data-terrain","ready");
+  await expect(season.getByRole("button",{name:"Summer"})).toHaveAttribute("aria-pressed","true");
+  const summer=await landColour(page);
+  await season.getByRole("button",{name:"Winter"}).click();
+  await expect(canvas).toHaveAttribute("data-season","winter");
+  await expect(season.getByRole("button",{name:"Winter"})).toHaveAttribute("aria-pressed","true");
+  await expect.poll(async()=>Math.min(...await landColour(page))).toBeGreaterThan(Math.max(...summer)+30);
+  await season.getByRole("button",{name:"Autumn"}).click();
+  await expect(canvas).toHaveAttribute("data-season","autumn");
+  // Less green against red than in summer.
+  await expect.poll(async()=>{ const [r,g]=await landColour(page); return g/r; }).toBeLessThan(summer[1]/summer[0]-.05);
+  await button(page,"Undo").click();
+  await expect(canvas).toHaveAttribute("data-season","winter");
+  await page.reload();
+  await expect(canvas).toHaveAttribute("data-season","winter");
+  await page.getByRole("tab",{name:"Fast Design",exact:true}).click();
+  await button(page,"Choose design").click();
+  await button(page,"Lava").click();
+  await expect(canvas).toHaveAttribute("data-season","summer");
+  await page.getByRole("tab",{name:"Design",exact:true}).click();
+  for (const name of ["Summer","Autumn","Winter"]) await expect(season.getByRole("button",{name})).toBeDisabled();
+  expect(errors).toEqual([]);
 });
 
 test.describe("with motion",()=>{

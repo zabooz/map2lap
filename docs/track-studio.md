@@ -678,6 +678,10 @@ The Terrain switch brings the landscape back. The plan projects the same landsca
   at every corner, so no single steep face stands out. The texture brush covers walls
   too: in AC the painted faces of a wall join the ground (`reached` in `ground/pieces.ts`). Neither changes the grip, and
   changing a setting participates in Undo, the draft and the saved Blueprint.
+- **Season** beside them sets `plan.season`: autumn or winter, summer without it. It belongs to the land and works with a design too, except for
+  the Space group (`hasSeasons` in `season.ts`). The preview follows AC: `studioSeason.ts` gives ground and runoff the colours of CSP's season and
+  `snow_cover.lua`, on the strips named in `seasons.GROUND_MESHES`. Side streets, asphalt, buildings and rocks stay clear. Plants use the Editor's `bindSeason`.
+  Only the trees of `treefx.DECIDUOUS` shed or colour their leaves. The designs' own trees stay green in autumn and get snow in winter.
 - `terrainField.ts` samples both banked road edges, closes the ends of routes and blends the facing slopes of a
   hairpin. A smoothed reference height follows long climbs. Local peaks need embankments and dips need cuttings.
   Flat omits the added relief. Hills and ridges use repeatable noise anchored in world coordinates.
@@ -892,6 +896,10 @@ starts enabled when the configured AC folder is available.
   `studiodesign.surfaces` shares the selected Song contact settings with the browser and installer.
   Studio uses Morocco's sand sound and CSP sand particles on Desert runoff and generated dunes.
   The manual ground keeps its grass contact. Desert dust plumes follow the placed scree.
+- A track in autumn or winter carries its season in the folder, so Content Manager shows it without Play. `export/season.ts` asks
+  `POST /api/studio/season` for the files that Play would write (`app/studioseason.py`, through `seasons.install`) and adds them with the
+  include in the track's configuration and `season` in `data/map2lap.json`. The installer makes the same files again and compares them. This part of the
+  export needs the running server, and a track in summer does not. The Play dialog starts in the track's season.
 - `POST /api/studio/install` shares the launch and save locks. `app/studioinstall.py` checks the single-folder
   archive, bundled scripts and settings, meshes, markers and map files before publishing a new directory.
   The ZIP and unpacked track share a temporary folder on the AC volume. At startup `studioinstall.tidy` removes

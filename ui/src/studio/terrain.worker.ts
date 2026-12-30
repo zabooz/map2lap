@@ -24,6 +24,7 @@ import {pitSurface, shapeTerrain, terrainSites, type TerrainSites} from "./terra
 import {landSkin,panorama} from "./terrainPalette";
 import type {RoadTile,TerrainSkin} from "./terrainSkin";
 import {workerKit,type StudioPacks} from "./workerKit";
+import {plantOf} from "./export/trees";
 import type {OwnObjects} from "../editor/scene/studioObjects";
 import {admit,guestKey,type Guest} from "./objects/glbModel";
 import {clearOf,isBuilding,LANDSCAPE,modelKey,sitesOf,type Gone,type Site} from "./objects/generated";
@@ -126,7 +127,7 @@ function drawerOf(sent:{models:ReturnType<typeof modelCache>;pictures:Set<string
         for (const name of previewKeys(material)) if (!sent.pictures.has(name) && kit.sheets[name]) needed.add(name);
         transfer.push(position.buffer,normal.buffer,uv.buffer,indices.buffer);
       }
-      models[key]={parts};
+      models[key]={parts,plant:plantOf(key,kit.models[key])};
     }
     await Promise.all([...needed].map(async name=>{
       scans[name]=await previewSheet(kit.sheets[name]);
@@ -398,7 +399,7 @@ async function generate({ticket,net,surface,settings,memoryGb,design,sculpt,pavi
   for (const key of update.fresh) {
     const parts=modelParts(view,key,"preview");
     geometry(parts);
-    models[key]={parts};
+    models[key]={parts,plant:plantOf(key,view.models[key])};
   }
   const scans:Scans={},levels:Record<string,PictureLevel>={};
   const sheets=new Set((photos ?? []).map(view=>view?.texture));

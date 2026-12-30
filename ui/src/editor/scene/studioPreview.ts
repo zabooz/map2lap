@@ -4,6 +4,7 @@ import type {Vec} from "../../studio/curves";
 import type {Ribbon} from "../../studio/road";
 import type {EdgePoint, EdgeStrip} from "../../studio/roadEdges";
 import type {GroundStroke} from "../../studio/ground/strokes";
+import type {StudioSeason} from "../../studio/season";
 import type {Relief} from "../../studio/sculpt/relief";
 import type {SculptStroke} from "../../studio/sculpt/sculpt";
 import {PAINT_REPEAT,STRIPS} from "../../studio/pavement";
@@ -348,7 +349,7 @@ export function studioPreview(canvas:HTMLCanvasElement, annotate:(value:Projecte
   marker.visible=false;
   const layout=new THREE.Group();
   layout.add(ground,bands,bore,guide,course,seams,gap,edges,shade,marker,net);
-  let dark=false,lights=lighting();
+  let dark=false,season:StudioSeason="summer",lights=lighting();
   const nightSky=new THREE.Color(0x080f20);
   scene.add(...lights,layout);
   /** The ground replaces the grid and the flat preview of the shoulders. */
@@ -662,6 +663,7 @@ export function studioPreview(canvas:HTMLCanvasElement, annotate:(value:Projecte
       } catch { terrainError(); return; }
       scene.add(land.group,land.veil);
       land.night(dark);
+      land.season(season);
       land.vegetation(vegetation);
       land.rename(title);
       land.plan(!!plan);
@@ -691,6 +693,14 @@ export function studioPreview(canvas:HTMLCanvasElement, annotate:(value:Projecte
       lights=lighting(value);
       scene.add(...lights);
       land?.night(value);
+      render();
+    },
+    /** The season of the land and its plants, as in Assetto Corsa. */
+    season(value:StudioSeason) {
+      canvas.dataset.season=value;
+      if (value===season) return;
+      season=value;
+      land?.season(value);
       render();
     },
     rename(name:string) { title=name; land?.rename(name); render(); },

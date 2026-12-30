@@ -4,7 +4,7 @@ import {Seg} from "./Seg";
 import {useEffect, useRef, useState} from "react";
 import {createPortal} from "react-dom";
 import {get} from "../api";
-import {MAX_WIND_KMH, effectiveSeason, type WeatherOptions} from "../editor/scene/weather";
+import {MAX_WIND_KMH, effectiveSeason, weatherOf, type WeatherOptions} from "../editor/scene/weather";
 import type {GripEdits, PlaySession, SessionMode, TestTrack} from "../hooks/usePlay";
 import {useStored} from "../hooks/useStored";
 import {DEFAULT_LANES} from "../musicSettings";
@@ -138,7 +138,10 @@ export function PlayDialog({name, layout, song, lanes, radio, timedMode, initial
                 setMaxOpponents(null);
                 setGridError(false);
                 setAnswer({});
-                onTrack?.(testTracks[e.target.selectedIndex]);
+                const next = testTracks[e.target.selectedIndex];
+                // A season that the driver chose stays. One that came with the last track goes with it.
+                if (weather.season === weatherOf(testTracks.find(t => t.name === name)).season) update("season", weatherOf(next).season);
+                onTrack?.(next);
               }}>
                 {testTracks.map(t => <option key={t.name} value={t.name}>{t.title}</option>)}
               </select>

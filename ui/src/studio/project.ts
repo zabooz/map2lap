@@ -9,6 +9,7 @@ import {validBand} from "./band";
 import {distance, project, type ArcFit, type Curve, type Vec} from "./curves";
 import {BANK, count, next, STRUCTURES, validLanes, WIDTH, type Layout} from "./layout";
 import {validLook} from "./roadLook";
+import {validSeason} from "./season";
 import {TERRAIN_LIMITS,validCliff,validCover,worldLimits,type GeneratedTerrain,type TerrainOptions} from "./landscape";
 import {worlds} from "../designCatalog";
 import {validEdges} from "./edges";
@@ -121,7 +122,7 @@ export function validate(value: unknown): Layout {
   if (land !== undefined && (!land || !["flat","hills","ridges"].includes(land.form) ||
       land.widthEdited!==undefined && land.widthEdited!==true || land.cover!==undefined && !validCover(land.cover) ||
       land.cliff!==undefined && !validCliff(land.cliff) || !validLand(land,limits))) throw invalid;
-  if (plan.paving !== undefined && !validLook(plan.paving)) throw invalid;
+  if (plan.paving !== undefined && !validLook(plan.paving) || !validSeason(plan.season)) throw invalid;
   if ("land" in plan && !validLink(plan.land)) throw invalid;
   const design=plan.fastDesign;
   if (design !== undefined && (!design || !SONG_DESIGNS.some(label=>designKey(label)===design.world) ||

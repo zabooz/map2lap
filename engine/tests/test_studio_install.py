@@ -14,7 +14,7 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "engine")]
 import numpy as np
 from PIL import Image
 
-from app import mytracks, studioinstall, studiotrees
+from app import mytracks, studioinstall, studioseason, studiotrees, weather
 from track import kn5
 
 
@@ -387,6 +387,58 @@ class StudioInstall(unittest.TestCase):
                 self.assertEqual((self.tracks / track / model).read_bytes(), raw)
         for key in ("forest_/tmp/file", "forest_../spruce", "forest_broadleaf_3", "forest_nothing"):
             self.assertFalse(studiotrees.known(key))
+
+    def seasonal(self, season, world=None, plants="", **replace):
+        """The archive of a drawing in a season, with its files as the page gets them from Map2Lap."""
+        plan = dict(name="Ridge", closed=False, width=9, version=1, nodes=[{}, {}], season=season)
+        config = studiotrees.CONFIG if plants else ""
+        files = {"data/studio.m2l.json": json.dumps(plan | ({"fastDesign": {"world": world}} if world else {})),
+                 **studioseason.files(season, world, plants), "extension/ext_config.ini": config + studioseason.CONFIG}
+        if plants:
+            files[studiotrees.LIST] = plants
+            files |= {f"extension/trees/{name}": studiotrees.model(name[7:-4]) for name in studiotrees.models(plants)}
+        return self.archive(**(files | replace))
+
+    def test_a_track_drawn_in_winter_is_white_without_a_play(self):
+        plants = studiotrees.MARK + "tree: studio_halong_bush.bin; pos=4.00, 1.00, 5.00; angle=90; size=1.000; width=1.100\n"
+        for season, listing in (("winter", plants), ("winter", ""), ("autumn", plants)):
+            with self.subTest(season=season, plants=bool(listing)):
+                track = self.tracks / studioinstall.install(self.ac, *self.seasonal(season, plants=listing))["name"]
+                self.assertEqual(season, mytracks.load(track)["season"])
+                ini = (track / "extension/map2lap_seasons.ini").read_text()
+                self.assertIn(f"NAME=M2L_SEASON_{season.upper()}\nINPUT=ONE\nLUT=(|0=0.", ini)
+                self.assertEqual(season == "winter", (track / "extension/map2lap_snow_cover.lua").is_file())
+                self.assertEqual(bool(listing), (track / "extension/trees/trees_seasonal.txt").is_file())
+                config = (track / "extension/ext_config.ini").read_bytes()
+                # Play writes its own block in place of this one and never a second.
+                weather.install_track(track, {**weather.DEFAULT, "season": "summer"})
+                played = (track / "extension/ext_config.ini").read_bytes()
+                self.assertEqual([1, 1], [text.count(b"[INCLUDE: map2lap_seasons.ini]") for text in (config, played)])
+                self.assertIn("LUT=(|0=0|1=0|)", (track / "extension/map2lap_seasons.ini").read_text())
+
+    def test_only_the_files_of_the_drawn_season_are_installed(self):
+        season = "extension/map2lap_seasons.ini"
+        for change in ({season: "changed"}, {"extension/map2lap_snow_cover.lua": "os.exit()"}, {"extension/trees/m2l_runtime_other.bin": b"x"},
+                       {"extension/ext_config.ini": ""}):
+            with self.subTest(change=list(change)), self.assertRaises(ValueError):
+                studioinstall.install(self.ac, *self.seasonal("winter", **change))
+        for wrong in ("summer", "spring", 1):
+            with self.subTest(season=wrong), self.assertRaises(ValueError):
+                studioseason.files(wrong, None, "")
+        for world, trees in (("gone", ""), (None, "tree: ../../x.bin; pos=1.00, 1.00, 1.00; angle=1; size=1.000; width=1.000\n")):
+            with self.subTest(world=world), self.assertRaises(ValueError):
+                studioseason.files("winter", world, trees)
+
+    def test_the_page_writes_the_settings_that_an_install_expects(self):
+        page = (ROOT / "ui/src/studio/export/season.ts").read_text(encoding="utf-8")
+        self.assertIn(f"SEASON_CONFIG={json.dumps(studioseason.CONFIG)};", page)
+
+    def test_a_planet_and_a_summer_track_have_no_season(self):
+        for plan in ({}, {"season": "winter", "fastDesign": {"world": "lava"}}):
+            self.assertIsNone(studioseason.of(plan))
+        self.assertEqual("winter", studioseason.of({"season": "winter", "fastDesign": {"world": "touge"}}))
+        name = studioinstall.install(self.ac, *self.archive())["name"]
+        self.assertNotIn("season", mytracks.load(self.tracks / name))
 
     def test_a_track_with_plants_gives_way_to_its_next_version(self):
         """The trees of the old version go with it."""

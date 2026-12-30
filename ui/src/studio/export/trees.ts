@@ -2,6 +2,8 @@ import type {ModelSizes} from "../sceneryCatalog";
 import type {Mesh} from "../model";
 
 export const LIST="extension/trees/trees.txt", TREES="[TREES]\nLIST_0 = trees/trees.txt\n";
+/** The species of a model that TreeFX draws, nothing for any other. Pure. */
+export const plantOf=(key:string,model?:Pick<ModelSizes[string],"tree">)=>key.startsWith("tree/") ? model?.tree?.name ?? key.slice(5) : undefined;
 /** Where Studio's plants begin in the list of a track (MARK in src/app/studiotrees.py). The colon is needed: CSP takes a comment without
  * one for the name of a model, misses its file and then loads no tree at all. */
 const MARK="; Map2Lap: planted in Track Studio\n";
@@ -48,8 +50,8 @@ export async function planted(models:Mesh[],bank:ModelSizes):Promise<Planted> {
   const groups=new Map<string,{data?:Uint8Array<ArrayBuffer>;upright:string[]}>();
   let missing=false;
   const names=models.map(({name,matrices})=>{
-    if (!name.startsWith("tree/") || !matrices || !bank[name]) return;
-    const species=bank[name].tree?.name ?? name.slice(5);
+    const species=matrices && bank[name] && plantOf(name,bank[name]);
+    if (!species) return;
     if (!groups.has(species)) groups.set(species,{upright:[]});
     return species;
   });

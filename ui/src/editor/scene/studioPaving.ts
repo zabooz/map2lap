@@ -7,6 +7,8 @@ export const PAVING_SHADER=`
   uniform highp sampler2DArray pavingMask;
   uniform vec4 pavingBox,pavingSlot;
   uniform ivec2 pavingLayout;
+  /** How much of the last place is a measured street. */
+  float paved=0.;
   int indexByte(int k,int width) {
     ivec3 cell=ivec3(k%width,(k/width)%width,k/(width*width));
     return int(texelFetch(pavingMask,cell,0).r*255.+.5);
@@ -31,6 +33,7 @@ export const PAVING_SHADER=`
     vec3 surface;
     vec2 bump;
     m2lVaryStacked(paintMaps,paintNormals,at,vec3(at/pavingSlot.xy,pavingSlot.z),dx/pavingSlot.xy,dy/pavingSlot.xy,surface,bump);
+    paved=coverage;
     colour=mix(colour,surface,coverage);
     relief=mix(relief,vec3(2.*bump.r-1.,0.,1.-2.*bump.g),coverage);
   }`;

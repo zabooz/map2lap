@@ -17,6 +17,8 @@ import {guardWalls} from "./guardWalls";
 import {markings} from "./markings";
 import {frame, markers} from "./markers";
 import type {Mesh, Paint, Part, Scene, Textures} from "./scene";
+import {SEASON_CONFIG} from "./season";
+import {seasonOf} from "../season";
 import {LIST,TREES,type Planted} from "./trees";
 
 export interface AcFiles {sheets?:Record<string,Blob>;files:Record<string,string>; effects?:Effects; version:string; trackVersion:string}
@@ -148,8 +150,8 @@ export function placeModels(models:Mesh[],textures:Textures,script:string,add:(p
 export const SCRIPT="extension/map2lap_studio.lua", CONFIG="extension/ext_config.ini";
 
 /** A complete Content Manager ZIP. Its single track folder can also be installed locally by Map2Lap.
- * team: packs it on several cores. plants: those that TreeFX draws, without them all stay models. */
-export async function assetto(scene:Scene,textures:Textures,kit:AcFiles,name:string,project:Uint8Array,team?:Team,plants?:Planted) {
+ * team: packs it on several cores. plants: those that TreeFX draws, without them all stay models. season: the files of seasonal. */
+export async function assetto(scene:Scene,textures:Textures,kit:AcFiles,name:string,project:Uint8Array,team?:Team,plants?:Planted,season:[path:string,data:Uint8Array][]=[]) {
   const {plan,meshes,closed,surface}=scene;
   const grid=markers(scene), {nodes,slots}=grid;
   const {add,finish}=archive(name,undefined,team);
@@ -173,15 +175,17 @@ export async function assetto(scene:Scene,textures:Textures,kit:AcFiles,name:str
   await windowSheets(masks,kit.sheets,add);
   for (const [path,data] of plants?.files ?? []) add(path,data);
   if (plants?.list) add(LIST,plants.list);
+  for (const [path,data] of season) add(path,data);
   const displays=await water.write(kit,add);
-  worldFiles(scene,kit.effects,(models.length ? kit.files[CONFIG] : "")+(plants?.list ? TREES : "")+displays,add,kit.files["data/surfaces.ini"]);
+  worldFiles(scene,kit.effects,(models.length ? kit.files[CONFIG] : "")+(plants?.list ? TREES : "")+displays,add,kit.files["data/surfaces.ini"],
+    season.length ? SEASON_CONFIG : "");
   const title=plan.name.trim() || "Untitled track";
   const length=Math.round(surface.length);
   add("data/studio.m2l.json",project);
   const lanes=traffic(scene);
   if (lanes) add("data/traffic.json",JSON.stringify(lanes));
   add("data/map2lap.json",JSON.stringify({studio:true,title,version:kit.version,track_version:kit.trackVersion,
-    built:Date.now()/1000,kind:closed ? "circuit" : "route",length_m:length,width:plan.width,...lanes && {lanes:lanesOf(plan)},
+    built:Date.now()/1000,kind:closed ? "circuit" : "route",length_m:length,width:plan.width,...lanes && {lanes:lanesOf(plan)},...season.length && {season:seasonOf(plan)},
     points:[],line:null,area:null,area_m:null,tiles:1}));
   const {city="",country="",geo,credits}=plan;
   if (credits?.licenses) add("ui/credits.txt",[...new Set(credits.licenses)].join("\n\n"));
