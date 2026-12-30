@@ -4,7 +4,6 @@ in AC and the .kn5 with our own writer (obj_to_kn5.py, start at the beginning of
     python src/generator.py --name test_route --width 100 46.6624,14.6345 46.6580,14.6500
 """
 import argparse
-import glob
 import json
 import math
 import os
@@ -840,6 +839,29 @@ def _auto_stitch(kn5_path, tiles_dir, parts, log):
 def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progress, clean, cache_gb):
     """From the OBJ parts on: distant view, track folder, kn5. anc: the build's anchor.json; xy (n, 2): the route, pts its [lat,
     lon] up to the end pin, None with an area; figures: (objects, vertices, triangles) for the result. Returns as build does."""
+    from app import trackcopy, trackedits
+    root = os.path.join(make_track_folder.AC, "content", "tracks", name)
+    kn5_path = os.path.join(root, name + ".kn5")
+    with trackcopy.build_folder(Path(root)) as stage:
+        size, ai_line = _write_track(stage, name, title, work, anc, xy, pts, parts, log, progress)
+    # The installed KN5 now owns the Editor's object IDs. A failed build keeps the previous draft and history.
+    trackedits.clear(name)
+    progress("clean", 0, 0)
+    n_obj, n_verts, tris = figures
+    if cache_gb is not None:
+        mapcache.trim(cache_gb, log=log)
+    if clean:
+        clean_up(work, log)
+    took = time.perf_counter() - t_start
+    log(f"Done in {took / 60:.1f} min – track \"{title}\" is installed in AC.")
+    return {"name": name, "title": title, "kn5": kn5_path, "track": root, "tiles": len(anc["tiles"]), "length_m": anc["length_m"],
+            "area_m": list(size) if size else None, "kn5_bytes": os.path.getsize(kn5_path),
+            "objects": n_obj, "verts": n_verts, "tris": tris, "seconds": took,
+            **({"kind": "circuit"} if anc.get("kind") == "circuit" else {}), **({"ai_line": ai_line} if ai_line is not None else {})}
+
+
+def _write_track(stage, name, title, work, anc, xy, pts, parts, log, progress):
+    """Write all track files into stage from the OBJ parts and anchor anc. Return the area dimensions and AI result."""
     tiles_dir, obj_dir = (os.path.join(work, d) for d in ("tiles", "obj"))
     tiles = [tuple(t) for t in anc["tiles"]]
     lat0, lon0, width, length, points = anc["lat"], anc["lon"], anc["width"], anc["length_m"], anc["points"]
@@ -847,7 +869,6 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
     circuit = anc.get("kind") == "circuit"
     options = buildoptions.checked(anc)
     generate_ai_line = not area and options["generate_ai_line"]
-    n_obj, n_verts, tris = figures
     size = None
     if area:
         ce, cn, _ = geodesy.EnuFrame(lat0, lon0).geodetic_to_enu(np.array(area[::2]), np.array(area[1::2]), np.zeros(2))
@@ -868,10 +889,10 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
     previous_lane = None
 
     def prepare_output(point_to_point, pitboxes):
-        """Prepare the installed folder using the timing markers checked by the converter."""
+        """Prepare the staged folder using the timing markers checked by the converter."""
         nonlocal previous_lane
         log("Writing track folder ...")
-        root = make_track_folder.make(name, title, obj=obj_path, preview=None, city=town, country=country,
+        root = make_track_folder.make(name, title, root=str(stage), obj=obj_path, preview=None, city=town, country=country,
                                       geotags=(lat0, lon0), extra_description=desc, route=None if area else xy.tolist(),
                                       log=log, parts=parts, bounds=bounds,
                                       point_to_point=point_to_point, pitboxes=pitboxes,
@@ -914,12 +935,6 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
     # A refused placement must leave the installed track intact, including during a Rebuild.
     progress("kn5", 0, 0)
     kn5_path = obj_to_kn5.convert(obj_path, None, anchor_path, log=log, parts=kn5_parts, prepare_output=prepare_output)
-    # An earlier build's other kn5s go only now: until the new one is whole the installed kn5 stays.
-    for old in glob.glob(os.path.join(os.path.dirname(kn5_path), "*.kn5")):
-        if os.path.normcase(old) != os.path.normcase(kn5_path):
-            os.remove(old)
-    from app import trackedits
-    trackedits.clear(name)   # The installed KN5 now owns the Editor's object IDs and model bindings.
     if anc.get("auto_stitch"):          # (before the AI line, which drives the stitched road)
         _auto_stitch(kn5_path, tiles_dir, kn5_parts, log)
     from app import parkedmodels
@@ -955,17 +970,7 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
         ai_line = bool(fastlane.regenerate(kn5_path, circuit=circuit, log=log, previous=previous_lane))
     if not area:
         dnfparking.install(Path(kn5_path))
-    progress("clean", 0, 0)
-    if cache_gb is not None:
-        mapcache.trim(cache_gb, log=log)
-    if clean:
-        clean_up(work, log)
-    took = time.perf_counter() - t_start
-    log(f"Done in {took / 60:.1f} min – track \"{title}\" is installed in AC.")
-    return {"name": name, "title": title, "kn5": kn5_path, "track": root, "tiles": len(tiles), "length_m": length,
-            "area_m": list(size) if area else None, "kn5_bytes": os.path.getsize(kn5_path),
-            "objects": n_obj, "verts": n_verts, "tris": tris, "seconds": took,
-            **({"kind": "circuit"} if circuit else {}), **({"ai_line": ai_line} if ai_line is not None else {})}
+    return size, ai_line
 
 
 def main():

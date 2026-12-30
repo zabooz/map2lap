@@ -20,6 +20,7 @@ import generator
 import measure
 import server
 from app import circuitlap, mytracks, trackcode, trackedits, trackhistory
+from track import kn5
 
 
 PINS = [(46.65, 14.62), (46.66, 14.63)]
@@ -36,6 +37,7 @@ class CircuitBuildTest(unittest.TestCase):
         self.anchor = self.work / "tiles/anchor.json"
         self.installed = self.root / "content/tracks/test"
         self.enterContext(mock.patch.object(mytracks, "ROOT", str(self.root)))
+        self.enterContext(mock.patch.object(generator.make_track_folder, "AC", str(self.root)))
 
     def draft_files(self):
         paths = [Path(trackedits.path_of("test")), Path(trackhistory.path_of("test"))]
@@ -149,6 +151,16 @@ class CircuitBuildTest(unittest.TestCase):
         anchor, _ = self.build_anchor(kind="route", line=(points, len(points) - 1))
         self.assertGreater(anchor["timing"]["finish_m"], anchor["timing"]["start_m"])
 
+    def previous_track(self):
+        (self.installed / "data").mkdir(parents=True)
+        mytracks.save(self.installed, {"title": "Original"})
+
+    @staticmethod
+    def make_folder(*args, root, **kwargs):
+        """Keep the caller's staging location while omitting the minimap and textures."""
+        (Path(root) / "data").mkdir(exist_ok=True)
+        return root
+
     def finish_circuit(self, **inputs):
         """Install the test circuit through the real route writer, with a stand-in KN5."""
         anchor = {"kind": "circuit", "route": [[0., 0.], [0., 100.], [50., 50.], [0., 0.]], "lat": 46.65, "lon": 14.62,
@@ -156,7 +168,7 @@ class CircuitBuildTest(unittest.TestCase):
                   "timing": {"start_m": 0.0, "twice": SAVED_TIMING["twice"]}, **inputs}
         self.anchor.parent.mkdir(parents=True)
         self.anchor.write_text(json.dumps(anchor), encoding="utf-8")
-        (self.installed / "data").mkdir(parents=True)
+        self.previous_track()
 
         lane = self.installed / "ai/fast_lane.ai"
         lane.parent.mkdir()
@@ -166,7 +178,8 @@ class CircuitBuildTest(unittest.TestCase):
             """Write a stand-in KN5 and the converter's placed timing metres."""
             if prepare_output is not None:
                 kn5 = prepare_output(False, 20)
-            self.assertFalse(lane.exists(), "the old AI line must go before replacing the KN5")
+            self.assertFalse((Path(kn5).parent / generator.fastlane.FILE).exists())
+            self.assertEqual(lane.read_bytes(), b"old AI")
             path = Path(anchor_path)
             saved = json.loads(path.read_text(encoding="utf-8"))
             saved["timing"].update(line_m=SAVED_TIMING["line_m"], sector_m=[241.0])
@@ -181,7 +194,7 @@ class CircuitBuildTest(unittest.TestCase):
         with (mock.patch.object(generator.farview, "build", return_value=None),
               mock.patch.object(generator, "where", return_value=("", "")),
               mock.patch.object(generator.settings, "load", return_value={"track_debug": False}),
-              mock.patch.object(generator.make_track_folder, "make", return_value=str(self.installed)) as make,
+              mock.patch.object(generator.make_track_folder, "make", side_effect=self.make_folder) as make,
               mock.patch.object(generator.obj_to_kn5, "convert", side_effect=convert),
               mock.patch("track.fastlane.regenerate", side_effect=regenerate_line) as regenerate):
             result = generator._finish("test", "Test", self.work, anchor, np.asarray(anchor["route"]), COORDS, [], (0, 0, 0),
@@ -200,7 +213,8 @@ class CircuitBuildTest(unittest.TestCase):
         route = (self.installed / generator.fastlane.ROUTE).read_text(encoding="utf-8")
         self.assertEqual(route.splitlines()[0], "anchor 46.65000000 14.62000000")
         progress.assert_has_calls([mock.call("kn5", 0, 0), mock.call("ai_line", 0, 0), mock.call("clean", 0, 0)])
-        self.assertEqual(regenerate.call_args.args, (result["kn5"],))
+        self.assertEqual(Path(regenerate.call_args.args[0]).name, "test.kn5")
+        self.assertEqual(Path(result["kn5"]), self.installed / "test.kn5")
         self.assertTrue(regenerate.call_args.kwargs["circuit"])
         self.assertEqual("circuit", result["kind"])
         self.assertFalse(make.call_args.kwargs["point_to_point"])
@@ -221,24 +235,27 @@ class CircuitBuildTest(unittest.TestCase):
         self.anchor.parent.mkdir(parents=True)
         self.anchor.write_text(json.dumps(anchor), encoding="utf-8")
         record = self.installed / tracknative.SOURCE_FILE
-        record.parent.mkdir(parents=True)
+        self.previous_track()
+        record.parent.mkdir(parents=True, exist_ok=True)
         record.write_text("{}", encoding="utf-8")
 
         def convert(_obj, kn5, anchor_path, prepare_output=None, **kwargs):
             kn5 = prepare_output(False, 20)
-            self.assertFalse(record.exists(), "the old kn5's paint record must go with it")
+            self.assertFalse((Path(kn5).parent / tracknative.SOURCE_FILE).exists())
+            self.assertTrue(record.exists())
             Path(kn5).write_bytes(b"kn5")
             return kn5
 
         with (mock.patch.object(generator.farview, "build", return_value=None),
               mock.patch.object(generator, "where", return_value=("", "")),
               mock.patch.object(generator.settings, "load", return_value={"track_debug": False}),
-              mock.patch.object(generator.make_track_folder, "make", return_value=str(self.installed)),
+              mock.patch.object(generator.make_track_folder, "make", side_effect=self.make_folder),
               mock.patch.object(generator.obj_to_kn5, "convert", side_effect=convert) as converted,
               mock.patch("track.fastlane.regenerate")):
             generator._finish("test", "Test", self.work, anchor, np.asarray(anchor["route"]), COORDS, [], (0, 0, 0),
                               0, lambda msg: None, lambda *progress: None, False, None)
         converted.assert_called_once()
+        self.assertFalse(record.exists())
 
     def test_a_failed_kn5_write_keeps_the_installed_kn5(self):
         anchor = {"kind": "circuit", "route": [[0., 0.], [0., 100.], [50., 50.], [0., 0.]], "lat": 46.65, "lon": 14.62,
@@ -246,7 +263,7 @@ class CircuitBuildTest(unittest.TestCase):
                   "timing": {"start_m": 0.0, "twice": SAVED_TIMING["twice"]}}
         self.anchor.parent.mkdir(parents=True)
         self.anchor.write_text(json.dumps(anchor), encoding="utf-8")
-        (self.installed / "data").mkdir(parents=True)
+        self.previous_track()
         previous, other = self.installed / "test.kn5", self.installed / "stale.kn5"
         previous.write_bytes(b"installed track")
         other.write_bytes(b"stale")
@@ -255,7 +272,7 @@ class CircuitBuildTest(unittest.TestCase):
             with (mock.patch.object(generator.farview, "build", return_value=None),
                   mock.patch.object(generator, "where", return_value=("", "")),
                   mock.patch.object(generator.settings, "load", return_value={"track_debug": False}),
-                  mock.patch.object(generator.make_track_folder, "make", return_value=str(self.installed)),
+                  mock.patch.object(generator.make_track_folder, "make", side_effect=self.make_folder),
                   mock.patch.object(generator.obj_to_kn5, "convert", side_effect=convert),
                   mock.patch.object(generator.fastlane, "regenerate"),
                   mock.patch.object(generator.dnfparking, "install")):
@@ -287,7 +304,7 @@ class CircuitBuildTest(unittest.TestCase):
                   "timing": {"start_m": 0.0, "twice": SAVED_TIMING["twice"]}}
         self.anchor.parent.mkdir(parents=True)
         self.anchor.write_text(json.dumps(anchor), encoding="utf-8")
-        (self.installed / "data").mkdir(parents=True)
+        self.previous_track()
 
         def convert(_obj, kn5, anchor_path, prepare_output=None, **kwargs):
             kn5 = prepare_output(False, 20)
@@ -304,7 +321,7 @@ class CircuitBuildTest(unittest.TestCase):
                     mock.patch.object(generator.farview, "build", return_value=None), \
                     mock.patch.object(generator, "where", return_value=("", "")), \
                     mock.patch.object(generator.settings, "load", return_value={"track_debug": False}), \
-                    mock.patch.object(generator.make_track_folder, "make", return_value=str(self.installed)), \
+                    mock.patch.object(generator.make_track_folder, "make", side_effect=self.make_folder), \
                     mock.patch.object(generator.obj_to_kn5, "convert", side_effect=convert), \
                     mock.patch.object(generator.fastlane, "regenerate", return_value=made) as regenerate, \
                     mock.patch.object(generator.dnfparking, "install"):
@@ -321,7 +338,7 @@ class CircuitBuildTest(unittest.TestCase):
         files = self.draft_files()
         anchor, _ = self.build_anchor(kind="route", line=(COORDS, len(COORDS) - 1))
         self.assertTrue(all(path.exists() for path in files), "OBJ-only builds keep the draft")
-        (self.installed / "data").mkdir(parents=True)
+        self.previous_track()
 
         def convert(*args, prepare_output, **kwargs):
             model = Path(prepare_output(True, 1))
@@ -332,13 +349,120 @@ class CircuitBuildTest(unittest.TestCase):
         with (mock.patch.object(generator.farview, "build", return_value=None),
               mock.patch.object(generator, "where", return_value=("", "")),
               mock.patch.object(generator.settings, "load", return_value={"track_debug": False}),
-              mock.patch.object(generator.make_track_folder, "make", return_value=str(self.installed)),
+              mock.patch.object(generator.make_track_folder, "make", side_effect=self.make_folder),
               mock.patch.object(generator.obj_to_kn5, "convert", side_effect=convert),
               mock.patch.object(generator.fastlane, "regenerate"),
               mock.patch.object(generator.dnfparking, "install")):
             generator._finish("test", "Test", self.work, anchor, np.asarray(anchor["route"]), COORDS, [], (0, 0, 0),
                               0, lambda msg: None, lambda *progress: None, False, None)
         self.assertEqual([], [path for path in files if path.exists()])
+
+    def rebuild(self):
+        """Finish a Route with the real folder, settings and KN5 writers and a small stand-in road."""
+        anchor, _ = self.build_anchor(kind="route", line=(COORDS, len(COORDS) - 1))
+
+        def convert(*args, prepare_output, **kwargs):
+            model = prepare_output(True, 1)
+            kn5.write_streamed(model, [], [], kn5.Node(1, "root", 1, matrix=tuple(np.eye(4).ravel())), [], 0)
+            return model
+
+        with (mock.patch.object(generator.gates, "build", return_value=None),
+              mock.patch.object(generator.farview, "build", return_value=None),
+              mock.patch.object(generator, "where", return_value=("", "")),
+              mock.patch.object(generator.settings, "load", return_value={"track_debug": False}),
+              mock.patch.object(generator.make_track_folder, "read_obj", return_value=None),
+              mock.patch.object(generator.make_track_folder, "write_map"),
+              mock.patch.object(generator.obj_to_kn5, "convert", side_effect=convert),
+              mock.patch.object(generator.fastlane, "regenerate")):
+            return generator._finish("test", "Test", self.work, anchor, np.asarray(anchor["route"]), COORDS, [],
+                                     (0, 0, 0), 0, lambda msg: None, mock.Mock(), False, None)
+
+    def installed_route(self):
+        """An existing installation with user files and an Editor draft outside the track."""
+        files = self.draft_files()
+        for name in ("test.kn5", "map.png", "ui/preview.png", "data/map2lap_route.txt", "ai/fast_lane.ai",
+                     "extension/personal.ini", "skins/user/paint.dds"):
+            path = self.installed / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"old " + name.encode())
+        mytracks.save(self.installed, {"title": "Original"})
+        return {p: p.read_bytes() for p in [*files, *self.installed.rglob("*")] if p.is_file()}
+
+    def test_failed_recipe_replacement_keeps_the_whole_installation_and_draft(self):
+        existing = self.installed_route()
+        os.utime(self.installed / mytracks.FILE, (1, 1))
+        replace = os.replace
+
+        def full(source, target):
+            if Path(target).name == "map2lap.json":
+                raise OSError("disk full")
+            return replace(source, target)
+
+        with mock.patch.object(os, "replace", side_effect=full), self.assertRaisesRegex(OSError, "disk full"):
+            self.rebuild()
+        with mock.patch.object(server.settings, "ac_path", return_value=str(self.root)):
+            server._tidy_failed("test", False, 100)
+        self.assertEqual(list(self.installed.parent.iterdir()), [self.installed])
+        self.assertEqual(existing, {p: p.read_bytes() for p in existing if p.exists()})
+
+    def test_missing_recipe_cannot_be_masked_by_the_previous_one(self):
+        existing = self.installed_route()
+        with (mock.patch.object(mytracks, "save"), mock.patch.object(generator.dnfparking, "install"),
+              self.assertRaisesRegex(RuntimeError, "incomplete")):
+            self.rebuild()
+        self.assertEqual(existing, {p: p.read_bytes() for p in existing})
+
+    def test_last_step_runs_beside_the_old_track_then_returns_only_installed_paths(self):
+        existing = self.installed_route()
+
+        def finish(model):
+            self.assertNotEqual(model.parent, self.installed)
+            self.assertTrue(model.is_file())
+            self.assertEqual("Test", mytracks.load(model.parent)["title"])
+            self.assertEqual(existing, {p: p.read_bytes() for p in existing if p.exists()})
+
+        with mock.patch.object(generator.dnfparking, "install", side_effect=finish) as done:
+            result = self.rebuild()
+        done.assert_called_once()
+        self.assertEqual(self.installed, Path(result["track"]))
+        self.assertEqual(self.installed / "test.kn5", Path(result["kn5"]))
+        self.assertEqual("Test", mytracks.load(self.installed)["title"])
+        self.assertEqual(list(self.installed.parent.iterdir()), [self.installed])
+        for name in ("extension/personal.ini", "skins/user/paint.dds"):
+            self.assertEqual((self.installed / name).read_bytes(), existing[self.installed / name])
+        self.assertFalse(Path(trackedits.path_of("test")).exists())
+
+    def test_first_build_failure_leaves_no_track(self):
+        with (mock.patch.object(generator.dnfparking, "install", side_effect=OSError("interrupted")),
+              self.assertRaisesRegex(OSError, "interrupted")):
+            self.rebuild()
+        self.assertEqual([], list(self.installed.parent.glob("*")))
+
+    def test_locked_folder_or_failed_second_rename_preserves_installation(self):
+        existing = self.installed_route()
+        rename = os.rename
+        for fail_first in (True, False):
+            def locked(source, destination):
+                if Path(source if fail_first else destination) == self.installed:
+                    if fail_first or not Path(source).name.startswith(server.trackcopy.OLD):
+                        raise PermissionError("locked")
+                return rename(source, destination)
+
+            with (self.subTest(fail_first=fail_first), mock.patch.object(os, "rename", side_effect=locked),
+                  self.assertRaises((server.trackcopy.Refused, OSError))):
+                self.rebuild()
+            self.assertEqual(list(self.installed.parent.iterdir()), [self.installed])
+            self.assertEqual(existing, {p: p.read_bytes() for p in existing if p.exists()})
+
+    def test_foreign_track_appearing_during_a_build_is_not_replaced(self):
+        def finish(model):
+            self.installed.mkdir(exist_ok=True)
+            (self.installed / "another.kn5").write_bytes(b"other")
+
+        with (mock.patch.object(generator.dnfparking, "install", side_effect=finish),
+              self.assertRaisesRegex(RuntimeError, "changed|exists")):
+            self.rebuild()
+        self.assertEqual([p.name for p in self.installed.iterdir()], ["another.kn5"])
 
     def test_build_progress_counts_only_phases_for_this_build(self):
         for area, phase, step, steps in [(False, "ai_line", 7, 8), (False, "clean", 8, 8),
@@ -358,7 +482,7 @@ class CircuitBuildTest(unittest.TestCase):
         obj_dir.mkdir()
         (obj_dir / "track.obj").touch()
         (obj_dir / "track.mtl").touch()
-        (self.installed / "data").mkdir(parents=True)
+        self.previous_track()
         previous_kn5 = self.installed / "test.kn5"
         previous_kn5.write_bytes(b"installed track")
         previous_route = self.installed / "data/map2lap_route.txt"
@@ -367,7 +491,7 @@ class CircuitBuildTest(unittest.TestCase):
         with (mock.patch.object(generator.farview, "build", return_value=None),
               mock.patch.object(generator, "where", return_value=("", "")),
               mock.patch.object(generator.settings, "load", return_value={"track_debug": False}),
-              mock.patch.object(generator.make_track_folder, "make", return_value=str(self.installed))):
+              mock.patch.object(generator.make_track_folder, "make", side_effect=self.make_folder)):
             with self.assertRaisesRegex(RuntimeError, "No place for start/finish"):
                 generator._finish("test", "Test", self.work, anchor, np.asarray(anchor["route"]), COORDS, [], (0, 0, 0),
                                   0, lambda msg: None, lambda *progress: None, False, None)
@@ -521,7 +645,7 @@ class CircuitBuildTest(unittest.TestCase):
               mock.patch.object(generator.farview, "build", return_value=None),
               mock.patch.object(generator, "where", return_value=("", "")),
               mock.patch.object(generator.settings, "load", return_value={"track_debug": False}),
-              mock.patch.object(generator.make_track_folder, "make", return_value=str(self.installed)),
+              mock.patch.object(generator.make_track_folder, "make", side_effect=self.make_folder),
               mock.patch.object(generator.obj_to_kn5, "convert", side_effect=convert),
               mock.patch.object(generator.fastlane, "regenerate")):
             generator._finish("test", "Test", self.work, original, xy, PINS, [], (0, 0, 0), 0,

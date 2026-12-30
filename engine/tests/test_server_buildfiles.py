@@ -77,6 +77,23 @@ class EndedBuild:
 
 
 class FailedBuildTest(EndedBuild, unittest.TestCase):
+    def test_full_log_disk_stops_the_writer_before_cleaning_its_staging_folder(self):
+        events = []
+        process = server.subprocess.Popen.return_value
+        process.stdout = ["Writing track folder ..."]
+        process.poll.return_value = None
+        process.wait.side_effect = lambda: events.append("wait")
+        stream = mock.Mock()
+        stream.write.side_effect = stream.close.side_effect = OSError("disk full")
+        with (mock.patch.object(server, "build_log", return_value=stream),
+              mock.patch.object(server.system, "kill_tree", side_effect=lambda pid: events.append(("kill", pid))),
+              mock.patch.object(server.trackcopy, "recover", side_effect=lambda path: events.append("recover"))):
+            server.run_build([], "t", False, 0)
+        self.assertEqual([("kill", 1), "wait", "recover"], events)
+        self.assertEqual("error", server.job["state"])
+        self.assertIn("disk full", server.job["error"])
+        self.assertFalse(os.path.exists(server.MARK))
+
     def test_its_half_track_goes_and_its_work_folder_unless_kept(self):
         server.run_build([], "t", False, 0.0)
         self.assertEqual("error", server.job["state"])
@@ -120,6 +137,12 @@ class StoppedBuildTest(EndedBuild, unittest.TestCase):
         root = self.plans("1_100", "2_100")
         server.run_build([], "t", True, 0.0)
         self.assertEqual(os.listdir(root), ["2_100"])
+
+    def test_a_locked_backup_does_not_leave_the_job_stuck_on_stopping(self):
+        with mock.patch.object(server.trackcopy, "recover", side_effect=PermissionError("locked")):
+            server.run_build([], "t", True, 0)
+        self.assertEqual("stopped", server.job["state"])
+        self.assertTrue(any("locked" in message for message in server.job["log"]))
 
 
 class InterruptedBuildTest(EndedBuild, unittest.TestCase):

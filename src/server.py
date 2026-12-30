@@ -11,6 +11,7 @@ Editor data, library and road-tool HTTP handlers live in server_editor.py, serve
     .venv\\Scripts\\python.exe server.py
 """
 from concurrent.futures.process import BrokenProcessPool
+from contextlib import suppress
 import configparser
 import json
 import gzip
@@ -165,8 +166,13 @@ def _run_build(args, name, clean, started, options):
             job["ended"] = time.time()
     except Exception as e:      # (show errors on the page rather than ending the server)
         log(traceback.format_exc())
+        # A failed log or marker write can leave a live generator still preparing the folder we need to recover.
+        if pid is not None and p.poll() is None:
+            system.kill_tree(pid)
+            p.wait()
         if keep:
-            keep.write(traceback.format_exc())
+            with suppress(OSError):
+                keep.write(traceback.format_exc())
         _tidy_failed(name, clean, started, pid)
         with lock:
             job.update(state="error", error=str(e), ended=time.time())
@@ -175,12 +181,13 @@ def _run_build(args, name, clean, started, options):
     finally:
         running["proc"] = None
         if keep:
-            keep.close()
+            with suppress(OSError):
+                keep.close()
     with lock:
         stopped = job["state"] == "stopping"
     if stopped:
         log("Stopped.")
-        tidy(name, True, started, pid=pid)      # (its build files too: Stop leaves nothing, kept or not)
+        _tidy_failed(name, True, started, pid)      # (its build files too: Stop leaves nothing, kept or not)
         with lock:
             job["state"] = "stopped"
     elif code == 0 and result:
@@ -202,49 +209,27 @@ def _unmark():
         pass
 
 
-def _ours(root):
-    """Whether the track folder root may be written over or removed: it has Map2Lap's settings, or its ui_track.json names
-    Map2Lap as author (older and half-built tracks), or it holds no file at all. Reads only."""
-    if os.path.lexists(os.path.join(root, mytracks.FILE)):
-        return mytracks.load(root) is not None
-    try:
-        with open(os.path.join(root, "ui", "ui_track.json"), encoding="utf-8") as f:
-            return json.load(f).get("author") in mytracks.AUTHORS
-    except FileNotFoundError:
-        # Treat an inaccessible directory as occupied. os.walk normally skips these silently.
-        def failed(error):
-            raise error
-        try:
-            return not any(files for _, _, files in os.walk(root, onerror=failed))
-        except OSError:
-            return False
-    except (OSError, ValueError, AttributeError, RecursionError):
-        return False
-
-
 def tidy(name, clean, started, say=log, pid=None):
-    """What an aborted build (Stop, or the server ended halfway) left behind: its temporary data (if clean), the plans
-    its processes shared (of build process pid: killed, it never removed them itself, plancache.drop_runs) and a
-    half-built track in AC. Half-built: its kn5 is missing or from this build, and its settings (data/map2lap.json,
-    written last by the build) are not (AC won't load such a track). An old track the build hadn't touched yet
-    (Rebuild before "Writing track folder") stays, as does any folder that is not ours (_ours)."""
+    """Clean an aborted build's work and plans. Recover the folder swap even on Stop, without waiting for a restart."""
+    root = Path(settings.ac_path(), "content", "tracks", name)
+    trackcopy.recover(root)
     work = os.path.join(ROOT, "out", "tracks", name)
     if clean and os.path.isdir(work):
         generator.clean_up(work, say)
     if pid:
         plancache.drop_runs(os.path.join(ROOT, "cache"), pid)
-    root = os.path.join(settings.ac_path(), "content", "tracks", name)
-    info, kn5 = os.path.join(root, mytracks.FILE), os.path.join(root, name + ".kn5")
-    done = os.path.exists(info) and os.path.getmtime(info) >= started
-    if not _ours(root):
+    # Older builds wrote directly into AC. Only a temporary file or a lone UI stub can be discarded.
+    # A model, a recipe or a custom file may be the user's last good copy, regardless of timestamp.
+    if not root.is_dir() or not mytracks.can_build(root):
         return
-    try:
-        os.remove(kn5 + ".tmp")     # (a killed build's kn5.write_streamed leaves it)
-    except OSError:
-        pass
-    touched = not os.path.exists(kn5) or os.path.getmtime(kn5) >= started
-    if os.path.isdir(root) and touched and not done:
-        shutil.rmtree(root, ignore_errors=True)
+    (root / (name + ".kn5.tmp")).unlink(missing_ok=True)
+    ui = root / "ui"
+    if (list(root.iterdir()) == [ui] and not ui.is_symlink() and not ui.is_junction()
+            and list(ui.iterdir()) == [ui / "ui_track.json"]):
+        (ui / "ui_track.json").unlink()
+        ui.rmdir()
+    if not any(root.iterdir()):
+        root.rmdir()
         say("Incomplete track removed from AC")
 
 
@@ -270,7 +255,7 @@ def tidy_interrupted():
     if pid and system.is_python(pid):          # (still there: without a server nobody sees it any more)
         system.kill_tree(pid)
         log("Its build process was still running: stopped")
-    tidy(m["name"], m.get("clean", True), m.get("started", 0.0), pid=pid)
+    _tidy_failed(m["name"], m.get("clean", True), m.get("started", 0.0), pid)
     _unmark()
     log("Done.")
 
@@ -322,6 +307,8 @@ def _build_blocker():
     """Why another build cannot begin while the server lock is held."""
     if job["state"] in ("running", "stopping"):
         return "A build is already running"
+    if official_state["state"] == "downloading":
+        return "Wait for the track installation to finish before building"
     if csp.busy():
         return "CSP is being installed: wait for it, then build"
     if trackcopy.busy():
@@ -514,7 +501,7 @@ def start_build(name, title, points, width, area, terrain_cell_m=2, parked_cars=
         if Path(settings.ac_path(), "content/tracks", name, musictrack.MARKER).exists():
             return 409, {"error": "A music track already uses this name. Choose another track name."}
         root = os.path.join(settings.ac_path(), "content", "tracks", name)
-        if os.path.lexists(root) and not _ours(root):
+        if os.path.lexists(root) and not mytracks.can_build(root):
             return 409, {"error": f"Cannot verify the existing track in {name}. Choose another name or check data/map2lap.json."}
         job.update(new_job(title, area, width, options))
         started = job["started"]

@@ -164,6 +164,22 @@ class ForeignFolderTest(Folders):
             with self.subTest(name=name):
                 self.assertEqual(200, self.build(name))
 
+    def test_map_build_cannot_replace_a_published_track_or_a_kunos_import(self):
+        for key in ("official", "kunos"):
+            self.put(key, "data/map2lap.json", json.dumps({key: {"id": "test"}, "title": key}))
+            with self.subTest(key=key):
+                self.assertEqual(409, self.build(key))
+
+    def test_a_build_cannot_take_the_staging_folder_of_an_official_install(self):
+        with mock.patch.dict(server.official_state, state="downloading", id="x"):
+            self.assertEqual(409, self.build("m2l_x"))
+
+    def test_cleanup_of_a_legacy_track_keeps_other_files_even_if_the_model_is_missing(self):
+        self.put("old", "ui/ui_track.json", '{"author":"Map2Lap"}')
+        extra = self.put("old", "skins/user/paint.dds", "custom")
+        server.tidy("old", False, 0, say=lambda msg: None)
+        self.assertTrue(os.path.isfile(extra))
+
     def test_stop_removes_our_half_track_and_the_staged_kn5(self):
         self.put("half", "ui/ui_track.json", '{"author": "Map2Lap"}')
         server.tidy("half", False, 0.0, say=lambda msg: None)
@@ -174,6 +190,28 @@ class ForeignFolderTest(Folders):
         server.tidy("kept", False, 100.0, say=lambda msg: None)
         self.assertTrue(os.path.exists(old))
         self.assertFalse(os.path.exists(staged))
+
+    def test_tidy_never_removes_an_installation_by_timestamp(self):
+        recipe = self.put("kept", "data/map2lap.json", "{}")
+        model = self.put("kept", "kept.kn5", "original")
+        os.utime(recipe, (1, 1))
+        server.tidy("kept", False, 100, say=lambda msg: None)
+        self.assertTrue(os.path.isfile(model))
+        self.assertTrue(os.path.isfile(recipe))
+
+    def test_stop_between_renames_restores_the_original_even_without_a_server_restart(self):
+        tracks = os.path.join(self.ac, "content", "tracks")
+        old, stage = server.trackcopy.OLD + "t", server.trackcopy.TEMPORARY + "t"
+        self.put(old, "data/map2lap.json", "{}")
+        self.put(old, "t.kn5", "original")
+        self.put(stage, "t.kn5", "new")
+        other = self.put(server.trackcopy.TEMPORARY + "other", "other.kn5", "unrelated")
+        server.tidy("t", False, 0, say=lambda msg: None)
+        with open(os.path.join(tracks, "t", "t.kn5"), encoding="utf-8") as f:
+            self.assertEqual("original", f.read())
+        self.assertFalse(os.path.exists(os.path.join(tracks, stage)))
+        self.assertFalse(os.path.exists(os.path.join(tracks, old)))
+        self.assertTrue(os.path.exists(other))
 
 
 class InputRangeTest(Folders):

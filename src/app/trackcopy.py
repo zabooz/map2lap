@@ -109,20 +109,24 @@ def alone():
         _making.release()
 
 
+def recover(target):
+    """Undo an interrupted folder swap for target, or finish cleanup if the new track is already in place."""
+    old = target.with_name(OLD + target.name)
+    if old.is_dir():
+        if target.exists():
+            shutil.rmtree(old, ignore_errors=True)
+        else:
+            old.rename(target)
+    shutil.rmtree(target.with_name(TEMPORARY + target.name), ignore_errors=True)
+
+
 def tidy(ac):
-    """On server start: what a Map2Lap ended in the middle of saving a track left behind. A half new one goes; a track moved aside to
-    be replaced comes back, if nothing took its place; sources no track names go."""
-    tracks = os.path.join(ac, "content", "tracks")
-    for name in os.listdir(tracks) if os.path.isdir(tracks) else []:
-        path = os.path.join(tracks, name)
-        if name.startswith(TEMPORARY):
-            shutil.rmtree(path, ignore_errors=True)
-        elif name.startswith(OLD):
-            target = os.path.join(tracks, name[len(OLD):])
-            if os.path.exists(target):
-                shutil.rmtree(path, ignore_errors=True)
-            else:
-                os.rename(path, target)
+    """Recover interrupted builds and saves before dropping sources no track names."""
+    tracks = Path(ac, "content", "tracks")
+    for name in os.listdir(tracks) if tracks.is_dir() else []:
+        for prefix in (TEMPORARY, OLD):
+            if name.startswith(prefix) and trackedits.NAME.fullmatch(name[len(prefix):]):
+                recover(tracks / name[len(prefix):])
     with alone():
         tracksource.tidy(ac)
 
@@ -159,6 +163,48 @@ def _replace(temporary, target):
         os.rename(old, target)
         raise
     shutil.rmtree(old, ignore_errors=True)
+
+
+def _keep_extras(folder, stage):
+    """Preserve user files and the old AI inputs. Never copy multi-GB models or write through links."""
+    def skip(directory, names):
+        here = Path(directory)
+        for name in names:
+            path = here / name
+            if path.is_symlink() or path.is_junction():
+                raise Refused(f"Cannot safely rebuild a track containing a link: {path}")
+        # A missing new recipe must fail validation even if this track already had one.
+        return [n for n in names if here / n == folder / mytracks.FILE
+                or (here == folder and n.lower().endswith((".kn5", ".kn5.tmp")))]
+
+    shutil.copytree(folder, stage, ignore=skip, dirs_exist_ok=True)
+
+
+@contextlib.contextmanager
+def build_folder(target):
+    """Prepare a map build beside target, on the same volume. Only publish after all writers return."""
+    stage = target.with_name(TEMPORARY + target.name)
+    previous = target.stat() if os.path.lexists(target) else None
+    if previous and not mytracks.can_build(target):
+        raise Refused(f"Cannot replace the existing track in {target.name}. Choose another name.")
+    stage.mkdir(parents=True)
+    try:
+        if previous:
+            _keep_extras(target, stage)
+        yield stage
+        if (not (stage / (target.name + ".kn5")).is_file() or not (stage / mytracks.FILE).is_file()
+                or mytracks.load(stage) is None):
+            raise RuntimeError("The new track is incomplete")
+        if previous:
+            if not os.path.samestat(previous, target.stat()) or not mytracks.can_build(target):
+                raise RuntimeError("The installed track changed during the build")
+            _replace(stage, target)
+        else:
+            if os.path.lexists(target):
+                raise RuntimeError("A track with this name already exists")
+            stage.rename(target)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
 
 
 def _disk(folder):

@@ -282,14 +282,16 @@ def write_map(root, preview, route, parts, bounds, geometry):
 
 def make(name, title, obj=OBJ, preview=os.path.join(ROOT, "out", "check_top.png"), city="", country="", geotags=None,
          extra_description="", route=None, log=print, parts=None, bounds=None, point_to_point=False, trees=None, pitboxes=obj_to_kn5.GATE_SLOTS,
-         ground_colour_credit=""):
-    """route: the generator's ENU polyline [(east, north), ...]: highlighted on the minimap.
+         ground_colour_credit="", root=None):
+    """root: the staging folder, or None to write directly into AC.
+    route: the generator's ENU polyline [(east, north), ...]: highlighted on the minimap.
     point_to_point: with start and finish lines from A to B (ui_track.json "run", like rally and hill climb tracks).
     city, country, geotags (lat, lon): shown by Content Manager, which also takes sun and time zone from geotags.
     parts/bounds: make_obj's tile part files and the extent (x0, z0, x1, z1) in AC coordinates: the minimap is then
     drawn from the parts' roads in several processes instead of from the whole OBJ.
     trees: the TreeFX trees (objectlist.collect_treefx), None for none (write_trees)."""
-    root = os.path.join(AC, "content", "tracks", name)
+    if root is None:
+        root = os.path.join(AC, "content", "tracks", name)
     for d in ("data", "ui"):
         os.makedirs(os.path.join(root, d), exist_ok=True)
     with open(os.path.join(root, "data", "surfaces.ini"), "w", encoding="utf-8") as f:

@@ -636,6 +636,7 @@ class SideMarginTest(unittest.TestCase):
         points = [(0, 0), (0, .002)]
         with (patch.object(sys, "argv", ["generator", "--name", name, "--cache-gb", "0", *args, "--", "0,0", "0,.002"]),
               patch.object(generator, "ROOT", str(self.folder)),
+              patch.object(generator.mytracks, "ROOT", str(self.folder)),
               patch.object(generator.overturebuild, "choose", return_value=(generator.overturebuild.RELEASE, "test")),
               patch.object(generator.make_track_folder, "AC", str(self.folder)),
               patch.object(generator, "_open_route", return_value=(points, 220, None, None)),
@@ -648,7 +649,7 @@ class SideMarginTest(unittest.TestCase):
               patch.object(generator.farview, "build", return_value=None),
               patch.object(generator, "where", return_value=("", "")),
               patch.object(generator.settings, "load", return_value={**generator.settings.DEFAULTS, "track_debug": False}),
-              patch.object(generator.make_track_folder, "make", return_value=target),
+              patch.object(generator.make_track_folder, "make", side_effect=lambda *_, root, **kwargs: root),
               patch.object(generator.obj_to_kn5, "convert", side_effect=convert),
               patch.object(fastlane, "lane_inputs"), patch.object(ailinestate, "fingerprint", return_value=fingerprint),
               patch.object(fastlane, "calculate", side_effect=sample) as calculate, patch.object(generator.mapcache, "trim")):
@@ -710,9 +711,11 @@ class SideMarginTest(unittest.TestCase):
         self.assertEqual(ini["HINT_0"].getfloat("VALUE"), .85)
 
     def test_generator_defers_removing_installed_ini_while_ac_runs(self):
+        from app import mytracks
         hints = self.folder / "content/tracks/existing" / aihints.FILE
         hints.parent.mkdir(parents=True)
         hints.write_bytes(b"installed hints")
+        mytracks.save(self.folder / "content/tracks/existing", {"title": "Original"})
         with patch.object(route_race, "ac_running", return_value=True):
             self.run_generator("existing")
         self.assertEqual(b"installed hints", hints.read_bytes())

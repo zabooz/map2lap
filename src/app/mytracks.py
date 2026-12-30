@@ -141,6 +141,29 @@ def _from_work(track_dir):
     return info
 
 
+def can_build(root):
+    """Whether a map build can replace root. Never mistake a corrupt recipe for an older track."""
+    if os.path.islink(root) or os.path.isjunction(root) or os.path.lexists(os.path.join(root, MUSIC_FILE)):
+        return False
+    if os.path.lexists(os.path.join(root, FILE)):
+        info = load(root)
+        return (info is not None and not any(info.get(k) for k in ("studio", "kunos", "official"))
+                and not (info.get("edits") or {}).get("source"))
+    try:
+        with open(os.path.join(root, "ui", "ui_track.json"), encoding="utf-8") as f:
+            return json.load(f).get("author") in AUTHORS
+    except FileNotFoundError:
+        # Treat an inaccessible directory as occupied. os.walk normally skips these silently.
+        def failed(error):
+            raise error
+        try:
+            return not any(files for _, _, files in os.walk(root, onerror=failed))
+        except OSError:
+            return False
+    except (OSError, ValueError, AttributeError, RecursionError):
+        return False
+
+
 def saved_in_editor(ac_path, name):
     """The title of the track name if it was saved in the Editor (its own work: no build takes its place), else None."""
     info = load(os.path.join(ac_path, "content", "tracks", name))

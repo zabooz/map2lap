@@ -12,11 +12,22 @@ server.py (generator page) ─► generator.py (its own process per build)
    → gates.py (start/finish gantries), farview.py (distant view, kn5 only)
    → make_track_folder.py: surfaces.ini, ext_config.ini, map.png, ui
    → obj_to_kn5.py: part OBJs → .kn5 in the track folder
-   → data/map2lap.json (settings for "Rebuild"), the AI line, tidy the cache (mapcache.py)
+   → data/map2lap.json (settings for "Rebuild"), the AI line, folder swap, tidy the cache (mapcache.py)
 ```
 
 A command-line build keeps its work folder (`out/tracks/<name>`); `src\generator.py --help` lists the options.
 Single steps run as modules from `src\`, e.g. `-m track.kn5 <file.kn5>`.
+
+### Installing a build
+
+Routes, Circuits and Areas use `trackcopy.build_folder` for both a new build and Rebuild. The generator writes under
+`.map2lap_new_<name>` beside the destination so both renames stay on the same volume. A rebuild carries the old folder's
+extra files and AI inputs into staging. It skips the old top-level KN5 files and recipe, so a failed writer cannot
+pass validation using a previous build. Tracks with links are refused to avoid writing outside the staged folder.
+
+After all writers finish, the previous track moves to `.map2lap_old_<name>` and the staged folder takes its place.
+Only then does the generator clear the old Editor draft and history. On Stop and at startup, `trackcopy.recover`
+restores the previous folder if the second rename never happened. Timestamps alone cannot identify a partial track.
 
 ## Where things are
 
