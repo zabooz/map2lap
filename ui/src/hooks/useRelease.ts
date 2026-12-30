@@ -2,6 +2,7 @@ import {useCallback, useEffect, useState} from "react";
 import {get, post} from "../api";
 import {fmtBytes} from "../format";
 import type {Release, UpdateSize} from "../types";
+import {draftPending, updateWhenSaved} from "../updateLock";
 
 const pause = (ms: number) => new Promise(ok => setTimeout(ok, ms));
 const RESTART_WAIT = 60;        // s after which Map2Lap should have come back from an update
@@ -60,11 +61,7 @@ export function useRelease(version: string | undefined) {
   };
 
   /** Download and install: the server ends meanwhile, back with the new version the page loads again. */
-  const install = async () => {
-    if (!installTo) return;
-    setWorking(true);
-    const size = await get<UpdateSize>("/api/update/size");
-    if (!confirm(installQuestion(installTo, size))) return setWorking(false);
+  const download = async () => {
     setNote({text: "Downloading …"});
     const r = await post("/api/update/install");
     if (r.error) return fail(r.error);
@@ -72,16 +69,33 @@ export function useRelease(version: string | undefined) {
       await pause(500);
       const p = await get<{state: string; done?: number; total?: number; error?: string}>("/api/update/progress");
       if (p?.state === "error") return fail(p.error ?? "The update failed");
-      if (!p || p.state === "restarting") break;
+      // A background window may wake up on the new server, after the brief restart signal.
+      if (!p || p.state !== "downloading") break;
       if (p.total) setNote({text: `Downloading … ${Math.floor(100 * (p.done ?? 0) / p.total)} %`});
     }
     setNote({text: "Installing, Map2Lap restarts …"});
     for (let i = 1; ; i++) {
       await pause(1000);
-      const s = await get<{version: string}>("/api/settings");
-      if (s && s.version !== version) return location.reload();
-      if (i === RESTART_WAIT) setNote({text: "Map2Lap didn’t come back: start it again (Start Map2Lap.bat)"});
+      const s = await get<{version: string; starting?: boolean}>("/api/settings");
+      if (s?.version && !s.starting && s.version !== version) {
+        // This window may have started another drawing during the download.
+        if (!draftPending()) return location.reload();
+        setNewer(null);
+        setInstallTo(null);
+        setNote({text: "Update installed. Reload after your Studio draft has been saved.", tone: "ok"});
+        return setWorking(false);
+      }
+      if (i === RESTART_WAIT) return fail("Map2Lap didn’t come back. Start it again.");
     }
+  };
+
+  const install = async () => {
+    if (!installTo) return;
+    setWorking(true);
+    const size = await get<UpdateSize>("/api/update/size");
+    if (!confirm(installQuestion(installTo, size))) return setWorking(false);
+    await updateWhenSaved(download, () =>
+      fail("Finish saving the Track Studio draft or wait for the update in the other window."));
   };
 
   return {newer, installTo, note, working, check, install};

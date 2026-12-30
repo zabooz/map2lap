@@ -1,4 +1,5 @@
 import {toasts} from "../../components/toastStore";
+import {holdDraft} from "../../updateLock";
 import {blank,type Layout} from "../layout";
 import {checkProjectSize,decode,encode,STORAGE_KEY} from "../project";
 import {update,type Commit,type Snapshot} from "./draft";
@@ -100,6 +101,7 @@ class DraftStore {
   private writing?:Commit;
   private keep?:Commit;
   private active=false;
+  private hold?:ReturnType<typeof holdDraft>;
   private mirrored=false;
   private blocked=false;
 
@@ -192,9 +194,11 @@ class DraftStore {
   }
 
   private async flush() {
-    if (this.active || this.blocked) return;
+    if (this.active || this.blocked || !(this.writing || this.waiting)) return;
     this.active=true;
     try {
+      this.hold??=holdDraft();
+      await this.hold.ready;
       while (this.writing || this.waiting) {
         if (!this.writing) {
           this.writing=this.keep ?? this.waiting!;
@@ -230,7 +234,13 @@ class DraftStore {
       const message=error instanceof TypeError ? "Map2Lap is unreachable." : (error as Error).message;
       toasts.post({id:warning,title:"Draft not saved on disk",tone:"warning",message:message+" Use Save blueprint or download a copy before leaving.",
         action:{label:"Retry",run:()=>void this.flush()}});
-    } finally { this.active=false; }
+    } finally {
+      this.active=false;
+      if (!this.waiting && !this.writing) {
+        this.hold?.release();
+        this.hold=undefined;
+      }
+    }
   }
 
   listen() {

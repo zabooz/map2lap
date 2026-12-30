@@ -1,5 +1,5 @@
 import type {Page} from "@playwright/test";
-import {expect, test, button} from "./fixtures";
+import {expect, test, button, openSettings} from "./fixtures";
 import {blank,add} from "../src/studio/layout";
 import {encodeTile} from "../src/studio/measured/map";
 import {STORAGE_KEY} from "../src/studio/project";
@@ -35,6 +35,101 @@ async function draw(page:Page) {
   const box=(await page.getByTestId("studio-plan").boundingBox())!;
   for (const x of [.3,.5,.7]) await page.mouse.click(box.x+x*box.width,box.y+box.height*.45);
 }
+
+async function updateWindow(page:Page) {
+  const other=await page.context().newPage();
+  await other.route("/api/update",route=>route.fulfill({json:{newer:true,can_install:true,version:"99.0.0"}}));
+  await other.route("/api/update/size",route=>route.fulfill({json:{program:100,assets:0}}));
+  other.on("dialog",dialog=>dialog.accept());
+  await other.goto("/");
+  await openSettings(other);
+  return {other,install:button(other,"Install 99.0.0")};
+}
+
+test("an update in another window waits for the acknowledgement of the last Studio edit",async({page})=>{
+  await open(page);
+  const {other,install}=await updateWindow(page);
+  let installs=0;
+  await other.route("/api/update/install",route=>{
+    installs++;
+    return route.fulfill({status:409,json:{error:"Update reached the server"}});
+  });
+  let reply!:()=>void;
+  const release=new Promise<void>(ok=>{ reply=ok; });
+  await page.route(path,async route=>{
+    const response=await route.fetch();
+    await release;
+    await route.fulfill({response});
+  },{times:1});
+  await rename(page,"On disk");
+  await expect.poll(async()=>(await saved(page))?.plan.name).toBe("On disk");
+  await rename(page,"Queued");
+  await install.click();
+  await expect(install).toBeEnabled();
+  expect(installs).toBe(0);
+  await expect(other.getByText(/Finish saving the Track Studio draft/)).toBeVisible();
+  reply();
+  await expect.poll(async()=>(await saved(page))?.plan.name).toBe("Queued");
+  await install.click();
+  await expect(other.getByText(/Update reached the server/)).toBeVisible();
+  expect(installs).toBe(1);
+});
+
+test("a Studio edit made during an update is saved after a failed download",async({page})=>{
+  await open(page);
+  const {other,install}=await updateWindow(page);
+  let finish!:()=>void;
+  const done=new Promise<void>(ok=>{ finish=ok; });
+  await other.route("/api/update/install",route=>route.fulfill({json:{ok:true}}));
+  await other.route("/api/update/progress",async route=>{
+    await done;
+    await route.fulfill({json:{state:"error",error:"Download interrupted"}});
+  });
+  const downloading=other.waitForRequest("**/api/update/progress");
+  await install.click();
+  await downloading;
+  let attempted=false;
+  await page.route(path,route=>{
+    attempted=true;
+    return route.fulfill({status:503,json:{error:"Still restarting"}});
+  });
+  await rename(page,"Drawn while downloading");
+  await expect.poll(()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)!).name,STORAGE_KEY)).toBe("Drawn while downloading");
+  await page.unroute(path);
+  finish();
+  await expect(other.getByText(/Download interrupted/)).toBeVisible();
+  expect(attempted).toBe(false);
+  await expect.poll(async()=>(await saved(page))?.plan.name).toBe("Drawn while downloading");
+});
+
+test("a window that missed the restart still saves its newer edit before reloading",async({page})=>{
+  const {other,install}=await updateWindow(page);
+  await other.getByTestId("settings-close").click();
+  await open(other);
+  await openSettings(other);
+  const previous=await (await other.request.get("/api/settings")).json();
+  let finish!:()=>void;
+  const done=new Promise<void>(ok=>{ finish=ok; });
+  await other.route("/api/update/install",route=>route.fulfill({json:{ok:true}}));
+  await other.route("/api/update/progress",async route=>{
+    await done;
+    // A background tab may miss the short "restarting" phase.
+    await route.fulfill({json:{state:"idle"}});
+  });
+  const downloading=other.waitForRequest("**/api/update/progress");
+  await install.click();
+  await downloading;
+  await other.getByTestId("settings-close").click();
+  await rename(other,"Newer drawing");
+  await expect.poll(()=>other.evaluate(key=>JSON.parse(localStorage.getItem(key)!).name,STORAGE_KEY)).toBe("Newer drawing");
+  expect((await saved(other))?.plan.name).not.toBe("Newer drawing");
+  await other.route("/api/settings",route=>route.fulfill({json:{...previous,version:"99.0.0"}}));
+  finish();
+  await expect.poll(async()=>(await saved(other))?.plan.name).toBe("Newer drawing");
+  await openSettings(other);
+  await expect(other.getByText(/Update installed/)).toBeVisible();
+  await expect(install).toHaveCount(0);
+});
 
 test("an unsaved drawing survives clearing browser storage, with undo on disk and a binding after Save",async({page})=>{
   await open(page);

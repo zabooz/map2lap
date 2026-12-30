@@ -50,7 +50,12 @@ Push-Location ui; bun install --frozen-lockfile; bun run check; bun run build; P
 - Update copying: `Start Map2Lap.bat` / `start.sh` keep `update/ready` for retry on a copy error. The installed
   version's starter applies an update, so new checks protect only updates started by a version that has them.
 - Both start scripts hold `out/update.lock` while they install, so a second double-click waits.
-- Editor saves and app updates exclude each other.
+- The last window and the updater share `server._shutdown_blocker`. An update reserves the restart under the server lock
+  before looking up the archive. Other POST and PUT requests register before checking the reservation and reading their
+  bodies. During an update they receive 503 and the connection closes. Studio uses 409 for actual draft conflicts.
+- Studio holds a shared Web Lock from the first edit until the last acknowledgement, including unsent changes and retries.
+  Settings requests the exclusive lock without queuing a restart. Another window's edits during an update wait for
+  the download to fail or the new server to become ready. The server also protects requests across browser profiles.
 
 ## Start and restart
 

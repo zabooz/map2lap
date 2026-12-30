@@ -315,7 +315,7 @@ def _build_blocker():
         return "A track is being saved in the Editor: wait for it, then try again"
     if running["clearing"]:
         return "The map data is being cleared, try again in a moment"
-    if updater.state["state"] in ("downloading", "restarting"):
+    if _updating():
         return "Map2Lap is installing an update"
     return None
 
@@ -636,6 +636,8 @@ def install_official_entry(entry):
     if route_race.ac_running():
         return 409, {"error": "Close Assetto Corsa first: it may be using the track's files"}
     with lock:
+        if _updating():
+            return 409, {"error": "Map2Lap is installing an update"}
         if job["state"] in ("running", "stopping"):
             return 409, {"error": "Not while a build is running"}
         if official_state["state"] == "downloading":
@@ -862,6 +864,8 @@ def _retire_route_layouts(ac):
 
 def _play_blocker():
     """Why AC cannot start right now, while the server lock is held."""
+    if _updating():
+        return "Map2Lap is installing an update"
     if job["state"] in ("running", "stopping"):
         return "Not while a build is running"
     if csp.busy():
@@ -1739,7 +1743,7 @@ def install_csp(path):
     with lock:
         if job["state"] in ("running", "stopping") or running["clearing"] or trackcopy.busy():
             return 409, {"error": "Wait for the current build, save or cache cleanup before installing CSP."}
-        if updater.state["state"] in ("downloading", "restarting"):
+        if _updating():
             return 409, {"error": "Map2Lap is installing an update"}
         try:
             return 202, csp.start(ac)
@@ -1747,33 +1751,58 @@ def install_csp(path):
             return 409, {"error": str(error)}
 
 
+def _updating():
+    return updater.state["state"] in ("downloading", "restarting")
+
+
+def _shutdown_blocker():
+    """Why neither window close nor an update can stop the server. Called with lock held."""
+    if _updating():
+        return "The update is already being installed"
+    if csp.busy():
+        return "Wait for CSP installation before updating Map2Lap"
+    if job["state"] in ("running", "stopping"):
+        return "Wait for the build to finish before updating Map2Lap"
+    if running["clearing"]:
+        return "Wait for cache cleanup to finish before updating Map2Lap"
+    if trackcopy.busy():
+        return "A track is being saved in the Editor: wait for it, then update"
+    if official_state["state"] == "downloading":
+        return "Wait for the track installation to finish before updating Map2Lap"
+    if play_lock.locked():
+        return "A drive is being prepared. Try updating again in a moment."
+    if ailanejobs.busy():
+        return "Wait for the AI line or track changes to finish before updating Map2Lap"
+    if pages.writing_now():
+        return "Another request is still in progress. Wait for saves and uploads to finish, then update."
+    if _feed_busy():
+        return "Leave the multiplayer session before updating Map2Lap"
+    return None
+
+
 def install_update():
-    """Settings → "Install update": the newest release is downloaded in the background (updater), then the server ends
-    for "Start Map2Lap.bat" (start.sh) to put it in and start it again; not during a build; returns (HTTP code,
-    response)."""
+    """Reserve the restart before looking up the release, then download it in the background."""
     if not updater.possible():
         return 409, {"error": "Not a release folder: update it with git"}
     with lock:
-        if csp.busy():
-            return 409, {"error": "Wait for CSP installation before updating Map2Lap"}
-        if job["state"] in ("running", "stopping") or running["clearing"]:
-            return 409, {"error": "Not while a build is running"}
-        if trackcopy.busy():
-            return 409, {"error": "A track is being saved in the Editor: wait for it, then update"}
-        if updater.state["state"] in ("downloading", "restarting"):
-            return 409, {"error": "The update is already being installed"}
+        if reason := _shutdown_blocker():
+            return 409, {"error": reason}
         updater.state.update(state="downloading", done=0, total=0, error=None)
-    rel = version.latest(fresh=True)
-    if not (rel and rel["archive"] and version.key(rel["version"]) > version.key(version.VERSION)):
-        updater.state["state"] = "idle"
-        return 409, {"error": "No newer release for this system on GitHub"}
-    threading.Thread(target=_install, args=(rel,), daemon=True).start()
+    try:
+        rel = version.latest(fresh=True)
+        if not (rel and rel["archive"] and version.key(rel["version"]) > version.key(version.VERSION)):
+            updater.state["state"] = "idle"
+            return 409, {"error": "No newer release for this system on GitHub"}
+        threading.Thread(target=_install, args=(rel,), daemon=True).start()
+    except Exception as error:
+        updater.state.update(state="error", error=str(error))
+        return 500, {"error": str(error)}
     return 200, {"ok": True, "version": rel["version"]}
 
 
 def _install(rel):
-    assetloader.pause()             # (one download at a time: its finished pieces count for the update)
     try:
+        assetloader.pause()         # (one download at a time: its finished pieces count for the update)
         updater.download(rel)
     except Exception as e:
         updater.state.update(state="error", error=str(e))
@@ -1834,11 +1863,7 @@ pages = window.Pages()
 def _working():
     """Work that must finish before the last app window can stop this installation."""
     with lock:
-        if job["state"] in ("running", "stopping") or running["clearing"]:
-            return True
-    return (pages.writing_now() or trackcopy.busy() or ailanejobs.busy() or play_lock.locked()
-            or updater.state["state"] in ("downloading", "restarting") or csp.busy()
-            or official_state["state"] == "downloading" or _feed_busy())
+        return _shutdown_blocker() is not None
 
 
 class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequestHandler):
@@ -2027,7 +2052,7 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             with lock:
                 if job["state"] in ("running", "stopping"):
                     raise trackcopy.Refused("A build is running: wait for it, then try again")
-                if updater.state["state"] in ("downloading", "restarting"):
+                if _updating():
                     raise trackcopy.Refused("Map2Lap is installing an update: wait for it, then save")
         ac = settings.ac_path()
         if copy and (not title or title in (t["title"] for t in mytracks.listing(ac))):     # (a tab's list can be older than this)
@@ -2044,16 +2069,26 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
         except OSError as e:
             self._send(500, {"error": str(e)})
 
-    def do_PUT(self):
+    def _write(self, handle):
+        """Register before checking the update reservation. The lock orders that check against install_update."""
         with pages.writing():
-            return self._put()
+            with lock:
+                updating = _updating()
+            if updating:
+                self.close_connection = True     # the request body stays unread
+                # Studio interprets 409 as a conflicting draft in another window.
+                return self._send(503, {"error": "Map2Lap is installing an update. Try again after the restart."})
+            return handle()
+
+    def do_PUT(self):
+        if not self._own_page():
+            return self._send(403, {"error": "Only the page itself can save changes"})
+        return self._write(self._put)
 
     def _put(self):
         edits = EDITS_PATH.fullmatch(self.path)
         if not edits:
             return self._send(404, {"error": "not found"})
-        if not self._own_page():
-            return self._send(403, {"error": "Only the page itself can save changes"})
         try:
             size = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -2581,12 +2616,13 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             self._send(400, {"error": str(error)})
 
     def do_POST(self):
-        with pages.writing():
-            return self._post()
-
-    def _post(self):
         if not self._own_page(*POST_TYPES):     # (for every route; some ask again for their own type)
             return self._send(403, {"error": "Only the Map2Lap page can do that"})
+        if self.path == "/api/update/install":
+            return self._post()     # install_update reserves its own slot and must not count itself as a writer
+        return self._write(self._post)
+
+    def _post(self):
         if urlsplit(self.path).path == "/api/studio/install":
             return self._install_studio()
         if self.path == "/api/studio/textures":
