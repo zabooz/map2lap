@@ -1,54 +1,45 @@
-import {useEffect,useEffectEvent,useMemo,useState} from "react";
+import {memo,useEffect,useMemo,useRef,useState} from "react";
 import {BRIEF_TOAST_MS,toasts} from "../../components/toastStore";
+import type {Route} from "../curves";
 import type {Camera,Size} from "../drawing";
 import {Icon} from "../StudioIcons";
-import {tileCorners,tilesInView,type Geo,type Tile} from "./geo";
-import {picture,type Photo} from "./request";
+import {aerialArea,tileKey,viewTiles} from "./aerial";
+import {tileCorners,type Geo,type Tile} from "./geo";
+import {photoQueue,type Photos} from "./photoQueue";
+import {picture} from "./request";
 import styles from "./AerialLayer.module.css";
 
 const toast="studio-photos";
-const key=(tile:Tile)=>tile.join("/");
+const empty:Tile[]=[];
 
-/** Load just the visible layer. Debounce a moving camera and keep a couple of previous views for small pans. */
-function usePhotos(tiles:Tile[]) {
-  const [images,setImages]=useState<Map<string,Photo|null>>(()=>new Map());
-  const fingerprint=JSON.stringify(tiles);
-  const load=useEffectEvent(async (wanted:Tile[],signal:AbortSignal)=>{
-    const remaining=wanted.filter(tile=>!images.has(key(tile)));
-    let found=wanted.some(tile=>images.get(key(tile))), failed=false;
-    const worker=async()=>{
-      while (remaining.length && !signal.aborted) {
-        const tile=remaining.shift()!;
-        try {
-          const photo=await picture(tile,signal);
-          if (signal.aborted) return;
-          if (photo) found=true;
-          setImages(old=>{
-            const copy=new Map(old);
-            copy.set(key(tile),photo);
-            if (copy.size>192) {
-              const keep=new Set(wanted.map(key));
-              for (const k of copy.keys()) if (!keep.has(k)) { copy.delete(k); break; }
-            }
-            return copy;
-          });
-        } catch { failed=true; }
-      }
-    };
-    await Promise.all(Array.from({length:4},worker));
-    if (signal.aborted) return;
-    if (found) toasts.remove(toast);
-    else toasts.post({id:toast,tone:"warning",duration:BRIEF_TOAST_MS,title:"Aerial photo unavailable",
-      message:!wanted.length ? "Zoom in on the road to see aerial photos." : failed ? "Check your connection and try again." :
-        "No regional imagery was available in this view."});
-  });
+/** The queue lives as long as this drawing, even when the author checks the results in 3D. */
+function usePhotos(tiles:Tile[],enabled:boolean) {
+  const [photos,setPhotos]=useState<Photos>({images:new Map(),busy:true,failed:false});
+  const loader=useRef<ReturnType<typeof photoQueue>|null>(null);
   useEffect(()=>{
-    const controller=new AbortController();
-    const timer=setTimeout(()=>void load(JSON.parse(fingerprint),controller.signal),150);
-    return ()=>{ clearTimeout(timer); controller.abort(); };
-  },[fingerprint]);
-  useEffect(()=>()=>toasts.remove(toast),[]);
-  return images;
+    const queue=photoQueue(picture,setPhotos);
+    loader.current=queue;
+    return ()=>{ queue.close(); loader.current=null; };
+  },[]);
+  const fingerprint=useMemo(()=>JSON.stringify(tiles),[tiles]);
+  useEffect(()=>{
+    const queue=loader.current!;
+    if (!enabled) { queue.show([]); return; }
+    // A quick pan should not request intermediate views. Zoom normally leaves the list unchanged.
+    const timer=setTimeout(()=>queue.show(JSON.parse(fingerprint)),120);
+    return ()=>clearTimeout(timer);
+  },[enabled,fingerprint]);
+  const {images,busy,failed}=photos;
+  const found=tiles.some(t=>images.get(tileKey(t)));
+  const loading=tiles.length>0 && (busy || !failed && tiles.some(t=>!images.has(tileKey(t))));
+  useEffect(()=>{
+    if (!enabled || loading || found) return;
+    toasts.post({id:toast,tone:"warning",duration:BRIEF_TOAST_MS,title:"Aerial photo unavailable",
+      message:!tiles.length ? "Zoom in on the road to see aerial photos." : failed ? "Check your connection and try again." :
+        "No regional imagery was available in this view."});
+    return ()=>toasts.remove(toast);
+  },[enabled,loading,found,failed,tiles.length]);
+  return {images,loading};
 }
 
 /** Attribution travels with the tiles being shown. */
@@ -57,25 +48,36 @@ export function Credit({text}:{text:string}) {
     {" · "}<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a></> : text;
 }
 
-/** A photograph under the SVG tools, drawn in the same east/south coordinate system as the road. */
-export function AerialLayer({anchor,camera,size,opacity,setOpacity}:{anchor:Geo;camera:Camera;size:Size;opacity:number;setOpacity:(v:number)=>void}) {
-  const tiles=useMemo(()=>tilesInView(anchor,camera,size),[anchor,camera,size]);
-  const images=usePhotos(tiles);
+const ImageTile=memo(function ImageTile({transform,side,photo}:{transform:string;side:number;photo:string}) {
+  return <image data-testid="studio-photo-tile" transform={transform} href={"data:image/jpeg;base64,"+photo}
+    width={side} height={side} preserveAspectRatio="none"/>;
+});
+
+/** The same photo stays in world coordinates while the SVG camera moves over it. */
+export function AerialLayer({anchor,road,enabled,camera,size,opacity,setOpacity}:{
+  anchor:Geo;road:Route;enabled:boolean;camera:Camera;size:Size;opacity:number;setOpacity:(v:number)=>void;
+}) {
+  const area=useMemo(()=>enabled ? aerialArea(anchor,road,size) : null,[anchor,road,enabled,size]);
+  const tiles=useMemo(()=>area ? viewTiles(anchor,camera,size,area) : empty,[anchor,camera,size,area]);
+  const {images,loading}=usePhotos(tiles,enabled);
+  const frames=useMemo(()=>tiles.map(tile=>{
+    const [a,b,c]=tileCorners(anchor,tile);
+    const transform="matrix("+[b.x-a.x,b.y-a.y,c.x-a.x,c.y-a.y,a.x,a.y].join(" ")+")";
+    return {key:tileKey(tile),transform,centre:{x:(b.x+c.x)/2,y:(b.y+c.y)/2},width:Math.hypot(b.x-a.x,b.y-a.y)};
+  }),[tiles,anchor]);
+  if (!enabled) return null;
   const {zoom,x,y}=camera;
   const credits=new Set<string>();
-  const layer=tiles.map(tile=>{
-    const photo=images.get(key(tile));
-    if (!photo) return null;
+  const layer=frames.map(({key,centre,width,transform})=>{
+    const photo=images.get(key);
+    // Keep off-screen detail compressed. The whole diagonal bounds a rotated tile.
+    if (!photo || Math.abs(centre.x-x)>size.width/(2*zoom)+width || Math.abs(centre.y-y)>size.height/(2*zoom)+width) return null;
     credits.add(photo.credit);
-    const [a,b,c]=tileCorners(anchor,tile);
-    const matrix=[b.x-a.x,b.y-a.y,c.x-a.x,c.y-a.y,a.x,a.y].join(" ");
     // Cover the antialiased boundary of adjacent SVG images by half a screen pixel.
-    const extra=.5/(zoom*Math.hypot(b.x-a.x,b.y-a.y));
-    return <image key={key(tile)} data-testid="studio-photo-tile" transform={"matrix("+matrix+")"}
-      href={"data:image/jpeg;base64,"+photo.photo} width={1+extra} height={1+extra} preserveAspectRatio="none"/>;
+    return <ImageTile key={key} transform={transform} photo={photo.photo} side={1+.5/(zoom*width)}/>;
   });
   return <>
-    <svg aria-hidden="true" className={styles.photo} style={{opacity:opacity/100}}>
+    <svg data-testid="studio-photo-layer" aria-busy={loading} aria-hidden="true" className={styles.photo} style={{opacity:opacity/100}}>
       <g transform={"translate("+(size.width/2-x*zoom)+" "+(size.height/2-y*zoom)+") scale("+zoom+")"}>{layer}</g>
     </svg>
     <div className={styles.info}>

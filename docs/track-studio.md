@@ -127,6 +127,12 @@ position and heading to Google. The plan's **Aerial** layer and Street View need
 `import/metadata.ts`. Studio coordinates run east and south. `references/geo.ts` aligns the Web Mercator tiles with
 the route's local WGS84 frame.
 
+`references/aerial.ts` chooses one overview for the fitted drawing. A small plan fits in up to 80 full-resolution
+tiles. Larger plans add a finer strip along the route, including the 15 m to either side used by the detector.
+The strip uses the finest level that fits in 512 tiles. Moving closer scales this mosaic in place. Panning or
+zooming beyond it can request additional surroundings. `photoQueue.ts` retains completed images and pending
+requests for the drawing through view changes. Hiding the layer stops queued work.
+
 The local server reads regional orthophotos on demand through `src/app/studiophotos.py`. The two same-origin
 requests accept a tile key or a short run of crossings. Both share the raw imagery cache and the regional source
 catalogue. Gaps in coverage can leave a view blank or a stretch without readings. Width detection uses the photos

@@ -87,6 +87,66 @@ test("view references are opt-in, share the road position and never enter the bl
   expect(requests).toEqual([]);
 });
 
+test("the plan loads a photo once per area and keeps it through zoom, 3D and toggling Aerial",async({page})=>{
+  const {tiles}=await sources(page);
+  await open(page);
+  await toggle(page,"Aerial photo").click();
+  const pictures=page.getByTestId("studio-photo-tile");
+  await expect(pictures.first()).toBeVisible();
+  expect(tiles.every(([z])=>z===19)).toBe(true);
+  const loaded=page.getByTestId("studio-photo-layer");
+  await expect(loaded).toHaveAttribute("aria-busy","false",{timeout:3000});
+  const count=tiles.length;
+  expect(new Set(tiles.map(t=>t.join("/"))).size).toBe(count);
+  const nav=page.getByRole("group",{name:"Plan navigation"});
+  for (let k=0;k<4;k++) {
+    await nav.getByTitle("Zoom in",{exact:true}).click();
+    expect(await pictures.count()).toBeGreaterThan(0);
+  }
+  await button(page,"Fit view").click();
+  await button(page,"3D").click();
+  await button(page,"2D").click();
+  await expect(pictures.first()).toBeVisible();
+  await toggle(page,"Aerial photo").click();
+  await toggle(page,"Aerial photo").click();
+  await expect(loaded).toHaveAttribute("aria-busy","false");
+  await expect(pictures).toHaveCount(count);
+  expect(tiles).toHaveLength(count);
+});
+
+test("a long road keeps its overview while the sharp strip loads and while zooming to the car",async({page})=>{
+  const {tiles}=await sources(page);
+  const long:Layout={...road,nodes:[-2455,0,2455].map((x,i)=>({x,y:0,id:i+1,curve:{kind:"line"}}))};
+  await open(page,long);
+  let release!:()=>void;
+  const wait=new Promise<void>(resolve=>{release=resolve;});
+  await page.route("**/api/studio/aerial",async r=>{
+    if (r.request().postDataJSON().tile[0]===19) await wait;
+    await r.fallback();
+  });
+  const firstDetail=page.waitForRequest(r=>r.url().endsWith("/api/studio/aerial") && r.postDataJSON().tile[0]===19);
+  await toggle(page,"Aerial photo").click();
+  await firstDetail;
+  const visible=page.getByTestId("studio-photo-tile"), layer=page.getByTestId("studio-photo-layer");
+  await expect(visible.first()).toBeVisible();
+  await toggle(page,"Reference car").click();
+  await button(page,"Centre on reference").click();
+  await expect(visible.first()).toBeVisible();
+  await expect(layer).toHaveAttribute("aria-busy","true");
+  release();
+  await expect(layer).toHaveAttribute("aria-busy","false",{timeout:20000});
+  const initial=tiles.length;
+  expect(new Set(tiles.map(t=>t.join("/"))).size).toBe(initial);
+  expect(tiles.filter(t=>t[0]===19).length).toBeGreaterThan(80);
+  await page.getByRole("slider",{name:"Reference position"}).press("End");
+  await button(page,"Centre on reference").click();
+  await expect(visible.first()).toBeVisible();
+  await button(page,"Fit view").click();
+  await expect(visible).toHaveCount(initial);
+  await expect(layer).toHaveAttribute("aria-busy","false");
+  expect(tiles).toHaveLength(initial);
+});
+
 test("photo suggestions do not change a track until Apply, and a single Undo restores all widths",async({page})=>{
   const {requests}=await sources(page);
   await open(page);

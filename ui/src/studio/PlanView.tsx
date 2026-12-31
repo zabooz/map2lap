@@ -135,7 +135,8 @@ function Canvas({model,size}: {model: Studio; size: Size}) {
       <StudioPreview model={model} heights={heights} planCamera={model.preview3D ? null : camera}/>
     </ErrorBoundary>
     <div className={styles.overlay} hidden={model.preview3D}>
-    {aerial && <AerialLayer anchor={aerial} camera={camera} size={size} opacity={view.opacity} setOpacity={opacity=>update({opacity})}/>}
+    {plan.geo && <AerialLayer anchor={plan.geo} enabled={!!aerial} road={road} camera={camera} size={size}
+      opacity={view.opacity} setOpacity={opacity=>update({opacity})}/>}
     <svg ref={svg} className={styles.canvas} data-testid="studio-plan" data-tool={tool}
       data-photo={!!aerial || undefined}
       data-elevation={showHeights && !!heightScale} data-thin={plan.width*zoom<6}

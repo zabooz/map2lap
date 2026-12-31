@@ -36,13 +36,18 @@ export function tileCorners(anchor:Geo,[z,x,y]:Tile) {
   return [corner(x,y),corner(x+1,y),corner(x,y+1)] as const;
 }
 
-/** Visible Web Mercator tiles in centre-first order. Bound downloads on large screens and tiny zooms. Pure. */
-export function tilesInView(anchor:Geo,{x,y,zoom}:Camera,{width,height}:Size):Tile[] {
+/** Web Mercator tile coordinates and metres per tile at a geographic position. Pure. */
+export function tilePosition([lat,lon]:Geo,level:number) {
+  const n=2**level;
+  return {x:(lon+180)/360*n,y:(1-Math.asinh(Math.tan(lat*rad))/Math.PI)/2*n,metres:2*Math.PI*A*Math.cos(lat*rad)/n};
+}
+
+/** Visible tiles in centre-first order, at the requested level or coarser until the screen is covered. Pure. */
+export function tilesInView(anchor:Geo,{x,y,zoom}:Camera,{width,height}:Size,level=19):Tile[] {
   const [lat,lon]=geographic(anchor,{x,y});
   // Mercator ends at atan(sinh(pi)). Avoid the opposite hemisphere when zoomed far out.
   if (Math.abs(lat)>85.05112878 || Math.max(width,height)/zoom>1e6) return [];
   const corners=[-1,1].flatMap(a=>[-1,1].map(b=>geographic(anchor,{x:x+a*width/(2*zoom),y:y+b*height/(2*zoom)})));
-  const level=clamp(Math.round(Math.log2(2*Math.PI*A*Math.cos(lat*rad)*zoom/256)),10,19);
   for (let z=level;z>=10;z--) {
     const n=2**z;
     const cols=corners.map(([,e])=>Math.floor((lon+wrap(e-lon)+180)/360*n));
