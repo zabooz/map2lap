@@ -87,6 +87,60 @@ test("view references are opt-in, share the road position and never enter the bl
   expect(requests).toEqual([]);
 });
 
+test("Street View opens a compact keyless window at the marker with no access to the Studio",async({page,context})=>{
+  await context.route("https://www.google.com/maps/**",route=>route.fulfill({contentType:"text/html",body:"Panorama fixture"}));
+  await open(page);
+  await toggle(page,"Street View").click();
+  await page.getByRole("slider",{name:"Reference position"}).press("End");
+  const href=await page.getByRole("link",{name:"Open in Google Maps"}).getAttribute("href");
+  const small=button(page,"Open Street View in a small window");
+  await expect(small).toBeVisible({timeout:2000});
+  const pending=context.waitForEvent("page");
+  await small.click();
+  const popup=await pending;
+  await popup.waitForURL(href!);
+  expect(popup.url()).toBe(href);
+  expect(popup.url()).not.toContain("key=");
+  expect(await popup.evaluate(()=>window.opener===null)).toBe(true);
+  expect(await popup.evaluate(()=>document.referrer)).toBe("");
+  expect(await popup.evaluate(()=>window.innerWidth)).toBeLessThan(800);
+  await popup.close();
+  await expect(page.getByRole("slider",{name:"Reference position"})).toBeVisible();
+});
+
+test("only explicit opt-in embeds a panorama, follows the marker and drops the key when closed",async({page})=>{
+  const views:URL[]=[];
+  await page.route("https://www.google.com/maps/embed/**",r=>{
+    views.push(new URL(r.request().url()));
+    return r.fulfill({contentType:"text/html",body:"Panorama fixture"});
+  });
+  await open(page);
+  const before=await saved(page);
+  await toggle(page,"Street View").click();
+  const inside=button(page,"Show Street View in Studio");
+  await expect(inside).toBeVisible({timeout:2000});
+  await inside.click();
+  const key=page.getByLabel("Maps Embed API key",{exact:true});
+  await expect(button(page,"Show panorama")).toBeDisabled();
+  await key.fill("test_embed_key");
+  expect(views).toHaveLength(0);
+  await button(page,"Show panorama").click();
+  const frame=page.locator('iframe[title="Google Street View"]');
+  await expect(frame).toBeVisible();
+  await expect.poll(()=>views.length).toBe(1);
+  expect(views[0].searchParams.get("heading")).toBe("90");
+  expect(views[0].searchParams.get("key")).toBe("test_embed_key");
+  await page.getByRole("slider",{name:"Reference position"}).press("End");
+  await expect.poll(()=>views.length).toBe(2);
+  expect(views[1].searchParams.get("location")).not.toBe(views[0].searchParams.get("location"));
+  expect(await saved(page)).toEqual(before);
+  expect(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))).not.toContain("test_embed_key");
+  await button(page,"Close panorama").click();
+  await expect(frame).toHaveCount(0);
+  await inside.click();
+  await expect(key).toHaveValue("");
+});
+
 test("the plan loads a photo once per area and keeps it through zoom, 3D and toggling Aerial",async({page})=>{
   const {tiles}=await sources(page);
   await open(page);

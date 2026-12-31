@@ -122,10 +122,16 @@ sends the finished ZIP to the local app so it can write to the game's tracks dir
 
 `ui/src/studio/references/useReferences.ts` keeps the aids outside the blueprint and undo history. The 4.5 × 1.8 m car
 follows a lane in the plan and in 3D, including grade and bank. Centring the 3D camera on it follows it until a camera
-move or Fit. Street View uses the same distance along the road. Only the external Google Maps link sends the
-position and heading to Google. The plan's **Aerial** layer and Street View need the geographic origin from
+move or Fit. Street View uses the same distance along the road. The plan's **Aerial** layer and Street View need the geographic origin from
 `import/metadata.ts`. Studio coordinates run east and south. `references/geo.ts` aligns the Web Mercator tiles with
 the route's local WGS84 frame.
+
+`ReferenceDock.tsx` shows the Street View marker locally. **Small window** and the Maps link open a
+[Maps URL](https://developers.google.com/maps/documentation/urls/get-started) for the chosen location and heading.
+**In Studio** uses the [Maps Embed API](https://developers.google.com/maps/documentation/embed/embedding-map)
+with the author's own key. Once the author starts the panorama, the frame loads directly from Google and follows the
+marker when it stops moving. Closing the panorama clears the key from the component. It stays out of Studio's draft,
+storage and exports. The detector never reads panoramas.
 
 `references/aerial.ts` chooses one overview for the fitted drawing. A small plan fits in up to 80 full-resolution
 tiles. Larger plans add a finer strip along the route, including the 15 m to either side used by the detector.

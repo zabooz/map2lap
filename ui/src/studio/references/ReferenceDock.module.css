@@ -9,14 +9,30 @@
 .row .side { gap:5px; background:var(--raised); padding-inline:6px; font-size:12px; }
 .row button:hover { color:var(--accent); background:var(--accent-soft); }
 .row output { white-space:nowrap; font-size:12px; }
-.row input { min-width:36px; cursor:pointer; }
-.link { display:flex; align-items:center; justify-content:space-between; color:var(--accent); font-weight:600;
-  margin-top:3px; border-top:1px solid var(--line); padding:7px 3px 1px 0; text-decoration:none; }
-.link:hover { text-decoration:underline; text-underline-offset:3px; }
+.row input { flex:1; min-width:36px; cursor:pointer; }
+.coord, .actions { display:flex; gap:5px; align-items:center; justify-content:space-between; }
+.coord { padding-bottom:4px; flex-wrap:wrap; }
+.coord a, .setup a { display:inline-flex; align-items:center; gap:4px; color:var(--accent); font-weight:600; text-decoration:none; }
+.coord a:hover, .setup a:hover { text-decoration:underline; text-underline-offset:3px; }
+.actions button, .setup button { flex:auto; display:flex; align-items:center; justify-content:center; gap:5px; font-size:12px;
+  background:var(--raised); border:1px solid var(--line); color:var(--text); border-radius:6px; padding:6px; cursor:pointer; }
+.actions button:first-child, .setup button { background:var(--accent-soft); color:var(--accent); font-weight:600; }
+.actions button:hover, .setup button:enabled:hover { border-color:var(--accent); }
+.setup button:disabled { opacity:.5; cursor:default; }
+.setup { display:grid; grid-template-columns:1fr auto; align-items:center; gap:8px; padding-top:8px; }
+.setup label, .setup span { grid-column:1/-1; }
+.setup label { display:grid; gap:4px; }
+.setup input { width:100%; min-width:0; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--text); padding:7px; }
+.setup span { font-size:12px; line-height:1.45; color:var(--muted); }
+.panorama { width:100%; min-width:200px; height:clamp(200px,24vh,280px); border:0; margin-top:4px; border-radius:6px; }
 @container (max-width: 610px) {
   .dock { width:201px; padding:6px 8px; left:8px; gap:2px; font-size:12px; }
   .row { gap:4px; }
+  .actions button { padding-inline:4px; white-space:nowrap; }
+  .actions button > svg { display:none; }
 }
 @container (max-width: 395px) {
   .dock { bottom:154px; }
 }
+.dock:has(.panorama,.setup) { width:min(385px,100% - 28px); max-height:calc(100% - 156px); bottom:84px; overflow:auto;
+  grid-template-columns:minmax(0,1fr); z-index:2; }

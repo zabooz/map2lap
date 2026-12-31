@@ -1,5 +1,5 @@
 import {expect, test} from "bun:test";
-import {geographic, localPoint, streetUrl, tilesInView, tileCorners, type Geo} from "./geo";
+import {geographic, localPoint, streetEmbed, streetUrl, tilesInView, tileCorners, type Geo} from "./geo";
 
 test("the plan agrees with geodesy.EnuFrame east and south, also across the date line",()=>{
   const points:[Geo,number,number,Geo][]=[
@@ -47,4 +47,14 @@ test("street links are panoramas oriented down the road and do not require a key
     expect(Number(url.searchParams.get("heading"))).toBe(heading);
     expect(url.searchParams.has("key")).toBe(false);
   }
+});
+
+test("the optional embedded panorama points to the same place and heading as the keyless window",()=>{
+  const place:Geo=[-34.60001234,-58.4554321],dir={x:-.6,y:.8};
+  const link=new URL(streetUrl(place,dir)), embedded=new URL(streetEmbed(place,dir,"example_key"));
+  expect(embedded.origin+embedded.pathname).toBe("https://www.google.com/maps/embed/v1/streetview");
+  expect(embedded.searchParams.get("key")).toBe("example_key");
+  expect(link.searchParams.has("key")).toBe(false);
+  expect(embedded.searchParams.get("location")).toBe(link.searchParams.get("viewpoint"));
+  for (const field of ["heading","pitch","fov"]) expect(embedded.searchParams.get(field)).toBe(link.searchParams.get(field));
 });

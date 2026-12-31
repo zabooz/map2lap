@@ -65,9 +65,16 @@ export function tilesInView(anchor:Geo,{x,y,zoom}:Camera,{width,height}:Size,lev
 /** Compass bearing of a road tangent, clockwise from north. Pure. */
 export const heading=({x,y}:Vec)=>(Math.round(Math.atan2(x,-y)/rad)+360)%360;
 
-/** An external Street View link. Nothing is sent to Google until the user follows it. Pure. */
+const viewpoint=(geo:Geo)=>geo.map(v=>v.toFixed(7)).join(",");
+const look=(direction:Vec)=>({heading:String(heading(direction)),pitch:"0",fov:"80"});
+
+/** An external Street View link. The ordinary Maps URL needs no API key. Pure. */
 export function streetUrl(geo:Geo,direction:Vec) {
-  const params=new URLSearchParams({api:"1",map_action:"pano",viewpoint:geo.map(v=>v.toFixed(7)).join(","),
-    heading:String(heading(direction)),pitch:"0",fov:"80"});
+  const params=new URLSearchParams({api:"1",map_action:"pano",viewpoint:viewpoint(geo),...look(direction)});
   return "https://www.google.com/maps/@?"+params;
+}
+
+/** Google Maps Embed accepts the geographic location, without a separate panorama lookup. Pure. */
+export function streetEmbed(geo:Geo,direction:Vec,key:string) {
+  return "https://www.google.com/maps/embed/v1/streetview?"+new URLSearchParams({key,location:viewpoint(geo),...look(direction)});
 }
