@@ -162,7 +162,7 @@ pending survey. Reference objects, photos and proposals never enter the exported
 ## Layout tools
 
 The left panel holds the tools, the right one everything about the selection. **Draw** has the tools Points and
-Freehand, **Edit** the tools Select, Move and Cut beside the actions Merge and Delete. Groups always keep their place. What does not fit the selection is switched off, never hidden.
+Freehand, **Edit** the tools Select, Move and Split beside the actions Merge and Delete. Groups always keep their place. What does not fit the selection is switched off, never hidden.
 `LayoutBar.tsx` repeats sizes, repairs and quick actions for the current selection at the bottom middle of both views.
 `useShortcuts.ts` gives each control its key, which the button names. `useShapeKeys.ts` holds the number keys for the shapes, so they
 work with the right panel closed too. As in the Editor, the wheel turns the values of the bar
@@ -170,7 +170,10 @@ while Shift, Ctrl or Alt is held: length or radius, width and banking. One turn 
 **Select** is the resting tool as soon as a road exists: a click on empty ground clears the selection and a drag moves the plan. Only
 **Points** and **Freehand** draw, and with either a click on the start closes the circuit, as **Close circuit** does. A section's width and banking set both of its ends, so its neighbours taper to their own values.
 
-- **Cut** divides a section at the click and selects the piece between the last two cuts. The road keeps its shape.
+- **Split** (**C**) adds a point at the click and selects it for editing. A second click on either half of the same
+  section selects the stretch between the two new points. A click on a different section starts a new pair.
+  In **Select**, double-click the road or click once and press **T** to add a single point.
+  All three actions keep the road's shape and require at least 1 m of road on each side of the new point.
 - **Shift** and a drag slide a point along its two adjoining sections. **Along road** sets the position in metres.
   At the timing line, **Move start by** accepts negative distances into the closing section.
   `sectionBoundary.ts` rejoins a subdivided curve or uses the existing rows where no single curve fits.
@@ -660,7 +663,7 @@ the model KN5. Only byte-identical sheets share a slot. Public kit names stay av
 ## Bridges and tunnels
 
 A section lies on the ground, on a bridge or in a tunnel (`structure` on its first point). **Ground**, **Bridge** and **Tunnel** under **Structure** switch
-it, and Cut makes a shorter one.
+it. **Split** lets you change just part of the section.
 
 - `bridges.ts` finds the places where the centre line passes over itself. The upper road needs 5.7 m above the lower one: 1.2 m of
   deck and 4.5 m of headroom, plus the tilt of both roads. A tunnel of the usual height needs 6.5 m: 6 m of tube and half a metre of ground.

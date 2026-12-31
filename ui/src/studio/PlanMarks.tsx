@@ -33,6 +33,8 @@ export function Sketch({plan,ink,smoothing,view}: {plan:Layout; ink:{stroke:Vec[
 
 /** The two handles of the selected Bézier section. */
 export function Handles({model,view}: {model:Studio; view:Placing}) {
+  // A handle on a straight Bézier can sit exactly where the next split belongs.
+  if (model.tool==="split") return null;
   const part = model.road.sections[model.section], node = model.plan.nodes[model.section];
   const controls = part && manual(node.curve) && !node.gap && handlePair(part);
   return controls && <g className={styles.arms}>

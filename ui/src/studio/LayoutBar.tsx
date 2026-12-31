@@ -124,17 +124,15 @@ function SectionActions({model}: {model:Studio}) {
     if (at>=0) select(next.nodes[at].curve.kind==="corner" ? {point:at} : {section:at,t:.5});
     else if (!next.nodes[i]) select(null);
   };
-  const add = () => divide(i,clamp(t,.02,.98),true);
-  useShortcuts(model.active,{t:add,r:!!fold && (()=>fix(false))});
+  useShortcuts(model.active,{t:()=>divide(i,t),r:!!fold && (()=>fix(false))});
   return <>
     {fold && <span className={styles.group}>
       {!fold.joined && <span className={styles.warning}>{problemText(model,{kind:"fold",section:i,t})}</span>}
       <button type="button" className={styles.fix} title="Widen this bend" onClick={()=>fix(false)}>Fix bend<Key>R</Key></button>
-      <button type="button" className={styles.fix} title="Cut around this turn and give it an editable inside radius" onClick={()=>fix(true)}>Make corner</button>
+      <button type="button" className={styles.fix} title="Split around this turn and give it an editable inside radius" onClick={()=>fix(true)}>Make corner</button>
     </span>}
     {crossing}
     <span className={styles.group}>
-      <ToolAction label="Add point" shortcut="T" hint="Add a point here without changing the road (T or double-click)" onClick={add}/>
       <MergeAction model={model}/>
       <button type="button" className={styles.icon} title="Delete section (X or Delete)" aria-label="Delete section" onClick={model.erase}>
         <Icon name="trash" size={16}/><Key>X</Key></button>
@@ -159,7 +157,7 @@ function SelectionBar({model}: {model:Studio}) {
   const {width,bank} = point>=0 ? sectionAtPoint(plan,point) : crossSection(plan,section,.5);
   const title = point<0 ? (surface.parts[section].bridge ? "Bridge " : surface.parts[section].tunnel ? "Tunnel " : "Section ")+(section+1) : (corner ? "Corner " : "Point ")+pointNumber(plan,point);
   return <div ref={host} data-studio-controls="" role="toolbar" aria-label="Selection">
-    <ToolOptions wheel title={title} options={{
+    <ToolOptions wheel title={title} note={model.splitStart!==null ? "Click the road before or after this point to select the stretch in between." : undefined} options={{
       ctrl:<ToolValue label="Width" hint="Road width here, by 0.5 m" value={Number(width.toFixed(2))+" m"}/>,
       alt:<ToolValue label="Bank" hint="Banking here, by 0.5°" value={lean(bank)}/>}}
       actions={point>=0 ? <PointActions model={model}/> : <SectionActions model={model}/>}/>
@@ -181,8 +179,8 @@ function GapBar({model}: {model:Studio}) {
 export function LayoutBar({model}: {model:Studio}) {
   const {plan,section,selectedNode} = model;
   useShapeKeys(laneModel(model) ?? model);
-  if (section<0 && selectedNode<0) return model.tool!=="cut" ? null : <div data-studio-controls="" role="toolbar" aria-label="Cut">
-    <ToolOptions title="Cut" actions={<span className={styles.label}>Click the road to cut it into sections</span>}/>
+  if (section<0 && selectedNode<0) return model.tool!=="split" ? null : <div data-studio-controls="" role="toolbar" aria-label="Split">
+    <ToolOptions title="Split" actions={<span className={styles.label}>Click the road to add a point</span>}/>
   </div>;
   return selectedNode<0 && plan.nodes[section].gap ? <GapBar model={model}/> : <SelectionBar model={model}/>;
 }

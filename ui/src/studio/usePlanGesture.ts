@@ -22,7 +22,7 @@ type Action =
   | {kind:"pan"; origin: Camera}
   | {kind:"add"}
   | {kind:"tap"; at: Tapped}
-  | {kind:"cut" | "line"; section: number; t: number}
+  | {kind:"split" | "line"; section: number; t: number}
   | {kind:"start"}
   | {kind:"lane"; end: PitEnd; reach: number}
   | {kind:"pit"; part: PitPart; road: Route; reach: number; from: Vec; shape: PitShape}
@@ -42,7 +42,7 @@ type Action =
 // The height of the level plane that the pointer moves on. The plan ignores it.
 type Gesture = Action & {id: number; plan: Layout; start: Vec; screen: Vec; h: number; moved: boolean};
 /** Kinds that only need a click. Where a drag turns the camera they leave it alone. */
-const CLICKS = new Set<Gesture["kind"]>(["add","tap","cut","line","start","lane"]);
+const CLICKS = new Set<Gesture["kind"]>(["add","tap","split","line","start","lane"]);
 
 /** How one view turns pixels into metres. */
 export interface Space {
@@ -159,7 +159,7 @@ export function usePlanGesture(model: Studio, space: Space) {
     const mark = pitted(e), lane = model.start?.pit, {pen} = model;
     // Ten pixels are close enough to the road, however far away the view is.
     const reach = (p: Vec, height: number) => Math.max(3,10/space.scale(p,height));
-    if (mark && lane && tool !== "start" && tool !== "cut") {
+    if (mark && lane && tool !== "start" && tool !== "split") {
       const {part,way,piece,from} = mark, p = space.world(e,mark.h);
       if (!p) return null;
       if ((part === "entry" || part === "exit") && tool === "freehand" && !lane.ends[part].on) {
@@ -180,10 +180,8 @@ export function usePlanGesture(model: Studio, space: Space) {
       }
       if (!road.length) return {action:{kind:"start"},h:0};
     }
-    if (tool === "cut" && at && !(hit && plan.nodes[hit.i].gap)) {
-      // The last point of a route has no section of its own.
-      const last = "point" in at && at.point === road.sections.length;
-      return {action:{kind:"cut",...("point" in at ? {section:last ? at.point-1 : at.point,t:last ? 1 : 0} : at)},h};
+    if (tool === "split" && hit && !plan.nodes[hit.i].gap) {
+      return {action:{kind:"split",section:hit.i,t:hit.t},h};
     }
     if (tool === "freehand" && (node === undefined || +node === (drawGap ?? plan.nodes.length-1))) {
       const p = space.world(e,0);
@@ -261,7 +259,7 @@ export function usePlanGesture(model: Studio, space: Space) {
     const screen = pixel(e,e.currentTarget), p = space.world(e,g.h);
     if (distance(g.screen,screen) >= 3) g.moved = true;
     if (g.kind === "pan") {
-      if (finish && !g.moved && (tool === "select" || tool === "move" || tool === "brush")) select(null);
+      if (finish && !g.moved && (tool === "select" || tool === "move" || tool === "split" || tool === "brush")) select(null);
       else space.plan?.move({...minus(g.origin,mul(minus(screen,g.screen),1/g.origin.zoom)),zoom:g.origin.zoom});
     } else if (g.kind === "reference") {
       const hit=p && g.moved && besideRoad(road,p,model.closed);
@@ -292,7 +290,7 @@ export function usePlanGesture(model: Studio, space: Space) {
         const pen=drawFrom(g.plan,drawGap),draft=add(pen.plan,[g.start]);
         publish(pen,draft);
       }
-      if (g.kind === "cut") model.divide(g.section,g.t);
+      if (g.kind === "split") model.divide(g.section,g.t);
       if (g.kind === "line") model.placeLine(g.section,g.t);
       if (g.kind === "start") model.placeStart(g.start);
       if (g.kind === "lane") change(drawPit(plan,road,g.end,g.start,g.reach));
@@ -350,7 +348,7 @@ export function usePlanGesture(model: Studio, space: Space) {
       return;
     }
     const hit = target && onRoad({target,clientX:e.clientX,clientY:e.clientY} as unknown as MouseEvent);
-    if (hit) model.divide(hit.i,hit.t,true);
+    if (hit) model.divide(hit.i,hit.t);
   };
   const contextMenu = (e: MouseEvent) => {
     e.preventDefault();

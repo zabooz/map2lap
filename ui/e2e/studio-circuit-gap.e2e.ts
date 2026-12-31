@@ -47,7 +47,7 @@ test("a circuit keeps its start straight when two cuts and Delete make room to r
   };
   await stable();
   await picture("before-cut");
-  await button(page,"Cut").click();
+  await button(page,"Split").click();
   for (const t of [.28,.72]) await page.mouse.click(a.x+t*(b.x-a.x),a.y+t*(b.y-a.y));
   await expect(points).toHaveCount(n+2);
   await page.keyboard.press("x");
@@ -105,7 +105,7 @@ test("Merge and Freehand both rejoin a gap in the 2D plan after Set start",async
   await points.nth(1).click();
   await button(page,"Set start").click();
   const a=await centre(points.nth(2)),b=await centre(points.nth(3));
-  await button(page,"Cut").click();
+  await button(page,"Split").click();
   for (const t of [.28,.72]) await page.mouse.click(a.x+t*(b.x-a.x),a.y+t*(b.y-a.y));
   await expect(points).toHaveCount(plan.nodes.length+2);
   await page.keyboard.press("x");

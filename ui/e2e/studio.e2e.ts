@@ -17,6 +17,7 @@ test.use({contextOptions:{reducedMotion:"reduce"}});
 /** The right panel, which holds everything about the selection. */
 const side = (page: Page) => page.getByRole("complementary",{name:"Selection",exact:true});
 const nextOne = (page: Page) => side(page).getByRole("button",{name:"Next",exact:true}).click();
+const highlightedRoad = (page:Page) => page.getByTestId("studio-plan").locator("[data-active] > [data-testid=studio-section]");
 
 /** Open the Studio in the plan, where a click has a fixed place. The page itself starts in 3D. */
 async function open(page: Page) {
@@ -220,7 +221,8 @@ test("an existing track is selected and edited without drawing until a drawing t
   await expect(button(page,"Select")).toHaveAttribute("aria-pressed","true");
   const before=await saved(page);
   await click(page,.35,.4);
-  await expect(button(page,"Add point")).toBeVisible();
+  await expect(page.getByRole("toolbar",{name:"Selection"})).toContainText("Section 1");
+  await expect(button(page,"Add point")).toHaveCount(0);
   await click(page,.5,.7);
   await expect(page.getByRole("toolbar",{name:"Selection"})).toHaveCount(0);
   expect(await saved(page)).toEqual(before);
@@ -295,18 +297,85 @@ test("both side panels are equally wide", async ({page}) => {
   expect(right.width).toBeCloseTo(left.width,0);
 });
 
-test("Cut divides the road, Delete leaves a gap that blocks the export, and Merge closes it", async ({page}) => {
+test("Split selects an editable point, then the section between two clicks in either order", async ({page}) => {
+  await open(page);
+  await click(page,.15,.4);
+  await click(page,.85,.4);
+  await page.keyboard.press("c");
+  const bar=page.getByRole("toolbar",{name:"Selection"});
+  await click(page,.6,.4);
+  const graph=page.getByTestId("studio-elevation").locator("[data-active] > [data-testid=studio-elevation-section]");
+  await expect(highlightedRoad(page)).toHaveCount(0);
+  await expect(graph).toHaveCount(0);
+  await expect(page.getByTestId("studio-handle")).toHaveCount(0);
+  await expect(bar).toContainText("Point 2");
+  await expect(page.getByLabel("Point X",{exact:true})).toBeEditable();
+  await click(page,.35,.4);
+  await expect(bar).toContainText("Section 2");
+  await expect(highlightedRoad(page)).toHaveAttribute("data-section","1");
+  await expect(graph).toHaveAttribute("data-section","1");
+  // A finished pair and a click on empty ground both let the next split stand on its own.
+  await click(page,.45,.4);
+  await expect(bar).toContainText("Point 3");
+  await click(page,.45,.75);
+  await expect(bar).toHaveCount(0);
+  await click(page,.52,.4);
+  await expect(bar).toContainText("Point 4");
+  const point=await centre(page.getByTestId("studio-point").nth(3));
+  await dragMouse(page,point,{...point,y:point.y+25});
+  expect((await centre(page.getByTestId("studio-point").nth(3))).y).toBeCloseTo(point.y+25,0);
+});
+
+test("Split, T and double-click in Select use the same metre limit and the exact place on a long road", async ({page}) => {
+  await open(page);
+  await click(page,.15,.4);
+  await click(page,.85,.4);
+  await page.keyboard.press("v");
+  const points=page.getByTestId("studio-point"), start=await centre(points.first());
+  const road=await saved(page), length=road.nodes[1].x-road.nodes[0].x;
+  await page.mouse.move(start.x,start.y);
+  await page.mouse.wheel(0,-3000);
+  const scale=async ()=>((await centre(points.last())).x-(await centre(points.first())).x)/length;
+  await expect.poll(scale).toBeGreaterThan(24);
+  const origin=await centre(points.first()), zoom=await scale();
+  for (const action of ["T","double-click","Split"]) {
+    if (action==="Split") await page.keyboard.press("c");
+    const insert=async (metres:number)=>{
+      const x=origin.x+metres*zoom;
+      if (action==="double-click") await page.mouse.dblclick(x,origin.y);
+      else {
+        await page.mouse.click(x,origin.y);
+        if (action==="T") await page.keyboard.press("t");
+      }
+    };
+    await insert(.75);
+    await expect(points).toHaveCount(2);
+    await expect(page.getByText("Cannot split here",{exact:true})).toBeVisible();
+    await insert(2);
+    await expect(points).toHaveCount(3);
+    expect((await saved(page)).nodes[1].x-road.nodes[0].x).toBeCloseTo(2,1);
+    await expect(page.getByRole("toolbar",{name:"Selection"})).toContainText("Point 2");
+    await expect(highlightedRoad(page)).toHaveCount(0);
+    await page.keyboard.press("Control+z");
+    await expect(points).toHaveCount(2);
+  }
+});
+
+test("Split divides the road, Delete leaves a gap that blocks the export, and Merge closes it", async ({page}) => {
   await open(page);
   await click(page,.15,.4);
   await click(page,.85,.4);
   const sections=page.getByTestId("studio-section"), gap=page.getByTestId("studio-gap");
-  await button(page,"Cut").click();
-  await expect(page.getByRole("toolbar",{name:"Cut",exact:true})).toContainText("Click the road to cut it");
+  await button(page,"Split").click();
+  await expect(page.getByRole("toolbar",{name:"Split",exact:true})).toContainText("Click the road to add a point");
   const whole=await saved(page);
-  await click(page,.35,.4);
-  await click(page,.6,.4);
+  await click(page,.4,.4);
+  await expect(page.getByRole("toolbar",{name:"Selection"})).toContainText("Point 2");
+  // The new section's Bézier handle would cover the second click.
+  await click(page,.55,.4);
+  await expect(page.getByRole("toolbar",{name:"Selection"})).toContainText("Section 2");
   await expect(sections).toHaveCount(3);
-  await expect(button(page,"Cut")).toHaveAttribute("aria-pressed","true");
+  await expect(button(page,"Split")).toHaveAttribute("aria-pressed","true");
   const parts=await saved(page);
   expect([parts.nodes[0].x,parts.nodes[3].x]).toEqual([whole.nodes[0].x,whole.nodes[1].x]);
   // The piece between the two cuts is selected, so Delete takes it at once.
@@ -552,11 +621,15 @@ test("every layout tool works in the 3D view", async ({page}) => {
   expect(Math.hypot(placed.x-at(.75,.5).x,placed.y-at(.75,.5).y)).toBeLessThan(2);
   await page.keyboard.press("v");
   await page.keyboard.press("Escape");
-  // Cut twice, delete the piece between, close the gap again.
+  // Split twice, delete the piece between, close the gap again.
   await page.keyboard.press("c");
   const [first,second]=[await between(0,.3),await between(0,.7)];
   await tap(first);
+  await expect(page.getByRole("toolbar",{name:"Selection"})).toContainText("Point 2");
+  await expect(page.getByRole("toolbar",{name:"Selection"})).toContainText("before or after this point");
   await tap(second);
+  await expect(page.getByRole("toolbar",{name:"Selection"})).toContainText("Section 2");
+  await expect(page.getByRole("toolbar",{name:"Selection"})).not.toContainText("before or after this point");
   await expect(points).toHaveCount(4);
   await page.keyboard.press("x");
   await expect(view.locator("canvas")).toHaveAttribute("data-gaps","1");
@@ -2170,7 +2243,7 @@ test("a generated lap lifts a section after a cut, and opened its last point pul
   expect((await saved(page)).levels).not.toEqual(lap.levels);
   await button(page,/^Undo/).click();
   await page.getByRole("tab",{name:"Layout",exact:true}).click();
-  await button(page,/^Cut/).click();
+  await button(page,"Split").click();
   await page.getByTestId("studio-section").first().click({force:true});
   await expect.poll(async ()=>(await saved(page)).nodes.length).toBe(lap.nodes.length+1);
   expect((await saved(page)).closed).toBe(true);

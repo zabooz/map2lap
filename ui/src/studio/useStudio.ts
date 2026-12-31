@@ -16,7 +16,7 @@ import {buildStructure, carry, setDeck, setTube} from "./decks";
 import {problems,type Problem} from "./joints";
 import {problemView} from "./drawing";
 import {markProblems} from "./warnings";
-import {blank, cornerOf, count, isLap, trace, type Layout, type Level, type Structure} from "./layout";
+import {blank, cornerOf, count, isLap, next, STUB, trace, type Layout, type Level, type Structure} from "./layout";
 import {courseSurface} from "./courseSurface";
 import {terrainStart} from "./terrainStart";
 import {openInstalled} from "./import/open";
@@ -48,8 +48,8 @@ export function historyKey(event: KeyboardEvent) {
   return key === "z" ? event.shiftKey ? "redo" : "undo" : key === "y" ? "redo" : null;
 }
 
-export type Selection = {point: number} | {section: number; t: number} | {level: Level} | {stroke: number} | {lane: PitEnd; piece: number} | {objects: number[]} | null;
-export type Tool = "select" | "move" | "points" | "freehand" | "start" | "pan" | "cut" | "brush" | "insert" | "copy" | "remove" | "group" | "texture" | "sculpt";
+export type Selection = {point: number; split?: true} | {section: number; t: number} | {level: Level} | {stroke: number} | {lane: PitEnd; piece: number} | {objects: number[]} | null;
+export type Tool = "select" | "move" | "points" | "freehand" | "start" | "pan" | "split" | "brush" | "insert" | "copy" | "remove" | "group" | "texture" | "sculpt";
 /** An empty plan starts with its start straight. An existing road is only changed on purpose. */
 const restingTool = (plan: Layout): Tool => plan.nodes.length ? "select" : "start";
 export const metres = (length: number) => length < 1000 ? Math.round(length)+" m" : (length/1000).toFixed(2)+" km";
@@ -90,8 +90,6 @@ export function useStudio(active: boolean,controls:Controls) {
   // Which side of the road each group of fields changes.
   const [edgeSides, setEdgeSides] = useState<Record<EdgeGroup,Sides>>({shoulder:"both",sidewalk:"both",kerb:"both",barrier:"both"});
   const setEdgeSide = (group:EdgeGroup,side:Sides) => setEdgeSides(now=>({...now,[group]:side}));
-  // The point that the last cut made, so the piece between two cuts can be picked.
-  const lastCut = useRef<number | null>(null);
   const [smoothing, setSmoothing] = useState(5);
   // The graph and the road share a height readout. Only the graph points back at the 3D road.
   const [pointer,setPointer] = useState<{s:number; overProfile:boolean} | null>(null);
@@ -175,6 +173,10 @@ export function useStudio(active: boolean,controls:Controls) {
   const corner = picked < 0 ? -1 : cornerOf(plan,picked);
   const selectedNode = corner < 0 ? picked : corner;
   const section = selection && "section" in selection ? selection.section : Math.min(selectedNode, count(plan)-1);
+  // Only a freshly inserted point starts a pair. Undo and any other selection end it.
+  const inserted = selection && "point" in selection && selection.split ? selection.point : null;
+  const splitStart = tool==="split" ? inserted : null;
+  const highlightedSection = inserted!==null || tool==="split" && selectedNode>=0 ? -1 : section;
   // In a circuit the pen continues from a gap. Prefer the selected one when there are several.
   const drawGap = closed ? missing.find(i=>i===section || (i+1)%nodes.length===selectedNode) ?? missing[0] : undefined;
   const lane = selection && "lane" in selection && start?.pit?.pieces.some(p => p.end===selection.lane && p.piece===selection.piece) ? {end:selection.lane,piece:selection.piece} : null;
@@ -299,7 +301,6 @@ export function useStudio(active: boolean,controls:Controls) {
     const publish=()=>{
       supersede(previewed ? plan.heightMap : undefined);
       clearSelection();
-      lastCut.current=null;
       setTool(restingTool(value));
       // The preview already chose Layout. Respect any switch to Design or
       // Terrain made while the rest of the same drawing was arriving.
@@ -400,21 +401,18 @@ export function useStudio(active: boolean,controls:Controls) {
     }
     clearSelection();
   };
-  /** Divide the road and select the new point, or after a cut the piece between it and the last cut, or else the one ahead. */
-  const divide = (index: number, t: number, asPoint = false) => {
-    const next = cut(plan,index,t,road);
-    if (!next) {
-      notice("Nothing to cut here","The road already ends or is divided at this place.");
+  /** Split either half again to select the section between the two new points, in either click order. */
+  const divide = (index: number, t: number) => {
+    const divided = cut(plan,index,t,road);
+    if (!divided) {
+      notice("Cannot split here",plan.nodes[index]?.gap ? "Merge the gap first." :
+        "Leave at least "+STUB+" m of road on each side of the new point.");
       return;
     }
-    if (asPoint) {
-      if (change(next)) select({point:index+1});
-      return;
-    }
-    const between = plan.nodes[index].id === lastCut.current;
-    if (!change(next)) return;
-    lastCut.current = plan.nextId;
-    select({section:between ? index : index+1,t:.5});
+    if (!change(divided)) return;
+    if (splitStart===index) select({section:index,t:.5});
+    else if (splitStart===next(plan,index)) select({section:index+1,t:.5});
+    else select({point:index+1,split:true});
   };
   const target = selectedNode >= 0 ? {point:selectedNode} : section >= 0 ? {section} : null;
   const canMerge = !design && !level && !!target && !!mergeable(plan,target);
@@ -525,7 +523,7 @@ export function useStudio(active: boolean,controls:Controls) {
     return () => window.removeEventListener("keydown", onKey);
   }, [active]);
   return {reading, ahead, openTrack, brush, runoff, railBrush, paintWith, pickStroke, railPoints, addRailPoint, finishRail, edgeState, fittedRails, barriers, designLines, setMeasured,
-    objects, ground, sculpt, plan, road, surface, issues, start, pit:pits, pen, penTo, lane, placeStart, placeLine, strips, edgeSides, setEdgeSide, elevation, heightScale, showHeights, toggleHeights, showGrid, toggleGrid, selection, select, selectedNode, section, level, tool, setTool, smoothing, setSmoothing,
+    objects, ground, sculpt, plan, road, surface, issues, start, pit:pits, pen, penTo, lane, placeStart, placeLine, strips, edgeSides, setEdgeSide, elevation, heightScale, showHeights, toggleHeights, showGrid, toggleGrid, selection, select, selectedNode, section, highlightedSection, splitStart, level, tool, setTool, smoothing, setSmoothing,
     design, workspace, graph, setGraph, switchMode, showTerrain, setTerrainVisible, terrain, settled:plan===timeline.saved, active, controls, sliderSession,
     canPreviewNight, night:canPreviewNight && night, setNight, references, focusAt,
     cursor, setCursor, overProfile, location, pointStation, missing, drawGap, preview3D, setPreview3D, layout, fit, fitView, drawing, visit, change, cancel, travel, canUndo:!!timeline.past.length,

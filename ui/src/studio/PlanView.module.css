@@ -22,8 +22,8 @@
 .part[data-active] .gap, .part:hover .gap { stroke-width: 4; opacity: 1; }
 .cursor { fill: var(--warn); stroke: var(--panel); stroke-width: 2; pointer-events: none; }
 .canvas[data-tool=move] :is(.target,.asphalt) { cursor: move; }
-.canvas:is([data-tool=select],[data-tool=move],[data-tool=cut]) { cursor: default; }
-.canvas[data-tool=cut] :is(.target,.asphalt) { cursor: crosshair; }
+.canvas:is([data-tool=select],[data-tool=move],[data-tool=split]) { cursor: default; }
+.canvas[data-tool=split] :is(.target,.asphalt) { cursor: crosshair; }
 .canvas[data-tool=pan], .canvas[data-tool=pan] * { cursor: grab; }
 .canvas:is([data-tool=brush],[data-tool=texture]), .canvas:is([data-tool=brush],[data-tool=texture]) :is(.target,.asphalt),
 .canvas[data-tool=freehand] :is(.target,.asphalt) { cursor: crosshair; }

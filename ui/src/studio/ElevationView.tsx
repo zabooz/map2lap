@@ -248,7 +248,7 @@ function Chart({model,scope,setScope,hint}: {model: Studio; scope:Scope; setScop
       </defs>
       {shown.map(({i,a,b,starts})=>{
         const {bridge,tunnel,gap} = surface.parts[i], corner = plan.nodes[i].curve.kind==="corner", name = nameOf(model,i), room = b-a;
-        return <g key={plan.nodes[i].id} className={styles.section} data-active={i===section || undefined} data-hovered={i===hovered || undefined}
+        return <g key={plan.nodes[i].id} className={styles.section} data-active={i===model.highlightedSection || undefined} data-hovered={i===hovered || undefined}
           data-kind={gap ? "gap" : bridge ? "bridge" : tunnel ? "tunnel" : i%2 ? "odd" : undefined}>
           <rect className={styles.back} data-testid={gap ? "studio-elevation-gap" : undefined} x={a} y={top} width={room} height={h}/>
           {starts && roomy && <line x1={a} x2={a} y1={4} y2={top+h}/>}

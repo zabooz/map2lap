@@ -230,6 +230,27 @@ test("photo suggestions do not change a track until Apply, and a single Undo res
   await expect.poll(()=>saved(page)).toEqual(before);
 });
 
+test("Split starts over on a different imported section and limits width detection to the new stretch",async({page})=>{
+  const {requests}=await sources(page);
+  await open(page);
+  const sections=page.getByTestId("studio-section"), bar=page.getByRole("toolbar",{name:"Selection"});
+  const a=await centre(sections.first()), b=await centre(sections.last());
+  await page.keyboard.press("c");
+  await page.mouse.click(a.x,a.y);
+  await page.mouse.click(b.x,b.y);
+  await expect(bar).toContainText("Point 4");
+  await page.mouse.click(b.x-(b.x-a.x)/4,b.y);
+  await expect(bar).toContainText("Section 4");
+  const plan=await saved(page);
+  expect(plan.nodes.slice(0,-1).every(n=>n.curve.kind==="band")).toBe(true);
+  await detect(page).click();
+  await expect(page.getByTestId("studio-detected-edges")).toBeVisible();
+  expect(requests).toHaveLength(1);
+  const rows=requests[0].flat();
+  expect(rows.length).toBeGreaterThan(0);
+  expect(rows.every(r=>r[0]>=plan.nodes[3].x && r[0]<=plan.nodes[4].x)).toBe(true);
+});
+
 test("selection limits the photo request, and overriding protection must be intentional",async({page})=>{
   const {requests}=await sources(page);
   await open(page,patchSection(road,0,{width:11}));

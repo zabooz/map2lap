@@ -34,12 +34,12 @@ import styles from "./StudioPanel.module.css";
 const workspaces = [["layout","Layout"],["design","Design"],["fast","Fast Design"]] as const;
 const terrainModes = [["keep","Keep terrain"],["generate","Generate terrain"]] as const;
 const tools = [
-  ["select","Select","V","Click a point or the road to change it. Drag the road to bend it"],
+  ["select","Select","V","Click to select. Drag the road to bend it. To split, double-click or click and press T"],
   ["move","Move","M","Drag a whole section without bending it (also Shift-drag)"],
   ["start","Start line","","Click to lay the start of a new track: line, grid and pits. On a road that is there, click where the start line should be"],
   ["points","Points","P","Click to place points"],
   ["freehand","Freehand","H","Drag to sketch the road"],
-  ["cut","Cut","C","Click the road to cut it into sections"],
+  ["split","Split","C","Click to add a point. Pick two spots on one section to select the road between them"],
 ] as const;
 export const shapes = [
   ["auto", "Auto", "M2 16C8 16 7 4 14 4S21 16 28 16"],
@@ -212,7 +212,7 @@ function TrackGroup({model}: {model:Studio}) {
   };
   return <Group title="Track" label="Track">
     <div className={styles.picker}>
-      <Pick name={plan.closed ? "Open circuit" : "Close circuit"} icon={<Icon name={plan.closed ? "cut" : "cycle"} size={16}/>} disabled={!plan.closed && !closable(plan)}
+      <Pick name={plan.closed ? "Open circuit" : "Close circuit"} icon={<Icon name={plan.closed ? "split" : "cycle"} size={16}/>} disabled={!plan.closed && !closable(plan)}
         title={plan.closed ? "Make it a road from start to finish" : "Lead the road back to its start. While drawing, a click on the first point does the same"} onClick={close}/>
       <Pick name="Reverse" icon={<Icon name="reverse" size={16}/>} title="Reverse driving direction" disabled={!model.road.length}
         onClick={()=>{change(reverse(plan));select(null);}}/>
@@ -274,12 +274,12 @@ function StartGroup({model}: {model:Studio}) {
 function Tools({model}: {model:Studio}) {
   const {plan,tool} = model;
   const empty = !plan.nodes.length;
-  const off = (value:Tool) => value==="cut" ? !model.road.length : model.reading && (value==="points" || value==="freehand");
+  const off = (value:Tool) => value==="split" ? !model.road.length : model.reading && (value==="points" || value==="freehand");
   const take = (value:Tool) => {
     if (off(value)) return;
     // The same key or button puts a tool down again.
     model.setTool(value===tool && !empty ? "select" : value);
-    if (value==="cut") model.select(null);
+    if (value==="split") model.select(null);
   };
   useShortcuts(model.active,{...Object.fromEntries(tools.filter(([,,key])=>key).map(([value,,key])=>[key.toLowerCase(),()=>take(value)])),j:model.canMerge && model.join});
   const pick = (...names:Tool[]) => tools.filter(([value]) => names.includes(value)).map(([value,name,key,hint]) =>
@@ -289,7 +289,7 @@ function Tools({model}: {model:Studio}) {
     "Draw into the gap. Click the point marked Close to join the road again." :
     tool === "freehand" ? "Drag to sketch. Release to turn your line into editable points. Click the first point to close the circuit." :
     tool === "points" ? "Click to place points. Click the first one to close the circuit, or press Esc when you are done." :
-    tool === "cut" ? "Click the road to cut it into sections. Then delete a piece with X, or join pieces again with J." :
+    tool === "split" ? "Drag a point to move it. Click two spots on one section to select the road between them." :
     tool === "move" ? "Drag a section to move it with both its points." : empty && "Choose Start line, Points or Freehand to draw.";
   return <><Group title="Draw" label="Draw">
     <div className={styles.picker}>{pick("points","freehand")}</div>
@@ -300,9 +300,9 @@ function Tools({model}: {model:Studio}) {
   </Group>
   <Group title="Edit" label="Edit">
     <div className={styles.picker}>
-      {pick("select","move","cut")}
+      {pick("select","move","split")}
       <Pick name="Merge" icon={<Icon name="merge" size={16}/>} shortcut="J" disabled={!model.canMerge} onClick={model.join}
-        title="Join the selected section with the next one, or close a gap"/>
+        title="Join sections at a point, merge the selected section with the next one, or close a gap"/>
       <Pick name="Delete" icon={<Icon name="trash" size={16}/>} shortcut="X" disabled={!model.erasable} onClick={model.erase}
         title="Delete the selected section or point"/>
     </div>

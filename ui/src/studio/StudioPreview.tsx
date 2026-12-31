@@ -23,7 +23,6 @@ const hints: Partial<Record<Tool,string>> = {
   start:"Click the ground to lay the start, or the road to move the start line · "+camera,
   points:"Click the ground to add a point · "+camera,
   freehand:"Drag to sketch the road · "+camera,
-  cut:"Click the road to cut it · "+camera,
   brush:"Drag to paint · "+camera,
   insert:"Click the ground to place it · "+camera,
   copy:"Click an object, then where to place its copy · "+camera,
@@ -112,7 +111,7 @@ export function StudioPreview({model,planCamera,heights}: {model:Studio; planCam
   const ref = useRef<HTMLCanvasElement>(null);
   const scene = useRef<ReturnType<typeof studioPreview> | null>(null);
   const [screen,setScreen] = useState<ProjectedHeights|null>(null);
-  const {surface,drawing,section,road,elevation,heightScale,showHeights,showGrid,terrain,showTerrain,strips,tool,overProfile} = model;
+  const {surface,drawing,highlightedSection,road,elevation,heightScale,showHeights,showGrid,terrain,showTerrain,strips,tool,overProfile} = model;
   useImperativeHandle(heights,()=>p=>scene.current?.landHeight(p) ?? null,[]);
   const {paving:defaults,nodes,closed}=model.plan;
   const paving=useMemo(()=>roadAppearance({paving:defaults,nodes,closed}),[defaults,nodes,closed]);
@@ -180,8 +179,8 @@ export function StudioPreview({model,planCamera,heights}: {model:Studio; planCam
     if (inPlan) return;
     const pin = ({s,h}:{s:number;h:number}) => ({...sectionAt(road,s).position,h});
     const range = showHeights && heightScale ? {low:pin(heightScale.low),high:pin(heightScale.high)} : null;
-    scene.current?.update(drawing,section,range);
-  },[drawing,section,road,heightScale,showHeights,inPlan]);
+    scene.current?.update(drawing,highlightedSection,range);
+  },[drawing,highlightedSection,road,heightScale,showHeights,inPlan]);
   useEffect(()=>{
     if (inPlan) return;
     scene.current?.mark(cursor===null || !road.length ? null : {...sectionAt(road,cursor).position,h:elevation.at(cursor).height},overProfile);
@@ -196,7 +195,7 @@ export function StudioPreview({model,planCamera,heights}: {model:Studio; planCam
     </Tools>
     {!inPlan && <>
     <PreviewHeights model={model} screen={screen}/>
-    {(model.design || section<0 || hint) && <span>{hint ||
+    {tool!=="split" && (model.design || model.section<0 || hint) && <span>{hint ||
       (model.workspace==="design" ? "Click to select, or drag an object to move it · " : "Click to select · ")+camera}</span>}
     </>}
   </div>;

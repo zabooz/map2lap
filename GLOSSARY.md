@@ -68,7 +68,7 @@ The legacy linear road-height solver/API (`app/trackband.py`). Its **own road** 
 that line, excluding neighbouring roads at other levels; the Road region tool reuses its helpers.
 
 **Road band**:
-A Studio road section that stores its own course and heights, optionally with measured [pavement triangles](docs/track-studio.md#import-boundary). Cut adds points to it.
+A Studio road section that stores its own course and heights, optionally with measured [pavement triangles](docs/track-studio.md#import-boundary). Split adds points to it.
 
 **Road region**:
 The mapped network selected by Smooth road’s terminal/branch points, clipped by actual road paint (`app/roadregion.py`).

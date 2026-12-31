@@ -20,7 +20,7 @@
 .node:has(.hit:hover) .anchor { stroke-width: 4; }
 .hit { pointer-events: all; fill: transparent; cursor: grab; }
 .hit:active { cursor: grabbing; }
-[data-tool=cut] .hit, [data-tool=freehand] .hit { cursor: crosshair; }
+[data-tool=freehand] .hit { cursor: crosshair; }
 .start { pointer-events: none; }
 .grid polygon, .boxes polygon { fill: none; stroke: var(--text); stroke-width: 1.2; opacity: .75; }
 .grid[data-warning] polygon, .boxes[data-warning] polygon { stroke: var(--warn); opacity: 1; }
@@ -31,7 +31,7 @@
 .boxes .catch { pointer-events: all; fill: transparent; stroke: none; cursor: grab; }
 .boxes:has(.way:hover, .catch:hover) polygon:not(.catch) { stroke: var(--accent); opacity: 1; }
 .node[data-loose] .anchor { stroke-dasharray: 3 2.5; }
-:is([data-tool=start], [data-tool=cut]) :is(.way, .catch, .start .hit) { pointer-events: none; }
+:is([data-tool=start], [data-tool=split]) :is(.way, .catch, .start .hit) { pointer-events: none; }
 .piece polygon { fill: var(--accent); fill-opacity: .55; }
 .piece polyline { fill: none; stroke: var(--accent); stroke-width: 2; }
 .piece[data-structure] polyline { stroke: var(--text); stroke-width: 3.5; opacity: .85; }

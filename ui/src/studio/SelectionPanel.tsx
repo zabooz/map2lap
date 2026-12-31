@@ -116,7 +116,7 @@ function SectionShape({model,on}: {model:Studio; on:boolean}) {
   const resize = (step:(plan:Layout,i:number,v:number)=>Layout | null) => (v:number) => { const done = step(plan,i,v); if (done) change(done); };
   return <Block title="Shape" off={!on} className={styles.shape}>
     <fieldset className={styles.shapes}>{shapes.map(([kind,name,path],k)=><Pick key={kind} name={name} icon={<Shape path={path}/>}
-      disabled={!canReshape(plan,i,kind)} title={!on || canReshape(plan,i,kind) ? name+" ("+(k+1)+")" : "Cut out the piece that should get another shape"}
+      disabled={!canReshape(plan,i,kind)} title={!on || canReshape(plan,i,kind) ? name+" ("+(k+1)+")" : "Use Split to isolate the section you want to reshape"}
       on={!!shape && (kind==="bezier" ? manual(shape) : shape.kind===kind)} onClick={()=>reshape(model,kind)}/>)}</fieldset>
     <div className={styles.two}>
       {straight ? <Field name="Length"><NumberBox label="Section length" value={part.length} min={1} max={1e5} step={1} suffix="m" set={resize(setLength)}/></Field> :

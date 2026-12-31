@@ -120,7 +120,7 @@ function Canvas({model,size}: {model: Studio; size: Size}) {
     return () => area.removeEventListener("wheel",handler);
   },[]);
 
-  const {plan,road,surface,tool,section,location,heightScale,showHeights} = model;
+  const {plan,road,surface,tool,highlightedSection,location,heightScale,showHeights} = model;
   const {view,update}=model.references;
   const aerial=view.aerial && !model.preview3D && model.active && plan.geo;
   const lines = useMemo(()=>seams(surface),[surface]);
@@ -159,7 +159,7 @@ function Canvas({model,size}: {model: Studio; size: Size}) {
         <EdgeBands strips={model.strips} dressed={model.design} barriers={model.barriers}/>
         {/* A tunnel lies under the other road and a bridge over it. */}
         {[-1,0,1].flatMap(level => road.sections.map((part,i) => Number(surface.parts[i].bridge)-Number(surface.parts[i].tunnel)===level &&
-          <RoadSection key={plan.nodes[i].id} part={part} strip={model.drawing.parts[i]} index={i} active={i===section} zoom={zoom} width={plan.width}
+          <RoadSection key={plan.nodes[i].id} part={part} strip={model.drawing.parts[i]} index={i} active={i===highlightedSection} zoom={zoom} width={plan.width}
             lines={lines?.[i]} paving={paving} own={painted ? plan.nodes[i].paving : undefined}/>))}
         <DetectedEdges model={model}/>
         {!model.design && gripping(tool) && <EdgeGrips strips={model.strips} width={12/zoom}/>}
