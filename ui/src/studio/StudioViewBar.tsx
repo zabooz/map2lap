@@ -10,6 +10,8 @@ const views = [["3d","3D"],["plan","2D"]] as const;
  * to show here is greyed out. */
 export function StudioViewBar({model,warning}: {model:Studio; warning?:RefObject<HTMLButtonElement|null>}) {
   const {road,showHeights,showGrid,showTerrain,design,preview3D,canPreviewNight} = model;
+  const {view,update}=model.references, located=!!model.plan.geo && !!road.length;
+  const geoHint="Open a track with a geographic anchor";
   const host = useRef<HTMLDivElement>(null);
   useEffect(()=>{
     if (!model.active) return;
@@ -29,6 +31,12 @@ export function StudioViewBar({model,warning}: {model:Studio; warning?:RefObject
   return <div ref={host} className={styles.bar} role="toolbar" aria-label="View">
     <div className={styles.group}><Seg className={styles.views} choices={views} value={preview3D ? "3d" : "plan"} onChoose={v=>model.setPreview3D(v==="3d")}/></div>
     <div className={styles.group}><button type="button" aria-label="Fit view" title="Show the whole track (F)" onClick={model.fitView}><Icon name="fit" size={16}/></button></div>
+    <div className={styles.group}>
+      {toggle("Aerial","Aerial photo","aerial",located ? "Show regional aerial photos in 2D" : geoHint,view.aerial && !preview3D,
+        ()=>{ if (preview3D) model.setPreview3D(false); update({aerial:preview3D || !view.aerial}); },located)}
+      {toggle("Street View","Street View","street",located ? "Choose where to open Google Street View" : geoHint,view.street,()=>update({street:!view.street}),located)}
+      {toggle("Car","Reference car","car","Show a 4.5 × 1.8 m car for scale",view.car,()=>update({car:!view.car}),!!road.length)}
+    </div>
     <div className={styles.group}>
     {toggle("Heights","Elevation colours","heights","Colour the road and profile by elevation",showHeights,model.toggleHeights)}
     {toggle("Terrain","Terrain","terrain",design ? "The terrain always shows in Design" : "Show the terrain from Design while editing the layout",

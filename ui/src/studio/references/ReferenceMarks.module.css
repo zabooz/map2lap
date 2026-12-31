@@ -1,0 +1,14 @@
+.measure, .detection { pointer-events:none; fill:none; }
+.halo { stroke:#051d23; stroke-width:4; opacity:.72; }
+.ruler { stroke:#e9fff8; stroke-width:1.5; }
+.grip { fill:#f2fffc; stroke:#007f73; stroke-width:2; pointer-events:all; cursor:grab; }
+.grip:hover { fill:#48f2dc; stroke:#073f3c; }
+.grip:active, .hit:active { cursor:grabbing; }
+.background { fill:#102629; fill-opacity:.95; }
+.width { font-size:12px; font-weight:650; fill:#e8fffc; text-anchor:middle; font-variant-numeric:tabular-nums; }
+.arrow, .pin { fill:#ffbd45; stroke:#3a2610; stroke-width:1.25; }
+.hit { pointer-events:all; cursor:grab; }
+.detection { stroke-width:2.5; stroke-dasharray:6 4; stroke-linecap:round; stroke-linejoin:round; }
+.accepted { stroke:#4dffdc; }
+.uncertain { stroke:#ff9e26; }
+.locked { stroke:#bdc3cf; }

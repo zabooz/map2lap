@@ -1932,6 +1932,23 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             self.close_connection = True
         return own
 
+    def _studio_photo(self):
+        """Only the local Studio can request imagery, by tile or by a short stretch of road."""
+        from app import studiophotos
+        if not self._own_page():
+            return self._send(403, {"error": "Only the Map2Lap page can request aerial photos."})
+        length = self.headers.get("Content-Length", "")
+        if not length.isdecimal() or len(length) > 6 or not 0 < int(length) <= studiophotos.MAX_BODY:
+            self.close_connection = True
+            return self._send(413, {"error": "Invalid aerial request size."})
+        try:
+            read = studiophotos.aerial if self.path.endswith("/aerial") else studiophotos.widths
+            return self._send(200, read(self._body()))
+        except (ValueError, RecursionError):
+            return self._send(400, {"error": "Invalid aerial tile or road samples."})
+        except (OSError, RuntimeError, MemoryError):
+            return self._send(503, {"error": "Aerial photos are unavailable."})
+
     def _studio_textures(self):
         """The pictures of a Studio export, compressed for AC."""
         if not self._own_page("application/x-map2lap-textures"):
@@ -2623,6 +2640,8 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
         return self._write(self._post)
 
     def _post(self):
+        if self.path in ("/api/studio/aerial", "/api/studio/widths"):
+            return self._studio_photo()
         if urlsplit(self.path).path == "/api/studio/install":
             return self._install_studio()
         if self.path == "/api/studio/textures":

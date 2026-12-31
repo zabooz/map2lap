@@ -1,4 +1,5 @@
 import {useMemo, type ReactNode} from "react";
+import {WidthControls} from "./references/WidthControls";
 import {Seg} from "../components/Seg";
 import {CLEARS, crossings, setStructure} from "./bridges";
 import {deckValues} from "./decks";
@@ -86,6 +87,7 @@ function Road({model,on,free}: {model:Studio; on:boolean; free:boolean}) {
     <div className={styles.row} title={hint}><span className={styles.name}>Lane width</span>
       <Reset title="Use the lane width of the whole track" disabled={!entered("width")} onClick={()=>change(setLaneWidth(plan,undefined,place))}/>
       <NumberBox label="Lane width" value={wide} min={min} max={max} step={.25} suffix="m" set={v=>change(setLaneWidth(plan,v,place))}/></div>
+    <WidthControls model={model}/>
     <Bank on={on} bank={bank} set={v=>patch({bank:v})}/>
   </Block>;
 }

@@ -114,7 +114,7 @@ export function validate(value: unknown): Layout {
       typeof plan.closed !== "boolean" || !valid(plan.width, ...WIDTH) || !Array.isArray(plan.nodes) ||
       plan.nodes.length > MAX_NODES || !Number.isSafeInteger(plan.nextId) || plan.nextId < 1 ||
       !Array.isArray(plan.levels) || plan.levels.length > MAX_LEVELS) throw invalid;
-  if (!validMetadata(plan)) throw invalid;
+  if (!validMetadata(plan) || plan.roadWidthEdited!==undefined && plan.roadWidthEdited!==true) throw invalid;
   if (plan.maxGrade !== undefined && !valid(plan.maxGrade, ...GRADE)) throw invalid;
   const land = plan.terrain;
   const limits=land && plan.heightMap && land.width>TERRAIN_LIMITS.width[1]

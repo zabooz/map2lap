@@ -3,6 +3,7 @@ import {BRIEF_TOAST_MS, toasts} from "../components/toastStore";
 import type {Controls} from "../editor/scene/controls";
 import {settle} from "./arcs";
 import {distance, sectionAt, type Vec} from "./curves";
+import {useReferences} from "./references/useReferences";
 import {cut, drop, erasePoint, gaps, merge, mergeable} from "./cut";
 import type {EdgeGroup, Sides} from "./edges";
 import type {RoadReport} from "./edgeState";
@@ -488,6 +489,12 @@ export function useStudio(active: boolean,controls:Controls) {
     setCursor(s);
   };
 
+  const references=useReferences({plan,saved:timeline.saved,active,layout,selection,road,elevation,change,showPlan:()=>setPreview3D(false)});
+  const focusAt=(s:number,span:number,reference=false)=>{
+    const target=reference && references.target;
+    if (target) setFit({spot:{...target.position,h:target.h,span,drive:{direction:target.direction,grade:target.grade}}});
+    else if (road.length) setFit({spot:{...sectionAt(road,s).position,h:elevation.at(s).height,span}});
+  };
   const saveAfterBlur = useEffectEvent(()=>save());
   const keyboard = useEffectEvent((event: KeyboardEvent) => {
     const target = event.target as HTMLElement;
@@ -520,7 +527,7 @@ export function useStudio(active: boolean,controls:Controls) {
   return {reading, ahead, openTrack, brush, runoff, railBrush, paintWith, pickStroke, railPoints, addRailPoint, finishRail, edgeState, fittedRails, barriers, designLines, setMeasured,
     objects, ground, sculpt, plan, road, surface, issues, start, pit:pits, pen, penTo, lane, placeStart, placeLine, strips, edgeSides, setEdgeSide, elevation, heightScale, showHeights, toggleHeights, showGrid, toggleGrid, selection, select, selectedNode, section, level, tool, setTool, smoothing, setSmoothing,
     design, workspace, graph, setGraph, switchMode, showTerrain, setTerrainVisible, terrain, settled:plan===timeline.saved, active, controls, sliderSession,
-    canPreviewNight, night:canPreviewNight && night, setNight,
+    canPreviewNight, night:canPreviewNight && night, setNight, references, focusAt,
     cursor, setCursor, overProfile, location, pointStation, missing, drawGap, preview3D, setPreview3D, layout, fit, fitView, drawing, visit, change, cancel, travel, canUndo:!!timeline.past.length,
     canRedo:!!timeline.future.length, replace, files, guard, begins, forget, save, open, openSaved, erase, erasable, divide, join, canMerge, raise, build, solve, reshapeDeck, resizeTube, show, closed:isLap(plan)};
 }

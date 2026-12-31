@@ -118,6 +118,35 @@ Drawing, switching designs, previewing and exporting GLB or
 AC ZIP then work with the connection closed. A page reload needs the local app again. Direct installation
 sends the finished ZIP to the local app so it can write to the game's tracks directory.
 
+### Road references
+
+`ui/src/studio/references/useReferences.ts` keeps the aids outside the blueprint and undo history. The 4.5 × 1.8 m car
+follows a lane in the plan and in 3D, including grade and bank. Centring the 3D camera on it follows it until a camera
+move or Fit. Street View uses the same distance along the road. Only the external Google Maps link sends the
+position and heading to Google. The plan's **Aerial** layer and Street View need the geographic origin from
+`import/metadata.ts`. Studio coordinates run east and south. `references/geo.ts` aligns the Web Mercator tiles with
+the route's local WGS84 frame.
+
+The local server reads regional orthophotos on demand through `src/app/studiophotos.py`. The two same-origin
+requests accept a tile key or a short run of crossings. Both share the raw imagery cache and the regional source
+catalogue. Gaps in coverage can leave a view blank or a stretch without readings. Width detection uses the photos
+alone. `engine/widthmeasure.py` learns the colour and texture of this road from samples near the centre line and
+well outside it, fitting a fresh logistic regression for each window. Paired edge markings can separate a paved
+shoulder from a lane. The model and the samples used to fit it are discarded after the request.
+
+In Layout the two plan handles resize a section like **Lane width**. **Detect road width** works on measured
+surface roads of at least 9 m, skipping gaps, bridges, tunnels and authored lane transitions. The selection limits
+both the survey and which results can be applied. `references/widths.ts` groups crossings about 3 m apart into
+roughly 21 m stretches. Uncertain readings (below 0.7) start unchecked. Coarse imagery, a large change or an
+off-centre road require review. The score measures agreement among crossings, not accuracy against a survey.
+
+**Protect manual edits** keeps widths set at points and on sections. Whole-track width edits on located roads
+set `roadWidthEdited`. Older files without this flag cannot identify a previous whole-track edit. **Apply** writes
+the accepted widths into the existing band rows in one undo step and adds the source credits to the blueprint.
+The profile, bank, centre line and lane count stay in place. `bankAcross` preserves how far an authored bank
+transition extends when changing the width changes whether a band is uniform. Editing the drawing invalidates a
+pending survey. Reference objects, photos and proposals never enter the exported meshes.
+
 ## Layout tools
 
 The left panel holds the tools, the right one everything about the selection. **Draw** has the tools Points and

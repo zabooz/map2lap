@@ -70,6 +70,7 @@ export interface Layout extends TrackShape {
   version: 1;
   name: string;
   geo?: [latitude: number, longitude: number]; // the local origin in degrees
+  roadWidthEdited?: true; // a whole-track width or lane change replaced the imported measurements
   city?: string;
   country?: string;
   credits?: {map?: string; licenses?: string[]};
@@ -373,7 +374,7 @@ export function sectionAtPoint(plan: TrackShape, i: number) {
 
 /** The width of the whole track. An opened road takes it in place of its own widths, a width entered at a point stays. Pure. */
 export function setRoadWidth(plan: Layout, width: number): Layout {
-  return {...plan, width, nodes: plan.nodes.map(p => p.curve.kind !== "band" || p.curve.rows[0][4] === undefined ? p :
+  return {...plan, width, ...plan.geo && {roadWidthEdited:true}, nodes: plan.nodes.map(p => p.curve.kind !== "band" || p.curve.rows[0][4] === undefined ? p :
     {...p, curve: {...p.curve, rows: p.curve.rows.map(r => dressRow(r,width))}})};
 }
 
@@ -402,7 +403,7 @@ function acrossSection(plan: TrackShape, i: number) {
   const entered = a.lanes !== undefined || b.lanes !== undefined;
   // On a uniform road an authored transition spans the entire section. Preserve local changes of the road itself elsewhere.
   const wide = entered || line.uniform && (a.width!==undefined || b.width!==undefined);
-  const tilted = line.uniform && (a.bank!==undefined || b.bank!==undefined);
+  const tilted = (line.bankAcross ?? line.uniform) && (a.bank!==undefined || b.bank!==undefined);
   return (t: number) => {
     const own = ownAt(plan,i,line,t);
     return {width: wide ? between(t).width : own.width + part(w0, t, w0/2) + part(w1, 1-t, w1/2),
@@ -446,14 +447,16 @@ export function split(plan: Layout, i: number, t: number): Layout {
   const start = sectionAtPoint(plan, i), finish = sectionAtPoint(plan, next(plan, i));
   const [lo,hi] = a.taper ?? [0,1], mid = lo+t*(hi-lo);
   const lanes = splitAt(plan, i, t), opening = splitAt(plan, i, 0)[1] !== splitAt(plan, i, 1)[1];
-  const taper = opening || (!("line" in section) || section.line.uniform) && (start.width !== finish.width || start.bank !== finish.bank);
+  const wide = opening || (!("line" in section) || section.line.uniform) && start.width !== finish.width;
+  const tilted = (opening || !("line" in section) || (section.line.bankAcross ?? section.line.uniform)) && start.bank !== finish.bank;
+  const taper = wide || tilted;
   let across: Partial<Knot> = {width: a.width || b.width || width !== plan.width ? width : undefined, bank}, span: Span | undefined;
   if ("line" in section) {
-    const own = ownAt(plan, i, section.line, t), plain = Math.abs(own.width-width) < 1e-9 && Math.abs(own.bank-bank) < 1e-9;
+    const own = ownAt(plan, i, section.line, t), plain = Math.abs(own.width-width) < 1e-9 && (tilted || Math.abs(own.bank-bank) < 1e-9);
     // Where a change runs out the pieces keep what the road has there as their own.
     const keep = plain || section.line.uniform;
     [left, end] = cutBand(keep ? section.line : dressed(plan, i, section.line), t);
-    across = {...(opening || taper && start.width !== finish.width) && {width}, ...taper && start.bank !== finish.bank && {bank}};
+    across = {...wide && {width}, ...tilted && {bank}};
     span = keep ? a.span : undefined;
   } else if ("join" in section && shape.kind === "arc" && shape.fit?.ends) {
     const parts = splitArc(section, t, shape.fit.ends);

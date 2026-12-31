@@ -16,6 +16,8 @@ import {Icon} from "./StudioIcons";
 import {warningEdges} from "./warnings";
 import {NORMAL_SPEED} from "../editor/scene/controls";
 import {useCameraKeys} from "./useCameraKeys";
+import {AerialLayer} from "./references/AerialLayer";
+import {DetectedEdges,ReferenceMarks,WidthGrips} from "./references/ReferenceMarks";
 import {gripping, pixel, usePlanGesture} from "./usePlanGesture";
 import {metres, useSize, type Studio} from "./useStudio";
 import styles from "./PlanView.module.css";
@@ -119,6 +121,8 @@ function Canvas({model,size}: {model: Studio; size: Size}) {
   },[]);
 
   const {plan,road,surface,tool,section,location,heightScale,showHeights} = model;
+  const {view,update}=model.references;
+  const aerial=view.aerial && !model.preview3D && model.active && plan.geo;
   const lines = useMemo(()=>seams(surface),[surface]);
   const painted=model.design && !(showHeights && heightScale);
   const paving=painted && (!plan.fastDesign || plan.paving?.surface) ? plan.paving : undefined;
@@ -131,7 +135,9 @@ function Canvas({model,size}: {model: Studio; size: Size}) {
       <StudioPreview model={model} heights={heights} planCamera={model.preview3D ? null : camera}/>
     </ErrorBoundary>
     <div className={styles.overlay} hidden={model.preview3D}>
+    {aerial && <AerialLayer anchor={aerial} camera={camera} size={size} opacity={view.opacity} setOpacity={opacity=>update({opacity})}/>}
     <svg ref={svg} className={styles.canvas} data-testid="studio-plan" data-tool={tool}
+      data-photo={!!aerial || undefined}
       data-elevation={showHeights && !!heightScale} data-thin={plan.width*zoom<6}
       aria-label="Layout plan" onPointerDown={gestures.begin} {...gestures.events}>
       <defs>
@@ -142,11 +148,11 @@ function Canvas({model,size}: {model: Studio; size: Size}) {
           <path d={"M0 "+spacing*5+"V0H"+spacing*5} className={styles.grid}/>
         </pattern>
       </defs>
-      <rect width="100%" height="100%" fill="url(#studio-grid)"/>
+      {!aerial && <><rect width="100%" height="100%" fill="url(#studio-grid)"/>
       <rect width="100%" height="100%" fill="url(#studio-dots)"/>
-      <path d="M-7 0H7 M0 -7V7" transform={"translate("+tx+" "+ty+")"} className={styles.origin}/>
+      <path d="M-7 0H7 M0 -7V7" transform={"translate("+tx+" "+ty+")"} className={styles.origin}/></>}
       <g transform={"translate("+tx+" "+ty+") scale("+zoom+")"}>
-        {!model.preview3D && showHeights && heightScale && <HeightBands surface={surface} range={heightScale}/>}
+        {!model.preview3D && showHeights && heightScale && <g opacity={aerial ? .25 : 1}><HeightBands surface={surface} range={heightScale}/></g>}
         {/* Layout shows the road alone. What Design adds beside it shows there. */}
         {model.design && <PaintedAreas areas={surface.paint}/>}
         <EdgeBands strips={model.strips} dressed={model.design} barriers={model.barriers}/>
@@ -154,12 +160,14 @@ function Canvas({model,size}: {model: Studio; size: Size}) {
         {[-1,0,1].flatMap(level => road.sections.map((part,i) => Number(surface.parts[i].bridge)-Number(surface.parts[i].tunnel)===level &&
           <RoadSection key={plan.nodes[i].id} part={part} strip={model.drawing.parts[i]} index={i} active={i===section} zoom={zoom} width={plan.width}
             lines={lines?.[i]} paving={paving} own={painted ? plan.nodes[i].paving : undefined}/>))}
+        <DetectedEdges model={model}/>
         {!model.design && gripping(tool) && <EdgeGrips strips={model.strips} width={12/zoom}/>}
         {gestures.ink && <Sketch plan={gestures.ink.plan ?? plan} ink={gestures.ink} smoothing={model.smoothing} view={marks}/>}
         {!model.design && model.start && <StartMarks shape={model.start} pen={model.pen} lane={model.lane} view={marks} named={!model.closed}/>}
         <Handles model={model} view={marks}/>
         <Points model={model} view={marks}/>
         {!model.design && <BankMark model={model} view={marks}/>}
+        {!model.preview3D && <><WidthGrips model={model} zoom={zoom}/><ReferenceMarks model={model} zoom={zoom}/></>}
         {gestures.ring && <BrushRing {...gestures.ring} trail={points=>points.map(coords).join(" ")}/>}
         {model.design && <BrushMarks surface={surface} brush={model.brush} ghost={gestures.ghost} railPoints={model.railPoints} fittedRails={model.fittedRails}
           trail={points=>points.map(coords).join(" ")} pin={p=>place(p,zoom)}/>}

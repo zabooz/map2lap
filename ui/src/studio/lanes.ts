@@ -51,7 +51,7 @@ export function setLanes(plan: Layout, lanes: number | undefined, place?: Place)
     return {...p, ...width !== undefined && {width: wide(width)}, ...span?.width !== undefined && {span: {...span, width: wide(span.width)}},
       ...curve.kind === "band" && curve.rows[0][4] !== undefined && {curve: {...curve, rows: curve.rows.map(r => r[4]===undefined ? r : dressRow(r,wide(r[4])))}}};
   };
-  const result: Layout = {...plan, width: wide(plan.width), nodes: plan.nodes.map(grown), paving: look};
+  const result: Layout = {...plan, width: wide(plan.width), ...plan.geo && share!==1 && {roadWidthEdited:true}, nodes: plan.nodes.map(grown), paving: look};
   if (!Object.keys(look).length) delete result.paving;
   return result;
 }

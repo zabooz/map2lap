@@ -1,0 +1,22 @@
+.dock { position:absolute; bottom:94px; left:14px; display:grid; gap:4px; background:var(--panel); color:var(--text); font-size:13px;
+  font-variant-numeric:tabular-nums; width:min(246px,100% - 28px); padding:9px 11px; border-radius:11px; border:1px solid var(--line); box-shadow:var(--shadow); }
+.row { display:flex; gap:7px; align-items:center; min-width:0; }
+.row > svg { color:var(--accent); }
+.row strong { margin-right:auto; font-weight:600; }
+.row span, .coord { color:var(--muted); font-size:12px; }
+.row button { border:0; display:flex; align-items:center; justify-content:center; min-width:24px; height:24px; color:var(--muted); font-size:17px;
+  border-radius:6px; background:transparent; padding:0; cursor:pointer; }
+.row .side { gap:5px; background:var(--raised); padding-inline:6px; font-size:12px; }
+.row button:hover { color:var(--accent); background:var(--accent-soft); }
+.row output { white-space:nowrap; font-size:12px; }
+.row input { min-width:36px; cursor:pointer; }
+.link { display:flex; align-items:center; justify-content:space-between; color:var(--accent); font-weight:600;
+  margin-top:3px; border-top:1px solid var(--line); padding:7px 3px 1px 0; text-decoration:none; }
+.link:hover { text-decoration:underline; text-underline-offset:3px; }
+@container (max-width: 610px) {
+  .dock { width:201px; padding:6px 8px; left:8px; gap:2px; font-size:12px; }
+  .row { gap:4px; }
+}
+@container (max-width: 395px) {
+  .dock { bottom:154px; }
+}

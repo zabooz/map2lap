@@ -32,7 +32,7 @@
 .legend { position: absolute; top: 60px; left: 14px; display: flex; align-items: center; gap: 7px; padding: 5px 10px; border-radius: 9px; font-size: 12px; font-weight: 550;
   font-variant-numeric: tabular-nums; background: var(--panel); border: 1px solid var(--line); pointer-events: none; }
 .ramp { width: 110px; height: 8px; border-radius: 5px; background: linear-gradient(to right, var(--height-low), var(--height-mid), var(--height-high)); }
-@container (max-width: 695px) {
+@container (max-width: 805px) {
   .warning { position: absolute; top: 48px; right: 50px; height: 30px; white-space: nowrap; }
 }
 @container (max-width: 510px) {
@@ -41,6 +41,7 @@
   .history button { padding: 6px; }
 }
 /* When the view switches move to the second row, keep the warning beside Undo. */
-@container (max-width: 450px) {
+@container (max-width: 565px) {
   .warning { position: static; }
+  .legend { top: 108px; }
 }

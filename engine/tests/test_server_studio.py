@@ -17,6 +17,24 @@ class StudioServerTest(unittest.TestCase):
         self.handler._own_page = lambda *_: True
         self.handler.rfile = Mock()
 
+    def test_reference_requests_accept_only_small_same_origin_json(self):
+        import io
+        import json
+        for action, payload in [("aerial", {"tile": [18, 131072, 131072]}),
+                                ("widths", {"geo": [0, 0], "spans": [[[i*3, 0, 1, 0, 7] for i in range(6)]]})]:
+            self.handler.path = "/api/studio/" + action
+            body = json.dumps(payload).encode()
+            self.handler.headers = {"Content-Length": str(len(body))}
+            self.handler.rfile = io.BytesIO(body)
+            self.assertEqual(self.handler.do_POST()[0], 200)
+            self.handler.rfile = io.BytesIO(b"{}")
+            self.handler.headers = {"Content-Length": "2"}
+            self.assertEqual(self.handler.do_POST()[0], 400)
+            self.handler.headers = {"Content-Length": str(1 << 20)}
+            self.assertEqual(self.handler.do_POST()[0], 413)
+            with patch.object(self.handler, "_own_page", return_value=False):
+                self.assertEqual(self.handler.do_POST()[0], 403)
+
     def test_failed_texture_worker_returns_an_explanation(self):
         from concurrent.futures.process import BrokenProcessPool
         with patch.object(server.studiotextures, "compress", side_effect=BrokenProcessPool()):

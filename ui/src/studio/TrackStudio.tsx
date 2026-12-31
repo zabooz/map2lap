@@ -1,5 +1,6 @@
 import {useEffect, useEffectEvent, useRef, useState} from "react";
 import {createPortal} from "react-dom";
+import {ReferenceDock} from "./references/ReferenceDock";
 import {Seg} from "../components/Seg";
 import type {Controls} from "../editor/scene/controls";
 import {BrushSettings, DesignTabs, inUse} from "./BrushSettings";
@@ -50,6 +51,7 @@ export default function TrackStudio({active,panel,controls,open,...installation}
     <div className={styles.work}>
       <div className={styles.stage}>
         <PlanView model={model}/>
+        <ReferenceDock model={model}/>
         <StudioViewBar model={model} warning={problem ? warning : undefined}/>
         {model.showHeights && model.heightScale && <div className={styles.legend} data-testid="studio-height-legend">
           <span>{heightText(model.heightScale.low.h)}</span><span className={styles.ramp}/><span>{heightText(model.heightScale.high.h)}</span></div>}

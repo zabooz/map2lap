@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import {referenceCar} from "./referenceCar";
+import {chaseView,type Pose} from "../../studio/references/reference";
 import {lighting} from "./studioAtlas";
 import type {Vec} from "../../studio/curves";
 import type {Ribbon} from "../../studio/road";
@@ -311,7 +313,7 @@ export function studioPreview(canvas:HTMLCanvasElement, annotate:(value:Projecte
   overhead.up.set(0,0,-1);
   let plan:Camera|null=null;
   let land:ReturnType<typeof studioTerrain>|null=null;
-  let autoFit=true,title="";
+  let autoFit=true,following=false,title="";
   /** The camera on its way to a view that fits, while the land comes into sight. */
   let way:{from:THREE.Vector3;to:THREE.Vector3;turn:THREE.Quaternion;aim:THREE.Quaternion;t:number;last:number}|null=null;
   const texture = roadPaint(), colours = roadPaint(true), blank = roadPaint(false,false), blankColours = roadPaint(true,false);
@@ -358,6 +360,7 @@ export function studioPreview(canvas:HTMLCanvasElement, annotate:(value:Projecte
   const marker = new THREE.Mesh(new THREE.SphereGeometry(1,20,12),new THREE.MeshBasicMaterial({color:0xffb03e}));
   marker.visible=false;
   const layout=new THREE.Group();
+  let car:ReturnType<typeof referenceCar>|undefined;
   layout.add(ground,bands,bore,guide,course,seams,gap,edges,shade,marker,net);
   let dark=false,season:StudioSeason="summer",lights=lighting();
   const nightSky=new THREE.Color(0x080f20);
@@ -402,7 +405,15 @@ export function studioPreview(canvas:HTMLCanvasElement, annotate:(value:Projecte
     const road=downward.intersectObject(guide,false)[0], below=landAlong(ray);
     return road && (!below || road.distance<below.distance) ? road : below;
   };
-  const pilot=studioCamera(canvas.parentElement!,camera,{seen:seenAlong,ground:landAlong,moved:()=>{ autoFit=false; way=null; render(); }});
+  const manual=()=>{ autoFit=false; following=false; way=null; };
+  const pilot=studioCamera(canvas.parentElement!,camera,{seen:seenAlong,ground:landAlong,moved:()=>{ manual(); render(); }});
+  const follow=(spot:Parameters<typeof chaseView>[0])=>{
+    const {eye,aim}=chaseView(spot);
+    camera.position.set(eye.x,eye.h,eye.y);
+    camera.lookAt(aim.x,aim.h,aim.y);
+    pilot.adopt(spot.h);
+    following=true;
+  };
   /** Metres to what is near: the land below or the road, whichever is closer. */
   const closeness=()=>{
     let near=Math.max(1,pilot.height);
@@ -505,6 +516,7 @@ export function studioPreview(canvas:HTMLCanvasElement, annotate:(value:Projecte
     if (plan) return;
     const before=way;
     way=null;
+    following=false;
     autoFit=true;
     const terrain=land?.net ?? terrained()?.top.geometry ?? null;
     const box = (terrain ?? guide.geometry).boundingBox;
@@ -573,7 +585,6 @@ export function studioPreview(canvas:HTMLCanvasElement, annotate:(value:Projecte
   };
   const observer = new ResizeObserver(resize);
   observer.observe(canvas);
-  const manual=()=>{ autoFit=false; way=null; };
   resize();
   const heights = (extrema:Extrema|null):HeightPaint|undefined => {
     if (!extrema) return undefined;
@@ -818,6 +829,16 @@ export function studioPreview(canvas:HTMLCanvasElement, annotate:(value:Projecte
       if (autoFit && current && !plan) fit(!!way);
       else render();
     },
+    reference(at:Pose|null,showCar:boolean) {
+      if (at && showCar) {
+        if (!car) { car=referenceCar(); layout.add(car.group); }
+        car.place(at);
+      }
+      if (!at) following=false;
+      else if (following && !plan) follow({...at.position,...at});
+      if (car) car.group.visible=!!at && showCar;
+      if (car || following) render();
+    },
     mark(p:Pin|null,overProfile:boolean) {
       focus=p;
       marker.visible=!!p && overProfile;
@@ -828,6 +849,10 @@ export function studioPreview(canvas:HTMLCanvasElement, annotate:(value:Projecte
       if (!spot) return fit();
       if (plan) return;
       manual();
+      if (spot.drive) {
+        follow({...spot,...spot.drive});
+        return render();
+      }
       // Look steeply down at the road so nearby banks do not hide the chosen place.
       const distance=spot.span/(2*Math.tan(camera.fov*Math.PI/360)*Math.min(1,camera.aspect));
       camera.position.set(spot.x,spot.h,spot.y).addScaledVector(new THREE.Vector3(0,3,1).normalize(),distance);
@@ -836,6 +861,7 @@ export function studioPreview(canvas:HTMLCanvasElement, annotate:(value:Projecte
       render();
     },
     dispose() {
+      car?.dispose();
       paving.dispose();
       if (pending!==undefined) cancelAnimationFrame(pending);
       if (animation!==undefined) window.clearTimeout(animation);

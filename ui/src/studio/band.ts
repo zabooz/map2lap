@@ -12,6 +12,7 @@ export type BandRow = readonly [x: number, y: number, h: number, origin: number 
  * at the ends and, where needed, at the measurements beside them. */
 export interface Band {
   kind: "band"; rows: readonly BandRow[]; ends?: [Vec, Vec]; beside?: [Vec|null, Vec|null]; bend?: Arms;
+  bankAcross?: boolean; // preserve an existing bank transition when photo widths change an otherwise uniform band
   surface?: RoadPiece[];
   trimmed?: {start?:Trim; end?:Trim};
 }
@@ -19,7 +20,7 @@ export interface Band {
 interface Trim {rows:readonly BandRow[]; direction:Vec; beside?:Vec; hidden?:{last:number; surface:RoadPiece[]}}
 interface Arms {out: Vec; in: Vec}
 /** A band as it lies between its two points: per row its place, height, distance, direction and signed turn per metre. */
-export interface BandLine {rows: readonly BandRow[]; s: Float64Array; dx: Float64Array; dy: Float64Array; turn: Float64Array; length: number; uniform: boolean;
+export interface BandLine {rows: readonly BandRow[]; s: Float64Array; dx: Float64Array; dy: Float64Array; turn: Float64Array; length: number; uniform: boolean; bankAcross?: boolean;
   bend?: Arms; before?: Float64Array; trimmed?: Band["trimmed"]; surface?:RoadPiece[]; skew?:Float64Array}
 
 /** At least this much road, in metres, follows a pulled place to either side. */
@@ -93,7 +94,7 @@ export function bandLine(band: Band, a: Vec, b: Vec): BandLine {
   }
   const uniform = rows.every(r=>r[4]===first[4] && r[5]===first[5]);
   const skew=rows.some(r=>r[6]) ? Float64Array.from(rows,r=>r[6] ?? 0) : undefined;
-  const line = {rows, s, dx, dy, turn, length: s[n-1], uniform, bend, before, trimmed:band.trimmed,surface:band.surface,skew};
+  const line = {rows, s, dx, dy, turn, length: s[n-1], uniform, bankAcross:band.bankAcross, bend, before, trimmed:band.trimmed,surface:band.surface,skew};
   for (let i=0;i<n;i++) turn[i]=turnAt(line,i);
   known.set(band, {a: {x: a.x, y: a.y}, b: {x: b.x, y: b.y}, line});
   return line;
@@ -194,6 +195,7 @@ export function cutBand(line: BandLine, t: number): [Band, Band] {
   const left=u<near && i ? i : i+1, right=1-u<near && i+2<rows.length ? i+2 : i+1;
   const a=piece(line,[...rows.slice(0,left),row],[from,direction],0,t*line.length);
   const b=piece(line,[row,...rows.slice(right)],[direction,to],right-1,(1-t)*line.length);
+  if (line.bankAcross!==undefined) a.bankAcross=b.bankAcross=line.bankAcross;
   if (line.surface) {
     const [before,after]=cutRoad(line.surface,left===i ? i : right===i+2 ? i+1 : i+u);
     if (before) a.surface=before;
@@ -313,12 +315,13 @@ export function withHeights(band:Band,line:BandLine,shifted:BandRow[],marks:read
     ...line.surface && {surface:reindexRoad(line.surface,old)}};
 }
 
-export function reverseBand({rows, ends,beside,bend,trimmed,surface}: Band): Band {
+export function reverseBand({rows, ends,beside,bend,trimmed,surface,bankAcross}: Band): Band {
   const turned = ({x, y}: Vec) => ({x: -x, y: -y});
   const flip=(r:BandRow)=>r[5] ? dressRow(r,r[4]!,-r[5]) : r;
   const tip=(v:Trim)=>({rows:v.rows.map(flip),direction:turned(v.direction),...v.beside && {beside:turned(v.beside)},
     ...v.hidden && {hidden:{...v.hidden,surface:reverseRoad(v.hidden.surface,v.hidden.last)!}}});
   return {kind: "band", rows: rows.map(flip).reverse(),
+    ...bankAcross!==undefined && {bankAcross},
     ...surface && {surface:reverseRoad(surface,rows.length-1)},
     ...trimmed && {trimmed:{...trimmed.end && {start:tip(trimmed.end)},...trimmed.start && {end:tip(trimmed.start)}}},
     ...ends && {ends: [turned(ends[1]), turned(ends[0])] as [Vec, Vec]},
@@ -330,7 +333,8 @@ export function shiftBand(band: Band, {x, y}: Vec): Band {
   return {...band,rows:band.rows.map(([a,b,h,...rest]):BandRow=>[a+x,b+y,h,...rest])};
 }
 
-export function validBand({rows, ends, beside, trimmed,surface}: Band) {
+export function validBand({rows, ends, beside, trimmed,surface,bankAcross}: Band) {
+  if (bankAcross!==undefined && typeof bankAcross!=="boolean") return false;
   const number = (v: number, most: number) => Number.isFinite(v) && Math.abs(v) <= most;
   const direction=(p:Vec)=>!!p && Number.isFinite(p.x) && Number.isFinite(p.y) && Math.abs(Math.hypot(p.x,p.y)-1)<1e-6;
   const measured=(rows:readonly BandRow[])=>Array.isArray(rows) && rows.length>=2 &&

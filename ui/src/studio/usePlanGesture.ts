@@ -4,7 +4,9 @@ import {drawFrom, drawStroke, type Camera} from "./drawing";
 import {pull} from "./bends";
 import {erasePoint} from "./cut";
 import {boundaryAt,boundaryRange,slideBoundary} from "./sectionBoundary";
-import {add, blank, closable, dragHandle, movePoint, translate, type Layout} from "./layout";
+import {add, blank, closable, crossSection, dragHandle, movePoint, translate, type Layout} from "./layout";
+import {resizeRoad} from "./references/reference";
+import {besideRoad} from "./brush/strokes";
 import type {Side} from "./edges";
 import {edgeShoulder, setShoulder} from "./roadEdges";
 import {useBrushGesture, type BrushPress} from "./brush/useBrushGesture";
@@ -30,6 +32,8 @@ type Action =
   | {kind:"slide"; index:number; road:Route}
   | {kind:"bend" | "move"; index: number; t: number; linked: boolean; part: Section}
   | {kind:"edge"; index: number; side: Side; part: Section}
+  | {kind:"width"; index:number; normal:Vec; width:number}
+  | {kind:"reference"}
   | {kind:"brush"; press: BrushPress}
   | {kind:"object"; press: ObjectPress}
   | {kind:"texture"; press: GroundPress}
@@ -76,6 +80,7 @@ function reshape(g: Gesture, delta: Vec) {
     case "way": return bendWay(g.plan,g.shape,g.end,g.piece,g.t,delta,g.linked);
     case "move": return translate(g.plan,g.index,delta,g.part);
     case "bend": return pull(g.plan,g.index,g.t,delta,g.linked,g.part);
+    case "width": return resizeRoad(g.plan,g.index,g.width,dot(delta,g.normal));
     case "edge": {
       // Half metres, as the wheel sets them. The road itself bends the direction of the pull.
       const pull = beside(g.part,plus(g.start,delta),g.side)-beside(g.part,g.start,g.side);
@@ -120,6 +125,13 @@ export function usePlanGesture(model: Studio, space: Space) {
     const {node,handle,edge,strip} = (e.target as SVGElement).dataset, view = space.plan;
     if (view && (e.button === 1 || tool === "pan")) return {action:{kind:"pan",origin:view.camera},h:0};
     if (e.button) return null;
+    const {reference,widthSide}=(e.target as SVGElement).dataset;
+    if (view && reference) return {action:{kind:"reference"},h:0};
+    if (view && widthSide && model.selection && "section" in model.selection) {
+      const {section:index,t}=model.selection;
+      const normal=mul(right(curveAt(road.sections[index],t).direction),+widthSide);
+      return {action:{kind:"width",index,normal,width:crossSection(plan,index,t).width},h:0};
+    }
     const hit = onRoad(e), h = hit ? elevation.at(station(road.sections[hit.i],hit.t)).height : node !== undefined ? nodeHeight(+node) : 0;
     const at: Tapped = node !== undefined ? {point:+node} : hit && {section:hit.i,t:hit.t};
     if (design && (tool === "texture" || tool === "sculpt")) {
@@ -251,6 +263,9 @@ export function usePlanGesture(model: Studio, space: Space) {
     if (g.kind === "pan") {
       if (finish && !g.moved && (tool === "select" || tool === "move" || tool === "brush")) select(null);
       else space.plan?.move({...minus(g.origin,mul(minus(screen,g.screen),1/g.origin.zoom)),zoom:g.origin.zoom});
+    } else if (g.kind === "reference") {
+      const hit=p && g.moved && besideRoad(road,p,model.closed);
+      if (hit && !plan.nodes[hit.i].gap) model.references.setAt(hit.s);
     } else if (g.kind === "sketch") {
       if (p && distance(g.stroke.at(-1)!,p)*g.zoom >= (finish ? .01 : 2)) g.stroke.push(p);
       if (g.end) {

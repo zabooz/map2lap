@@ -7,9 +7,16 @@
 .group > button:enabled:hover { color: var(--text); background: var(--raised); }
 .group > button[aria-checked=true] { color: var(--accent); background: var(--accent-soft); }
 .group > button:disabled { opacity: .4; cursor: default; }
-@container (max-width: 940px) {
+@container (max-width: 1210px) {
   .group > button span { display: none; }
 }
-@container (max-width: 450px) {
+@container (min-width: 840px) and (max-width: 1210px) {
+  .bar .group:nth-child(3) > button span { display: inline; }
+}
+@container (max-width: 565px) {
   .bar { top: 62px; left: 10px; }
+}
+@container (max-width: 475px) {
+  .bar { gap:3px; flex-wrap:wrap; right:50px; }
+  .group > button { padding:0 5px; }
 }

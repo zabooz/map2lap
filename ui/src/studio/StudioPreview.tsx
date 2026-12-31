@@ -7,6 +7,7 @@ import type {Camera} from "./drawing";
 import {measuredTerrain} from "./landscape";
 import {seasonOf} from "./season";
 import {EdgeGrips} from "./EdgeBands";
+import {DetectedEdges,StreetDirection} from "./references/ReferenceMarks";
 import {PreviewHeights} from "./PlanHeights";
 import {BankMark, Handles, Points, Sketch, StartMarks, type Placing} from "./PlanMarks";
 import {ObjectRing, SelectFrame} from "./objects/ObjectMarks";
@@ -83,7 +84,11 @@ function Tools({model,on,scene,canvas,screen,children}: {model:Studio; on:boolea
   };
   return <div className={styles.tools} data-tool={tool} onPointerDownCapture={begin} {...gestures.events}>
     {children}
+    {on && model.references.view.street && <svg className={styles.marks}>
+      <StreetDirection model={model} project={shown}/>
+    </svg>}
     {on && !design && <svg className={styles.marks} data-testid="studio-marks">
+      <DetectedEdges model={model} project={shown}/>
       {gripping(tool) && <EdgeGrips strips={own} width={12} trail={points=>text(points.map(p=>shown(p,p.h)))}/>}
       {gestures.ink && <Sketch plan={gestures.ink.plan ?? plan} ink={gestures.ink} smoothing={model.smoothing} view={view}/>}
       {model.start && <StartMarks shape={model.start} pen={model.pen} lane={model.lane} view={view} named={!model.closed}/>}
@@ -164,6 +169,8 @@ export function StudioPreview({model,planCamera,heights}: {model:Studio; planCam
   useEffect(()=>{ scene.current?.outline(objects.selected,objects.doomed); },[objects.selected,objects.doomed]);
   useEffect(()=>{ scene.current?.bands(strips,surface); },[strips,surface]);
   useEffect(()=>{ scene.current?.grid(showGrid); },[showGrid]);
+  const reference=inPlan ? null : model.references.target, showCar=model.references.view.car;
+  useEffect(()=>{ scene.current?.reference(reference,showCar); },[reference,showCar]);
   useEffect(()=>{ scene.current?.vegetation(objects.showVegetation); },[objects.showVegetation]);
   const night=model.night;
   useEffect(()=>{ scene.current?.night(night); },[night]);
@@ -182,7 +189,8 @@ export function StudioPreview({model,planCamera,heights}: {model:Studio; planCam
 
   const hint = tool==="brush" && model.brush.layer==="guardrail" ?
     (model.brush.mode==="free" ? "Drag a barrier or click points · Enter to finish · " : "Drag beside the road to place a barrier · ")+camera : hints[tool];
-  return <div data-testid="studio-preview" className={styles.preview} data-plan={inPlan} data-design={model.design} hidden={inPlan && !showTerrain}>
+  return <div data-testid="studio-preview" className={styles.preview} data-plan={inPlan} data-design={model.design}
+    data-reference-car={reference && showCar || undefined} hidden={inPlan && !showTerrain}>
     <Tools model={model} on={!inPlan} scene={scene} canvas={ref} screen={screen}>
       <canvas ref={ref} aria-label={inPlan ? "Terrain plan" : "3D layout preview"}/>
     </Tools>

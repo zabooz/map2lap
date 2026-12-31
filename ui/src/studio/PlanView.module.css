@@ -1,6 +1,6 @@
 .view { position: absolute; inset: 0; overflow: hidden; background: var(--bg); user-select: none; }
 .overlay { position: absolute; inset: 0; }
-.canvas { display: block; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
+.canvas { position:relative; display: block; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
 .dot { fill: var(--muted); opacity: .22; }
 .grid { stroke: var(--muted); stroke-width: 1.6; opacity: .12; fill: none; }
 .origin { stroke: var(--accent); opacity: .7; }
@@ -46,3 +46,7 @@
 .canvas[data-elevation=true] .part:is([data-active], :hover) .edges { stroke-width: 2; }
 .canvas[data-elevation=true][data-thin=true] .part:not([data-active]) .edges,
 .canvas[data-elevation=true][data-thin=true] .centre { display: none; }
+.canvas[data-photo] .asphalt { fill-opacity:.24; }
+.canvas[data-photo] .centre { opacity:.4; }
+.canvas[data-photo] .part .edges { display:block; stroke:#d4fcf6; stroke-width:1.5; filter:drop-shadow(0 1px 1px #0e2226); }
+.canvas[data-photo] .part[data-active] .edges { stroke:#20ffe2; stroke-width:2.5; }

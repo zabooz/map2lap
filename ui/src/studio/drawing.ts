@@ -15,7 +15,7 @@ export interface Size {width: number; height: number}
 const limitZoom = (zoom: number) => clamp(zoom,.00001,32);
 
 /** The centre of a repair and how many metres to show across the shorter side of the view. */
-export interface Repair extends Vec {h:number; span:number}
+export interface Repair extends Vec {h:number; span:number; drive?:{direction:Vec; grade:number}}
 
 /** The place named in the list and visited in the graph and both road views. Pure. */
 export function problemPlace(road:Route,issue:Problem) {
