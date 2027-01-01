@@ -26,6 +26,7 @@
 
 /* Leave a pixel beyond the first and last rows for Chrome's rounded scroll offsets. */
 .stops { --stop-height: 38px; --stop-gap: 6px; flex-shrink: 1; overflow-y: auto; display: flex;
+         overflow-anchor: none; /* keep the drop position in view when the old top row moves */
          flex-direction: column; padding-block: 1px;
          min-height: calc(2 * var(--stop-height) + var(--stop-gap) + 2px);
          max-height: calc(5 * var(--stop-height) + 4 * var(--stop-gap) + 2px); }

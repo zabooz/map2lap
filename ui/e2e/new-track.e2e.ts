@@ -246,9 +246,20 @@ test("waypoint handles drop on the pin under a stationary mouse after the list s
   await page.mouse.down();
   await page.mouse.move(from.x + 80, top!.y + 4, {steps: 12});
   await expect(first).toBeInViewport({ratio: 1});
-  await page.mouse.up();
-  await expect(page.getByTestId("custom-pin")).toHaveCount(0, {timeout: 3000});
+  const [up] = await Promise.all([page.waitForRequest("**/api/route"), page.mouse.up()]);
+  const [newStart, ...rest] = up.postDataJSON().points;
+  await expect(page.getByTestId("custom-pin")).toHaveCount(0);
   await expect(pins(page)).toHaveCount(8);
+
+  // Moving the first row to the end must leave the new finish visible after the browser reflows the list.
+  const start = await centre(first);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 80, from.y + 14, {steps: 12});
+  await expect(end).toBeInViewport({ratio: 1});
+  const [down] = await Promise.all([page.waitForRequest("**/api/route"), page.mouse.up()]);
+  expect(down.postDataJSON().points).toEqual([...rest, newStart]);
+  await expect(end).toBeInViewport({ratio: 1});
 });
 
 test("waypoint handles follow the selected pin through a scrolling list with the arrow keys", async ({page}) => {
