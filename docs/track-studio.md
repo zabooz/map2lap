@@ -20,10 +20,12 @@ revision is harmless. An older window cannot replace a newer draft. Reading stre
 
 A browser draft from `map2lap.studio.layout.v1` moves to disk on first open when there is no disk draft. Small
 drawings also have a browser recovery copy for offline edits and immediate reloads. A pending copy can supersede
-only the revision it was editing or the preceding write in flight. While a window holds a save lock, another
-window displays its recovery copy without uploading it again. Its first edit still checks the displayed revision.
-Large drawings go directly to disk. When they
-have an unconfirmed write, Studio asks before the page closes. If writing fails, the warning offers a retry.
+only the revision it was editing or the preceding write in flight. Studio requests its save lock before changing
+browser storage. Another window can see a drawing before its receipt arrives, so it checks the lock even for a
+copy without a receipt. It displays the writer's copy without uploading it again. If the writer finishes during
+that check and the copy changes, Studio reads the latest draft again. A new edit still checks the displayed revision.
+Large drawings go directly to disk. When they have an unconfirmed write, Studio asks before the page closes.
+If writing fails, the warning offers a retry.
 
 A failed download never marks a draft as damaged. When the complete draft cannot be decoded, Studio retains
 its revision. Before installing the first new edit it saves the previous contents as

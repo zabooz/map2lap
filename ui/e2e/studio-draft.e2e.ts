@@ -46,7 +46,7 @@ async function updateWindow(page:Page) {
   return {other,install:button(other,"Install 99.0.0")};
 }
 
-test("opening Studio while another window is saving does not submit its recovery copy",async({page,context})=>{
+async function holdFirstUpload(page:Page) {
   await open(page);
   let send!:()=>void;
   const ready=new Promise<void>(ok=>{ send=ok; });
@@ -57,6 +57,20 @@ test("opening Studio while another window is saving does not submit its recovery
   },{times:1});
   await rename(page,"In transit");
   await writing;
+  return send;
+}
+
+async function savedAndAcknowledged(page:Page,name:string) {
+  await expect.poll(async()=>(await saved(page))?.plan.name).toBe(name);
+  // A GET may see the new draft while its POST response is still on the way.
+  await expect.poll(()=>page.evaluate(async()=>(await navigator.locks.query()).held?.some(lock=>lock.name==="map2lap-update"))).toBe(false);
+}
+
+for (const partial of [false,true]) test("opening Studio while another window is saving does not submit its recovery copy" +
+  (partial ? " without a receipt" : ""),async({page,context})=>{
+  const send=await holdFirstUpload(page);
+  // Another tab can see the layout before the next storage write publishes its receipt.
+  if (partial) await page.evaluate(()=>localStorage.removeItem("map2lap.studio.writing.v1"));
   const other=await context.newPage();
   let copies=0;
   other.on("request",r=>{ if (r.url().endsWith(path) && r.method()==="POST") copies++; });
@@ -64,13 +78,38 @@ test("opening Studio while another window is saving does not submit its recovery
   await expect(title(other)).toHaveValue("In transit");
   await rename(page,"Queued");
   send();
-  await expect.poll(async()=>(await saved(page))?.plan.name).toBe("Queued");
-  await expect.poll(()=>other.evaluate(async()=>(await navigator.locks.query()).held?.some(lock=>lock.name==="map2lap-update"))).toBe(false);
+  await savedAndAcknowledged(page,"Queued");
   expect(copies).toBe(0);
   await expect(button(other,"Keep both")).toHaveCount(0);
   await rename(other,"My changes");
   await expect(button(other,"Keep both")).toBeVisible();
   expect((await saved(page))?.plan.name).toBe("Queued");
+});
+
+test("a save completed during recovery cannot make the reader upload a stale copy",async({page,context})=>{
+  const send=await holdFirstUpload(page);
+  const other=await context.newPage();
+  let resume!:()=>void, read!:()=>void, copies=0;
+  const reading=new Promise<void>(ok=>{ read=ok; }), wait=new Promise<void>(ok=>{ resume=ok; });
+  await other.exposeFunction("pauseReader",async()=>{ read(); await wait; });
+  await other.addInitScript(()=>{
+    const locks=navigator.locks, query=locks.query.bind(locks);
+    locks.query=async()=>{
+      await (window as typeof window & {pauseReader():Promise<void>}).pauseReader();
+      return query();
+    };
+  });
+  other.on("request",r=>{ if (r.url().endsWith(path) && r.method()==="POST") copies++; });
+  const opened=open(other);
+  await reading;
+  await rename(page,"Queued");
+  send();
+  await savedAndAcknowledged(page,"Queued");
+  resume();
+  await opened;
+  await expect(title(other)).toHaveValue("Queued");
+  expect(copies).toBe(0);
+  await expect(button(other,"Keep both")).toHaveCount(0);
 });
 
 test("an update in another window waits for the acknowledgement of the last Studio edit",async({page})=>{
@@ -96,7 +135,8 @@ test("an update in another window waits for the acknowledgement of the last Stud
   expect(installs).toBe(0);
   await expect(other.getByText(/Finish saving the Track Studio draft/)).toBeVisible();
   reply();
-  await expect.poll(async()=>(await saved(page))?.plan.name).toBe("Queued");
+  await savedAndAcknowledged(page,"Queued");
+  await expect(button(other,"Keep both")).toHaveCount(0);
   await install.click();
   await expect(other.getByText(/Update reached the server/)).toBeVisible();
   expect(installs).toBe(1);

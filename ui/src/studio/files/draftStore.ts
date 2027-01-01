@@ -41,14 +41,18 @@ async function restore():Promise<Draft> {
   try { saved=await disk(); } catch { failed=true; }
   const revision=saved?.revision ?? null;
   try {
-    const text=localStorage.getItem(STORAGE_KEY), pending=JSON.parse(localStorage.getItem(receipt) ?? "null") as Receipt|null;
+    const text=localStorage.getItem(STORAGE_KEY), stamp=localStorage.getItem(receipt);
+    const pending=JSON.parse(stamp ?? "null") as Receipt|null;
     if (text && (failed || (!pending && !saved) || saved?.preserve && pending?.revision===revision || pending && pending.revision!==revision &&
         (pending.base===revision || pending.writing===revision))) {
       const plan=decode(text), origin=Kept.read(localStorage.getItem(KEPT_KEY));
-      // The writer owns this revision. Display its latest copy without trying to save it a second time.
-      // An edit here must still match that revision on disk or go through the usual conflict check.
-      if (pending && valid(pending.revision) && !saved?.preserve && await anotherDraftPending())
-        return {plan,origin,revision:pending.revision,failed};
+      if (!saved?.preserve) {
+        // A tab can see the new layout before its receipt. A live writer owns even that partial copy.
+        if (await anotherDraftPending())
+          return {plan,origin,revision:valid(pending?.revision) ? pending.revision : revision,failed};
+        // The writer may have finished while the lock query was queued. Never replay a superseded copy.
+        if (stamp!==localStorage.getItem(receipt) || text!==localStorage.getItem(STORAGE_KEY)) return restore();
+      }
       return {plan,origin,revision:failed ? pending?.base ?? null : revision,
         failed:failed || saved?.failed,preserve:saved?.preserve || pending?.preserve,migrate:!saved?.preserve};
     }
@@ -160,6 +164,8 @@ class DraftStore {
     this.plan=plan;
     this.note=note;
     this.waiting={plan,note,revision:crypto.randomUUID().replaceAll("-","")};
+    // Announce the write before the first change another tab can see, including a partial backup.
+    this.hold??=holdDraft();
     this.mirrored=!this.blocked && this.backup(this.waiting);
     void this.flush();
   }
@@ -199,10 +205,9 @@ class DraftStore {
   }
 
   private async flush() {
-    if (this.active || this.blocked || !(this.writing || this.waiting)) return;
+    if (this.active || this.blocked || !this.hold || !(this.writing || this.waiting)) return;
     this.active=true;
     try {
-      this.hold??=holdDraft();
       await this.hold.ready;
       while (this.writing || this.waiting) {
         if (!this.writing) {
