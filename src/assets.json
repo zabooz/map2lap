@@ -1,7 +1,7 @@
 {"format":1,
-"packs":{"1":{"url":"https://github.com/zabooz/map2lap/releases/download/v0.8.3/assets-1.pack","size":680115218},"2":{"url":"https://github.com/zabooz/map2lap/releases/download/v0.8.3/assets-2.pack","size":672966844}},
+"packs":{"1":{"url":"https://github.com/zabooz/map2lap/releases/download/v0.8.3/assets-1.pack","size":680115218},"2":{"url":"https://github.com/zabooz/map2lap/releases/download/v0.8.3/assets-2.pack","size":672966844},"3":{"url":"https://github.com/zabooz/map2lap/releases/download/v0.8.4/assets-3.pack","size":8856189}},
 "later":["songs","library","studio"],
-"removed":[],
+"removed":["assets/studio/index-2ew07oeovt440.json","assets/studio/parts-3rj30xomsm6bo.bin"],
 "files":{
 "assets/alpine-trees/alpine_ash.glb":{"sha256":"78a8646f9e67587286874e697ae38cf51ad45403ed6fd1939eeeb970d99546c2","size":8298952,"pack":1,"at":64790466,"bytes":6888238,"zip":true,"later":"songs"},
 "assets/alpine-trees/alpine_fir.glb":{"sha256":"ce08741bf82942fc8059c884592bdd918fc101b06e8576acf923a9038eff6d4f","size":2633128,"pack":1,"at":71678704,"bytes":2105019,"zip":true,"later":"songs"},
@@ -1166,8 +1166,8 @@
 "assets/roadside/sign_letters_o.data.png":{"sha256":"9a704e177077865bec86facd5b4b25a8f46953da335e13ce12dab9c932479b2a","size":84418,"pack":1,"at":21531388,"bytes":82368,"zip":true},
 "assets/statues/at-tyrolean-chamois.glb":{"sha256":"5423d0c773e4557cdf4754b38c498b6ea32705669de7e65e67407dbb007eccd8","size":163692,"pack":1,"at":21613756,"bytes":48310,"zip":true},
 "assets/studio/cutouts-19f71u3toozn4.bin":{"sha256":"3fd94a19ce3be8114b68845420f5155106630d04b21cd9ae9b193871ac1c951f","size":507861,"pack":2,"at":401304770,"bytes":507861,"later":"studio"},
-"assets/studio/index-2ew07oeovt440.json":{"sha256":"51ff5238eb570e94280b0fe882340fb8149de973103cf986696da1e0006b9966","size":19807,"pack":2,"at":401812631,"bytes":7278,"zip":true,"later":"studio"},
-"assets/studio/parts-3rj30xomsm6bo.bin":{"sha256":"0b0438887d29cdbba58833cc7efef658e2bb6bf3053c2f0b44fa0d5716c7b386","size":8703227,"pack":2,"at":401819909,"bytes":8703227,"later":"studio"},
+"assets/studio/index-306jxan2x5m5a.json":{"sha256":"948c5df97b806f562954fbb25df742c3b845dce83e28f66be1cc3a4c65b77dcc","size":19857,"pack":3,"at":2299,"bytes":7189,"zip":true,"later":"studio"},
+"assets/studio/parts-2awa8eik4750d.bin":{"sha256":"d0b4854d9ec972f28ff0820739400bf5262ef0679f820ea4836a85852993ee36","size":8839501,"pack":3,"at":9488,"bytes":8839501,"later":"studio"},
 "assets/studio/picture-10ph74hyl5fqq.webp":{"sha256":"54f3766e26c732904614acca26555139bd018023c557d187c636150fb60c8dac","size":470860,"pack":2,"at":410523136,"bytes":470860,"later":"studio"},
 "assets/studio/picture-10qny5webxk6p.webp":{"sha256":"08dfdf5ed2533798013e21603e324a09d36b10b43e483c08e237818142db8bd2","size":932062,"pack":2,"at":410993996,"bytes":932062,"later":"studio"},
 "assets/studio/picture-10tqpvfib38od.webp":{"sha256":"f7ffa1586e0f8b76d8bd06b9ce8d6cb1197e53de6bde498445a1dcaf82d78944","size":10660,"pack":2,"at":411926058,"bytes":10660,"later":"studio"},
@@ -1332,6 +1332,7 @@
 "assets/studio/picture-2lekxy4obi04h.webp":{"sha256":"69d850d56ecac8d1cd52a7d7883843577c3bc770f70987a25105e6dedbf6704d","size":217518,"pack":2,"at":501756555,"bytes":217518,"later":"studio"},
 "assets/studio/picture-2lnz2zpq183zm.webp":{"sha256":"ac57a99a59854e163a2d8e8908012a13a75350df40148cf79d06b67b106e0450","size":73806,"pack":2,"at":501974073,"bytes":73806,"later":"studio"},
 "assets/studio/picture-2m3opvr0vy8sz.webp":{"sha256":"2c1fc5553bc6955d20f86bf122e6e1060ec98dd7491f244f245ea5c11cd180e9","size":1214204,"pack":2,"at":502047879,"bytes":1214204,"later":"studio"},
+"assets/studio/picture-2n18n0p6xwyz3.webp":{"sha256":"fda4371d02516e33b0e0e96e7679704e862185a37d352a8f8c47f1bfdbf147cd","size":7200,"pack":3,"at":8848989,"bytes":7200,"later":"studio"},
 "assets/studio/picture-2nfblt3l0ruhk.webp":{"sha256":"915645d22f337a53724b046e6675bdcd8d80265dca95e5838ef048292e865289","size":2558454,"pack":2,"at":503262083,"bytes":2558454,"later":"studio"},
 "assets/studio/picture-2npan36nx6rn2.webp":{"sha256":"3e58b8b28b52ada077789539e1030afc000640688d2555932c201798531cfe53","size":76362,"pack":2,"at":505820537,"bytes":76362,"later":"studio"},
 "assets/studio/picture-2opcel256jrgy.webp":{"sha256":"8abaf217c2a9d6ec012bb38655a0c6594a4b498506e83211c0d93518c4b40766","size":680956,"pack":2,"at":505896899,"bytes":680956,"later":"studio"},
@@ -1674,6 +1675,6 @@
 "assets/traffic-signs/at-giveway.glb":{"sha256":"6d90fe6bb734923b6a2c1a6e973aaa4939f3571f66dda600ac3fef2dc819d37f","size":10004,"pack":1,"at":64724976,"bytes":2767,"zip":true},
 "assets/traffic-signs/at-town-sign.glb":{"sha256":"1793058ecaf1eda1c4ed34c0cd5aafda6b86dd3ceca7b3ad15473af3e5a7d8f2","size":34044,"pack":1,"at":64727743,"bytes":18790,"zip":true},
 "assets/weather/controller.lua":{"sha256":"f096c7d10222eda38dd39193b8e2a305a43f070b86c33a55312ec4a563ccf4a1","size":2375,"pack":1,"at":64746533,"bytes":1019,"zip":true},
-"assets/weather/snow_cover.lua":{"sha256":"cf3e8d0a2e910fc8daed2310fbce2f6e90402ef624054a4002af5f68d0d299de","size":4940,"pack":1,"at":64747552,"bytes":2073,"zip":true},
+"assets/weather/snow_cover.lua":{"sha256":"6174de85d599abc94c2fce043b3b2b30b23284b45279159b6d18f5d605262987","size":5460,"pack":3,"at":0,"bytes":2299,"zip":true},
 "assets/weather/weather.lua":{"sha256":"f107cb6ce2c19028fa9c13e3b7eb91dc7e27b95d6c75ca6604bf15ad382b20b6","size":128247,"pack":1,"at":64749625,"bytes":40841,"zip":true}
 }}
