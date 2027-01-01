@@ -1,16 +1,44 @@
 """Studio embeds only trusted, world-specific effects. The route supplies numeric positions."""
 from base64 import b64decode
+import io
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
+
+import numpy as np
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "engine"), str(ROOT / "tools")]
 from app import studiodesign
+from track import kn5, songsky
 
 
 class StudioEffects(unittest.TestCase):
+    def test_browser_and_installer_share_portable_planets_and_sand(self):
+        # A ZIP built on Linux must pass the Windows installer's byte-for-byte comparison.
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, songsky.MODELS)
+            path.write_bytes(studiodesign.files("space")[songsky.MODELS])
+            model = kn5.read(path)
+        white = model["textures"][0][2]
+        sand = studiodesign.files("ocean")["map2lap_sand.png"]
+        for name, image in (("planet", white), ("sand", sand)):
+            with self.subTest(texture=name):
+                # Stored PNG blocks have no compressor-dependent choice of matches.
+                copy = io.BytesIO()
+                Image.open(io.BytesIO(image)).save(copy, "PNG", compress_level=0)
+                self.assertTrue(image == copy.getvalue(), name)
+        for mesh in kn5.walk_meshes(model["root"]):
+            for name in ("normal", "tangent"):
+                with self.subTest(mesh=mesh.name, direction=name):
+                    # Axis-aligned components differed in their last double-precision bits.
+                    values = mesh.vertices[name]
+                    zeros = values[np.abs(values) < 1e-14]
+                    self.assertEqual(zeros.tobytes(), bytes(zeros.nbytes))
+
     def test_energy_reader_ships_with_its_effects_as_a_module_only(self):
         for world in studiodesign.SCRIPTS:
             with self.subTest(world=world):

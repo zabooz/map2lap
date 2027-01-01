@@ -171,7 +171,8 @@ def model_bytes():
     """map2lap_planets.kn5: the hidden template meshes of the planets, the same bytes every time (via a temporary
     file)."""
     white = io.BytesIO()
-    Image.new("RGB", (4, 4), "white").save(white, "PNG")
+    # Studio compares the entire KN5 with its local copy. Stored PNG blocks are identical across zlib builds.
+    Image.new("RGB", (4, 4), "white").save(white, "PNG", compress_level=0)
     # The sky script draws these meshes with its own shaders; the material only makes a valid kn5.
     material = kn5.Material("m2l_planet", "ksPerPixel", 0, 0, 0,
                             [("ksAmbient", 0., (0., 0.), (0., 0., 0.), (0., 0., 0., 0.))],
@@ -179,6 +180,11 @@ def model_bytes():
     nodes = [*obj_to_kn5.mesh_nodes(BODY, 0, True, *_sphere()), *obj_to_kn5.mesh_nodes(RINGS, 0, True, *_annulus())]
     for node in nodes:
         node.cast_shadows = 0
+        # Near the axes, the sum of face directions leaves a few double-precision ulps
+        # on one platform and zero on another. Only snap roundoff on this unit template.
+        for field in ("normal", "tangent"):
+            direction = node.vertices[field]
+            direction[np.abs(direction) < 1e-14] = 0
     root = kn5.Node(1, "M2L_PLANETS", 1, matrix=tuple(np.eye(4).ravel()), children=nodes)
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp, MODELS)

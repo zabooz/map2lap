@@ -73,7 +73,8 @@ def optics(extension):
     relief = np.asarray(grey.filter(ImageFilter.GaussianBlur(1.6)), dtype="f")
     dx, dz = (np.roll(relief, 1, axis)-np.roll(relief, -1, axis) for axis in (1, 0))
     normal = songstructures._unit(np.stack((dx, dz, np.full_like(dx, 16.)), axis=-1))
-    Image.fromarray((127.5+127.5*normal).astype("uint8")).save(extension/"map2lap_sand.png")
+    # Studio verifies the exact PNG on installation. Store the blocks without depending on the host's zlib.
+    Image.fromarray((127.5+127.5*normal).astype("uint8")).save(extension/"map2lap_sand.png", compress_level=0)
 
 
 def effects(extension, pit, left, right, seed):
