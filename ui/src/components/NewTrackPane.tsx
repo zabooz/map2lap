@@ -1,4 +1,4 @@
-import {useId, useLayoutEffect, useRef, useState} from "react";
+import {type DragEvent, useId, useLayoutEffect, useRef, useState} from "react";
 import {fmtLatLon, shortName} from "../format";
 import {type MapMove, type NewTrack, type Point} from "../hooks/useNewTrack";
 import type {Mode, Place} from "../types";
@@ -9,8 +9,41 @@ import {Seg} from "./Seg";
 
 const MODES: readonly (readonly [Mode, string])[] = [["route", "Route"], ["circuit", "Circuit"], ["area", "Area"]];
 
+type PinOrder = {
+  from: number;
+  over: number;
+  pick: (id: number) => void;
+  move: NewTrack["reorderPoint"];
+};
+
+/** Only the grip starts a drag. Text selection and the custom pin buttons stay independent. */
+function PinGrip({id, index, order, disabled}: {id: number; index: number; order: PinOrder; disabled?: boolean}) {
+  return (
+    <button className={styles.grip} type="button" draggable={!disabled} disabled={disabled}
+            aria-label={`Reorder waypoint ${index + 1}`} aria-keyshortcuts="ArrowUp ArrowDown" title="Drag to reorder or press ↑ or ↓"
+            onDragStart={e => {
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("application/x-map2lap-pin", String(id));
+              const row = e.currentTarget.parentElement!;
+              const rect = row.getBoundingClientRect();
+              e.dataTransfer.setDragImage(row, e.clientX - rect.left, e.clientY - rect.top);
+              order.pick(id);
+            }}
+            onKeyDown={e => {
+              if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+              e.preventDefault();
+              const grip = e.currentTarget;
+              order.move(id, index + (e.key === "ArrowUp" ? -1 : 1));
+              requestAnimationFrame(() => {
+                grip.focus({preventScroll: true});
+                grip.scrollIntoView({block: "nearest"});
+              });
+            }} />
+  );
+}
+
 /** One pin field of a route or circuit. */
-function StopRow({index, last, point, onPick, onRemove, onCustom, disabled, label, circuit}: {
+function StopRow({index, last, point, onPick, onRemove, onCustom, disabled, label, circuit, order}: {
   index: number;
   last: number;
   point: Point | null;
@@ -20,13 +53,16 @@ function StopRow({index, last, point, onPick, onRemove, onCustom, disabled, labe
   disabled?: boolean;
   label?: string;
   circuit: boolean;
+  order?: PinOrder;
 }) {
   const kind = index === 0 ? "Start" : !circuit && index === last ? "Finish" : null;
   const what = label ?? kind ?? (circuit ? `Pin ${index + 1}` : `Stop ${index}`);
   const tag = label ? "+" : kind ? kind[0] : circuit ? index + 1 : index;
   const style = label ? "" : kind === "Start" ? styles.start : kind === "Finish" ? styles.finish : "";
+  const edge = order?.over === index && order.from !== index ? (order.from < index ? "after" : "before") : undefined;
   return (
-    <div className={styles.stop}>
+    <div className={styles.stop} data-drop={edge} data-dragging={order?.from === index || undefined}>
+      {order && point && <PinGrip id={point.id} index={index} order={order} disabled={disabled} />}
       {onCustom && point
         ? <button className={`${styles.tag} ${styles.badge} ${style}`} aria-pressed={point.custom} disabled={disabled}
                   aria-label={`Custom pin #${index + 1}`} onClick={onCustom}
@@ -75,9 +111,23 @@ function CustomPinButton({track, disabled}: {track: NewTrack; disabled: boolean}
   );
 }
 
+/** The list can scroll under a stationary pointer. Hit-test again on scroll and on release. */
+function pinAt(list: HTMLDivElement, y: number) {
+  const rows = list.children;
+  for (let i = 0; i < rows.length - 1; i++) {
+    if (y < rows[i].getBoundingClientRect().bottom) return i;
+  }
+  return rows.length - 1;
+}
+
 /** The pin fields: up to five rows fit and a new point shows at the end. */
 function Stops({track, disabled}: {track: NewTrack; disabled: boolean}) {
   const {points} = track;
+  const [held, pick] = useState<number | null>(null);
+  const [over, setOver] = useState(-1);
+  const dragY = useRef<number | null>(null);
+  const from = held === null || disabled ? -1 : points.findIndex(p => p.id === held);
+  const order = points.length > 1 ? {from, over, pick, move: track.reorderPoint} : undefined;
   const circuit = track.mode === "circuit";
   const last = Math.max(1, points.length - 1);
   const box = useRef<HTMLDivElement>(null);
@@ -89,17 +139,35 @@ function Stops({track, disabled}: {track: NewTrack; disabled: boolean}) {
     shown.current = points.length;
   }, [points.length, returning]);
 
+  const aim = (e: DragEvent<HTMLDivElement>) => {
+    if (from < 0) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    dragY.current = e.clientY;
+    setOver(pinAt(e.currentTarget, e.clientY));
+  };
+  const leave = () => { dragY.current = null; setOver(-1); };
+  const end = () => { leave(); pick(null); };
+
   return (
     <>
       <div className={`label-row ${styles.pinHeading}`}>
         <span>{circuit ? "Circuit" : "Route"}</span>
         <CustomPinButton track={track} disabled={disabled} />
       </div>
-      <div className={styles.stops} ref={box}>
+      <div className={styles.stops} ref={box} data-reordering={from >= 0 || undefined}
+           onDragEnter={aim} onDragOver={aim} onDragLeave={leave} onDragEnd={end}
+           onScroll={e => { if (dragY.current !== null) setOver(pinAt(e.currentTarget, dragY.current)); }}
+           onDrop={e => {
+             if (from < 0 || held === null) return;
+             e.preventDefault();
+             track.reorderPoint(held, pinAt(e.currentTarget, e.clientY));
+             end();
+           }}>
         {points.map((p, i) => (
           <StopRow key={p.id} index={i} last={last} point={p} circuit={circuit} onPick={place => track.movePlace(p.id, place)}
                    onCustom={i > 0 ? () => track.toggleCustom(p.id) : undefined} disabled={disabled}
-                   onRemove={() => track.removePoint(p.id)} />
+                   order={order} onRemove={() => track.removePoint(p.id)} />
         ))}
         {points.length < 2 && <StopRow key={`new-${points.length}`} index={points.length} last={last} point={null}
                                       circuit={circuit} onPick={track.addPlace} label={circuit ? "Next pin" : undefined} />}

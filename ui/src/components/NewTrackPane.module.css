@@ -26,10 +26,27 @@
 
 /* Leave a pixel beyond the first and last rows for Chrome's rounded scroll offsets. */
 .stops { --stop-height: 38px; --stop-gap: 6px; flex-shrink: 1; overflow-y: auto; display: flex;
-         flex-direction: column; gap: var(--stop-gap); padding-block: 1px;
+         flex-direction: column; padding-block: 1px;
          min-height: calc(2 * var(--stop-height) + var(--stop-gap) + 2px);
          max-height: calc(5 * var(--stop-height) + 4 * var(--stop-gap) + 2px); }
 .stop { flex: none; display: flex; gap: 6px; }
+/* The gaps are part of the drop targets, including the line showing the new position. */
+.stops .stop { position: relative; }
+.stops[data-reordering] .stop { pointer-events: none; } /* keep one drop target as the rows scroll */
+.stops .stop:not(:first-child) { padding-top: calc(var(--stop-gap) / 2); }
+.stops .stop:not(:last-child) { padding-bottom: calc(var(--stop-gap) / 2); }
+.stop[data-dragging] { opacity: .5; }
+.stop[data-drop]::after { content: ""; position: absolute; inset-inline: 0; height: 2px; border-radius: 2px;
+                          background: var(--accent); pointer-events: none; }
+.stop[data-drop=before]::after { top: -1px; }
+.stop[data-drop=after]::after { bottom: -1px; }
+.grip { flex: none; width: 22px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px;
+        background: transparent; color: var(--muted); cursor: grab; }
+.grip::before { content: ""; width: 12px; height: 18px;
+                background: radial-gradient(circle, currentColor 1.4px, transparent 1.6px) 0 0 / 6px 6px; }
+.grip:not(:disabled):is(:hover, :focus-visible) { background: var(--accent-soft); color: var(--accent); outline: none; }
+.grip:active { cursor: grabbing; }
+.grip:disabled { opacity: .5; cursor: default; }
 .stop input { flex: 1; min-width: 0; height: var(--stop-height); }
 .stop .tag { flex: none; align-self: center; width: 22px; height: 22px; border-radius: 50%; display: grid;
              place-items: center; font-size: 11px; font-weight: 700; background: var(--line); color: var(--muted); }

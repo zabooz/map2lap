@@ -17,6 +17,11 @@ export interface Point {
   custom: boolean;              // either endpoint can select custom routing for a connection
 }
 
+/** Only pins after the start can be custom. Pure. */
+function normalStart(point: Point, index: number) {
+  return index === 0 && point.custom ? {...point, custom: false} : point;
+}
+
 export type Selection =
   | {kind: "msg"; text: string; bad?: boolean; ok: false}
   | {kind: "route"; km: number; ok: boolean; openCircuit?: boolean}
@@ -246,7 +251,18 @@ export function useNewTrack(onTouch: () => void, onShowNew: () => void, onMove: 
 
   const removePoint = (id: number) => {
     touch();
-    setPoints(ps => ps.filter(q => q.id !== id).map((p, i) => i === 0 && p.custom ? {...p, custom: false} : p));
+    setPoints(ps => ps.filter(q => q.id !== id).map(normalStart));
+  };
+
+  const reorderPoint = (id: number, to: number) => {
+    const from = points.findIndex(p => p.id === id);
+    if (from < 0 || from === to || to < 0 || to >= points.length) return;
+    touch();
+    setPoints(ps => {
+      const next = ps.slice();
+      next.splice(to, 0, ...next.splice(from, 1));
+      return next.map(normalStart);
+    });
   };
 
   const toggleCustom = (id: number) => {
@@ -367,7 +383,7 @@ export function useNewTrack(onTouch: () => void, onShowNew: () => void, onMove: 
           nextCustom, setNextCustom, toggleCustom, legacy,
           closing, circuitClosed: lap !== null, canCloseCircuit: openReady && !closing && !lap, closeCircuit,
           code: makes ? code : "", setMode, setTitle, setWidth, addPoint, addPlace, movePlace, dragPoint, removePoint,
-          clear, showBox, pasteCode, buildBody};
+          reorderPoint, clear, showBox, pasteCode, buildBody};
 }
 
 export type NewTrack = ReturnType<typeof useNewTrack>;

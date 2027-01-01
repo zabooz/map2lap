@@ -164,6 +164,116 @@ test("after two pins, map clicks add stops without an extra search field", async
   await expect(page.getByLabel("Finish", {exact: true})).not.toHaveValue("");
 });
 
+test("waypoint handles reorder the route, custom pins, track code and build together", async ({page}) => {
+  await page.goto("/");
+  const grips = button(page, /^Reorder waypoint /);
+  await page.getByLabel("Track name").fill("River road");
+  await clickMap(page, .2, .3);
+  await expect(grips).toHaveCount(0);
+  await button(page, "Custom pin").click();
+  await clickMap(page, .43, .6);
+  await clickMap(page, .6, .35);
+  const [original] = await Promise.all([
+    page.waitForRequest(r => r.url().endsWith("/api/route") && r.postDataJSON().points.length === 4),
+    clickMap(page, .77, .55),
+  ]);
+  const [a, b, c, d] = original.postDataJSON().points;
+  const code = page.getByRole("textbox", {name: "Track code"});
+  await expect(code).toHaveValue(/^M2L8-/);
+  const before = await code.inputValue();
+  await expect(grips).toHaveCount(4);
+  const custom = await page.getByLabel("Stop 1", {exact: true}).inputValue();
+  const finish = page.getByLabel("Finish", {exact: true});
+  const [request] = await Promise.all([page.waitForRequest("**/api/route"), grips.nth(1).dragTo(finish)]);
+  const reordered = {points: [a, c, d, b], custom_pins: [4]};
+  expect(request.postDataJSON()).toEqual(reordered);
+  await expect(finish).toHaveValue(custom);
+  await expect(button(page, "Custom pin #4")).toHaveAttribute("aria-pressed", "true");
+  await expect(pins(page).filter({has: page.getByTestId("custom-pin")})).toHaveText("F");
+  await expect(code).not.toHaveValue(before);
+  await expect(code).toHaveValue(/^M2L8-/);
+  const decoded = await page.request.post("/api/code", {data: {code: await code.inputValue()}});
+  expect(await decoded.json()).toMatchObject({title: "River road", custom_pins: [4],
+    points: reordered.points.map(p => p.map((v: number) => Number(v.toFixed(6))))});
+  const [build] = await Promise.all([page.waitForRequest("**/api/build"), button(page, "Build track").click()]);
+  expect(build.postDataJSON()).toMatchObject(reordered);
+});
+
+test("waypoint handles reopen a circuit only on a move and keep its new start ordinary", async ({page}) => {
+  await page.goto("/");
+  await button(page, "Circuit").click();
+  await clickMap(page, .3, .3);
+  await clickMap(page, .62, .33);
+  await button(page, "Custom pin").click();
+  await clickMap(page, .46, .65);
+  const close = button(page, "Close circuit");
+  await expect(close).toBeEnabled();
+  const [closed] = await Promise.all([page.waitForRequest("**/api/route"), close.click()]);
+  const [a, b, c] = closed.postDataJSON().points;
+  const build = button(page, "Build track");
+  await expect(build).toBeEnabled();
+  const grip = button(page, "Reorder waypoint 3");
+  await expect(grip).toBeVisible();
+  await grip.dragTo(page.getByLabel("Track name"));
+  await expect(build).toBeEnabled();
+  await grip.dragTo(page.getByLabel("Pin 3", {exact: true}));
+  await expect(build).toBeEnabled();
+  const start = page.getByLabel("Start", {exact: true});
+  const [draft] = await Promise.all([page.waitForRequest("**/api/route"), grip.dragTo(start)]);
+  expect(draft.postDataJSON()).toEqual({points: [c, a, b], circuit_draft: true});
+  await expect(build).toBeDisabled();
+  await expect(pins(page).getByTestId("custom-pin")).toHaveCount(0);
+  const [moved] = await Promise.all([page.waitForRequest("**/api/route"), button(page, "Reorder waypoint 1").dragTo(grip)]);
+  expect(moved.postDataJSON()).toEqual({points: [a, b, c], circuit_draft: true});
+  const [lap] = await Promise.all([page.waitForRequest("**/api/route"), close.click()]);
+  expect(lap.postDataJSON()).toEqual({kind: "circuit", points: [a, b, c]});
+  await expect(build).toBeEnabled();
+});
+
+test("waypoint handles drop on the pin under a stationary mouse after the list scrolls", async ({page}) => {
+  await page.goto("/");
+  for (let i = 0; i < 7; i++) await clickMap(page, .2 + .08 * i, .4);
+  await button(page, "Custom pin").click();
+  await clickMap(page, .8, .5);
+  const first = button(page, "Reorder waypoint 1");
+  const end = button(page, "Reorder waypoint 8");
+  await expect(end).toBeInViewport();
+  await expect(first).not.toBeInViewport();
+  await expect(button(page, "Custom pin #8")).toHaveAttribute("aria-pressed", "true");
+  const from = await centre(end);
+  const top = await button(page, "Reorder waypoint 4").boundingBox();
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 80, top!.y + 4, {steps: 12});
+  await expect(first).toBeInViewport({ratio: 1});
+  await page.mouse.up();
+  await expect(page.getByTestId("custom-pin")).toHaveCount(0, {timeout: 3000});
+  await expect(pins(page)).toHaveCount(8);
+});
+
+test("waypoint handles follow the selected pin through a scrolling list with the arrow keys", async ({page}) => {
+  await page.goto("/");
+  const points = Array.from({length: 7}, (_, i) => [48.5 + .01 * i, 11 + .005 * i]);
+  const make = {title: "Long route", points, width: 100, custom_pins: [7]};
+  const {code} = await (await page.request.post("/api/code", {data: {make}})).json();
+  const field = page.getByRole("textbox", {name: "Track code"});
+  await field.fill(code);
+  await field.press("Enter");
+  await expect(button(page, "Build track")).toBeEnabled();
+  const grip = (n: number) => button(page, `Reorder waypoint ${n}`);
+  await expect(grip(7)).toBeVisible();
+  await grip(7).focus();
+  let previous = 7;
+  for (const n of [6, 5, 4, 3, 2, 3]) {
+    const [request] = await Promise.all([page.waitForRequest("**/api/route"),
+      page.keyboard.press(n < previous ? "ArrowUp" : "ArrowDown")]);
+    expect(request.postDataJSON().custom_pins).toEqual([n]);
+    await expect(grip(n)).toBeFocused();
+    await expect(grip(n)).toBeInViewport({ratio: .98});
+    previous = n;
+  }
+});
+
 test("Clear all resets the route and re-enables automatic naming", async ({page}) => {
   await page.goto("/");
   const name = page.getByLabel("Track name");
@@ -328,6 +438,8 @@ test("Custom pin explains its two connections on hover and keyboard focus withou
   await expect(custom).toHaveAttribute("aria-pressed", "false");
   await page.getByTestId("track-name").hover();
   await page.getByRole("textbox", {name: "Start", exact: true}).focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(button(page, "Reorder waypoint 1")).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await expect(custom).toBeFocused();
   await expect(tip).toBeVisible();

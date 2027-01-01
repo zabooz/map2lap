@@ -38,8 +38,9 @@ Steam. Before the first track:
 
 These features describe the current source tree. For a downloaded build, see its [release notes](https://github.com/zabooz/map2lap/releases).
 
-- **Route, Circuit and Area.** Set a start and finish for a Route. For a Circuit, place pins in driving order and click
-  **Close circuit** to route back to the start. Both build a corridor along the roads. An Area builds the rectangle you draw.
+- **Route, Circuit and Area.** Set a start and finish for a Route. For a Circuit, click **Close circuit** to route back to the start.
+  To reorder pins in either list, drag the dotted handles or focus a handle and press ↑ or ↓. After changing a Circuit,
+  click **Close circuit** again. Both modes build a corridor along the roads. An Area builds the rectangle you draw.
 - **Music tracks.** Try the included song **Jupiter** or import an MP3, OGG, WAV or FLAC. Choose **Route** for a point-to-point drive
   or **Circuit** for a closed lap. The melody steers a Route and musical accents place a Circuit’s apexes.
   Choose **Flat** under **Elevation profile** to keep the same Route bends with gentle rises and dips.
