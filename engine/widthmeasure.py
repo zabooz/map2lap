@@ -128,8 +128,8 @@ def _estimate(rows, expected):
     return {"width": float(width), "confidence": round(float(confidence), 3)}
 
 
-def measure(rgb, expected, groups):
-    """Photo rows (black for missing data), current widths and group sizes to proposals. Pure."""
+def _window(rgb, expected, groups):
+    """Train on all supplied photo rows, measuring each stretch separately. Pure."""
     valid = rgb.any(axis=-1)
     probability = _classify(rgb, valid, expected)
     if probability is None:
@@ -143,4 +143,37 @@ def measure(rgb, expected, groups):
         rows = _painted(readings[start:end], rgb[start:end], current)
         result.append(_estimate(rows, current))
         start = end
+    return result
+
+
+def measure(rgb, expected, groups):
+    """Propose widths from photo rows (black for missing data), current widths and group sizes. Pure."""
+    result = _window(rgb, expected, groups)
+    if len(groups) <= 2 or all(result):
+        return result
+
+    # Shadows and changes of surface can obscure the contrast over a long run.
+    # Recheck gaps on a pair of stretches and on the target alone. An odd final
+    # stretch needs its preceding neighbour for a genuinely different window.
+    starts = np.cumsum([0, *groups])
+    complete = rgb.any(axis=-1).all(axis=1)
+    for i in range(0, len(groups), 2):
+        if all(result[i:i+2]):
+            continue
+        first = min(i, len(groups)-2)
+        lo, mid, hi = starts[first:first+3]
+        if not (complete[lo:mid].any() and complete[mid:hi].any()):
+            continue
+        pair = _window(rgb[lo:hi], expected[lo:hi], groups[first:first+2])
+        for j in range(i, first+2):
+            check = pair[j-first]
+            if result[j] or not check:
+                continue
+            start, end = starts[j:j+2]
+            local, = _window(rgb[start:end], expected[start:end], [groups[j]])
+            # One sample of movement at each edge is normal. A larger change
+            # can include a shoulder. Even agreement shares pixels, so ask for review.
+            if local and abs(local["width"] - check["width"]) <= 2*STEP:
+                local["confidence"] = min(.6, local["confidence"], check["confidence"])
+                result[j] = local
     return result

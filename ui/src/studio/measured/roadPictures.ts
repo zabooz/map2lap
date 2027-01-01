@@ -1,7 +1,8 @@
 import type {FastDesign} from "../fastDesign";
 import {getResource,packResource,unpackResource} from "../files/resources";
 import {decodePictures,initialCover} from "../ground/pictures";
-import type {TerrainOptions} from "../landscape";
+import {generatedTerrain,type TerrainOptions} from "../landscape";
+import type {SideWorks} from "./sideWorks";
 import type {Kit,Paint,Part} from "../model";
 import {streetSheet} from "../pictures";
 import type {RoadLook} from "../roadLook";
@@ -42,10 +43,12 @@ async function decode(blob:Blob,kit:Kit) {
   // open a blueprint with or without the large sheets while retaining its palette.
   const name=(key?:string)=>key?.replace(/^survey_picture_/,"street_blocks_");
   let details:Part[]=[];
+  let works:SideWorks|undefined;
   if (info.version===2) {
     const road=await decodePictures(parts.at(-1)!);
     if (road.tiles.length) throw damaged();
     details=road.details;
+    works=road.works;
     for (const [key,image] of Object.entries(road.sheets)) {
       if (key.startsWith("survey_picture_") && required.has(key)) sheets[name(key)!]=streetSheet(image);
       else if (key.startsWith("survey_detail_")) sheets[key]=image;
@@ -55,7 +58,7 @@ async function decode(blob:Blob,kit:Kit) {
   const originals=[...required];
   const compact=originals.every(k=>!!sheets[name(k)!]) ? info.paints.map(p=>({...p,texture:name(p.texture),normalMap:name(p.normalMap)})) : undefined;
   const paints=()=>originals.every(k=>Object.hasOwn(kit.sheets,k)) ? info.paints : compact;
-  return {paints,sheets,details};
+  return {paints,sheets,details,works};
 }
 
 type Drawing=Awaited<ReturnType<typeof decode>>;
@@ -68,7 +71,7 @@ export async function attachRoad(kit:Kit,id?:string,design?:FastDesign,_look?:Ro
   const old=attached.get(kit);
   if (old?.id===id) return;
   // Replacing the main road's asphalt leaves paint on the side streets.
-  const drawing=id && !design && await decode(await read(id),kit);
+  const drawing=id && !generatedTerrain(design) && await decode(await read(id),kit);
   if (old) for (const key of Object.keys(old.drawing.sheets)) delete kit.sheets[key];
   if (!id || !drawing) { attached.delete(kit); return; }
   Object.assign(kit.sheets,drawing.sheets);
@@ -87,3 +90,6 @@ export function sideStreets(kit:Kit,previous:Part[]|undefined,settings:TerrainOp
   if (!initialCover(settings,designed)) return;
   return previous?.length ? previous : attached.get(kit)?.drawing.details;
 }
+
+/** Bridges and tunnels fill cuts in measured terrain even under a different paint or design. Pure. */
+export const secondaryWorks=(kit:Kit)=>attached.get(kit)?.drawing.works;

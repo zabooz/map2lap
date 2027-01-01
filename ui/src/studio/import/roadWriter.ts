@@ -85,5 +85,5 @@ export function roadWriter(position:(p:GroundPoint)=>Place|undefined,palette?:Pa
     }
     return data;
   }
-  return {append,finish};
+  return {append,finish,get faceCount(){return grip.length;}};
 }

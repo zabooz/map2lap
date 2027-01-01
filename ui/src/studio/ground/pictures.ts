@@ -7,6 +7,7 @@ import {normals} from "../terrainSkin";
 import type {Footprint} from "../footprint";
 import {withinLand} from "./trim";
 import {sideDetails} from "./verge";
+import {validSpan,type SideWorks} from "../measured/sideWorks";
 
 /** Each marking follows the ground under its vertices, keeping its original paint offset. Pure. */
 export function pavementDetails(parts:Part[],change?:HeightChange,limit?:Footprint,original?:Float32Array) {
@@ -39,42 +40,52 @@ export interface GroundPictures {
   sheets:Kit["sheets"];
   /** Destination, source and length in bytes for each compressed strip hidden beneath a road. */
   patches:Record<number,Uint32Array>;
+  /** Mixed 4×4 path edges. Offsets after the end of the source DDS refer to this small bank. */
+  blocks?:Record<number,Uint8Array>;
   details:Part[];
+  works?:SideWorks;
 }
 interface Table {
-  format:"ground";version:1;
+  format:"ground";version:1|2;
   tiles:GroundPictures["tiles"];
   sheets:string[];
-  patches:number[];
+  patches:(number|[material:number,stripBytes:number])[];
   details:{vertices:number;material:Paint}[];
+  works?:{first:number;spans:SideWorks["spans"]};
 }
 
 /** Keep the original compressed images and a sparse list of replacements under the road.
  * The road itself still samples the originals after a move. */
-export function packPictures({tiles,sheets,patches,details}:GroundPictures):Blob {
-  const info:Table={format:"ground",version:1,tiles,sheets:Object.keys(sheets).sort(),patches:Object.keys(patches).map(Number),
-    details:details.map(({position,material})=>({vertices:position.length/3,material}))};
+export function packPictures({tiles,sheets,patches,blocks,details,works}:GroundPictures):Blob {
+  const keys=Object.keys(patches).map(Number);
+  const parts=works ? details.concat(works.floors) : details;
+  const info:Table={format:"ground",version:blocks || works ? 2 : 1,tiles,sheets:Object.keys(sheets).sort(),
+    patches:keys.map(id=>blocks || works ? [id,patches[id].byteLength] : id),
+    works:works && {first:details.length,spans:works.spans},
+    details:parts.map(({position,material})=>({vertices:position.length/3,material}))};
   return packResource(info,[...info.sheets.map(name=>sheets[name]),
-    ...info.patches.map(id=>new Blob([patches[id] as Uint32Array<ArrayBuffer>])),
-    ...details.map(({position,normal,uv,indices})=>new Blob([position,normal,uv,indices] as BlobPart[]))]);
+    ...keys.map(id=>new Blob([patches[id],blocks?.[id] ?? new Uint8Array()] as BlobPart[])),
+    ...parts.map(({position,normal,uv,indices})=>new Blob([position,normal,uv,indices] as BlobPart[]))]);
 }
 
 const damaged=()=>new Error("This Blueprint has damaged ground pictures.");
 
 /** Copy whole compressed blocks at their native mip level without recompressing neighbouring colours. */
-async function patched(image:Blob,changes:Blob) {
-  if (!image || changes.size%12) throw damaged();
-  const strips=new Uint32Array(await changes.arrayBuffer());
+async function patched(image:Blob,changes:Blob,stripBytes=changes.size) {
+  if (!image || !Number.isSafeInteger(stripBytes) || stripBytes<0 || stripBytes>changes.size || stripBytes%12) throw damaged();
+  const buffer=await changes.arrayBuffer(),strips=new Uint32Array(buffer,0,stripBytes/4);
+  const blocks=stripBytes<buffer.byteLength ? new Uint8Array(buffer,stripBytes) : undefined;
   for (let k=0;k<strips.length;k+=3) {
     const to=strips[k],from=strips[k+1],n=strips[k+2];
-    if (to+n>image.size || from+n>image.size || !n || n>16) throw damaged();
+    const limit=from<image.size ? image.size : image.size+(blocks?.length ?? 0);
+    if (to+n>image.size || from+n>limit || !n || n>16) throw damaged();
   }
-  return patchPicture(image,strips);
+  return patchPicture(image,strips,blocks);
 }
 
 export async function decodePictures(blob:Blob) {
   const {info,parts}=await unpackResource<Table>(blob);
-  if (info?.format!=="ground" || info.version!==1 || !Array.isArray(info.tiles) || !Array.isArray(info.sheets) ||
+  if (info?.format!=="ground" || info.version!==1 && info.version!==2 || !Array.isArray(info.tiles) || !Array.isArray(info.sheets) ||
       !Array.isArray(info.patches) || !Array.isArray(info.details) ||
       parts.length!==info.sheets.length+info.patches.length+info.details.length) throw damaged();
   const sheets:Kit["sheets"]={};
@@ -84,10 +95,12 @@ export async function decodePictures(blob:Blob) {
     sheets[key]=parts[at++];
   }
   const edited=new Map<number,string>();
-  for (const value of info.patches) {
+  for (const entry of info.patches) {
+    if (info.version===2 ? !Array.isArray(entry) || entry.length!==2 : typeof entry!=="number") throw damaged();
+    const [value,stripBytes]=typeof entry==="number" ? [entry] : entry;
     if (!Number.isSafeInteger(value) || edited.has(value)) throw damaged();
     const key="survey_land_"+value;
-    sheets[key]=await patched(sheets[groundImage(value)],parts[at++]);
+    sheets[key]=await patched(sheets[groundImage(value)],parts[at++],stripBytes);
     edited.set(value,key);
   }
   const tiles=info.tiles.map((view):Photo|null=>{
@@ -107,7 +120,14 @@ export async function decodePictures(blob:Blob) {
     if (indices.some(i=>i>=n) || position.some(v=>!Number.isFinite(v))) throw damaged();
     details.push({position,normal,uv,indices,material});
   }
-  return {tiles,details,sheets};
+  let works:SideWorks|undefined;
+  if (info.works!==undefined) {
+    const {first,spans}=info.works ?? {};
+    if (info.version!==2 || !Number.isSafeInteger(first) || first<0 || first>=details.length ||
+        !Array.isArray(spans) || !spans.every(validSpan)) throw damaged();
+    works={floors:details.splice(first),spans};
+  }
+  return {tiles,details,sheets,works};
 }
 
 type Pictures=Awaited<ReturnType<typeof decodePictures>>;

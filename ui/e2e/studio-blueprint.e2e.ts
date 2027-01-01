@@ -90,7 +90,10 @@ test("an older blueprint reads its original once, keeps edits and reopens withou
   await page.getByTestId("nav-studio").click();
   const {drawing,plan}=await olderBlueprint(page);
   await page.getByTestId("studio-file").setInputFiles({name:"old.m2l.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(plan))});
-  const saved=async()=>await (await page.request.get("/api/studio/draft",{headers:{"Content-Type":"application/x-map2lap-draft"}})).json();
+  const saved=async()=>{
+    const response=await page.request.get("/api/studio/draft",{headers:{"Content-Type":"application/x-map2lap-draft"}});
+    return response.status()===204 ? {} : response.json();
+  };
   await expect(page.getByLabel("Blueprint name")).toHaveValue(drawing.name);
   await expect.poll(async()=>!!(await saved()).heightMap?.tiles.length,{timeout:3000}).toBe(true);
   expect(await saved()).toMatchObject(drawing);

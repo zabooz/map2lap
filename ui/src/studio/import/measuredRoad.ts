@@ -2,11 +2,12 @@ import type {BandRow} from "../band";
 import {clamp, distance, minus, right, unit, type Vec} from "../curves";
 import {BANK, WIDTH, type Layout} from "../layout";
 import {validate} from "../project";
-import {deckEdges,withDecks,type DeckRow} from "./deckEdges";
+import {deckEdges,deckSurface,withDecks,type DeckRow} from "./deckEdges";
 import {TILED} from "./horizon";
 import {STRIDE, type Kn5Mesh, type Kn5Point} from "./kn5Read";
 import {distances, fillGaps, routeOf, surveyLine, withRunUp} from "./line";
 import {surveyRoad} from "./surveyRoad";
+import type {BuiltWorks} from "./sideWorks";
 import {withGrid} from "./grid";
 import type {Palette} from "./roadWriter";
 import {mappedStructures, projectRoute, widthsAlong, withStructures, type MappedRoad, type Stretch} from "./roads";
@@ -18,6 +19,7 @@ export interface RoadMesh {
 }
 interface Survey extends RouteFile {
   pictures?:Palette;
+  works?:BuiltWorks;
   meshes:readonly RoadMesh[];
   materials:readonly {name:string}[];
   roads:readonly MappedRoad[];
@@ -85,8 +87,9 @@ function measure(sites:Site[],{meshes,materials}:Survey) {
   }
   for (const {source:{name,material},vertices:v,indices:t} of meshes) {
     const match=/^\d*(?:ROAD|GRAVEL)_(ground|deck|stitch(?:cut)?)_/.exec(name);
-    if (!match || match[1].startsWith("stitch") && !TILED.test(materials[material].name)) continue;
-    const deck=match[1]==="deck";
+    if (!match) continue;
+    const deck=match[1]==="deck" || deckSurface(name,materials[material]?.name);
+    if (!deck && match[1].startsWith("stitch") && !TILED.test(materials[material].name)) continue;
     for (let k=0;k<t.length;k+=3) {
       const a=t[k]*FLOATS, b=t[k+1]*FLOATS, c=t[k+2]*FLOATS;
       const x=v[a],y=v[a+2], ux=v[b]-x,uy=v[b+2]-y, vx=v[c]-x,vy=v[c+2]-y;
@@ -131,7 +134,7 @@ export function measuredRoad(input:Survey):Layout {
   const project=projectRoute(path), marked=mappedStructures(roads,project);
   const groups=new Map<DeckRow[],Set<string>>();
   const {line,deck,sections:spans,plates}=withDecks(path,distances(path),marked,
-    marked.length ? deckEdges(input.meshes,project,groups) : [],groups);
+    marked.length ? deckEdges(input,project,groups) : [],groups);
   const s=distances(line);
   const widths=fillGaps(widthsAlong(roads,line).map((w,i)=>deck.get(line[i])?.width ?? (w===null ? NaN : clamp(w,...WIDTH))),s) ?? line.map(()=>7);
   const width=widths.slice().sort((a,b)=>a-b)[widths.length>>1];

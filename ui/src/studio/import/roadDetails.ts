@@ -43,7 +43,7 @@ function interpolate(out:number[],v:Float32Array,a:number,b:number,c:number,p:Gr
 
 /** Reuse source indices and cut points within each output mesh. A split can push a nearly
  * full input mesh over the KN5 vertex limit. Keep each complete triangle in one piece. */
-function writer(mesh:SceneMesh,output:SceneMesh[]) {
+export function detailWriter(mesh:SceneMesh,output:SceneMesh[]) {
   const v=mesh.vertices;
   let vertices:number[]=[], indices:number[]=[];
   const used=new Map<number|GroundPoint,number>();
@@ -87,7 +87,7 @@ export function roadDetails(meshes:readonly SceneMesh[],mask:Footprint,surface:R
     const edge=verge.test(source.name) || source.name.startsWith("nocol_stitchcut_") &&
       (verges.has(source.material) || edgeMaterial(materials?.[source.material]?.name));
     const onRoad=taken?.get(v);
-    const out=writer(mesh,output), point=(i:number)=>({x:v[i],h:v[i+1],z:v[i+2]});
+    const out=detailWriter(mesh,output), point=(i:number)=>({x:v[i],h:v[i+1],z:v[i+2]});
     for (let k=0;k<t.length;k+=3) {
       if (onRoad?.[k/3]) continue;
       const a=t[k]*floats,b=t[k+1]*floats,c=t[k+2]*floats;

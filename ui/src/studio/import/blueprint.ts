@@ -18,6 +18,7 @@ import {roadPictures} from "./roadPictures";
 import {trackMetadata} from "./metadata";
 import {mappedRoads,projectRoute,roadSegments} from "./roads";
 import {surveyPaving,type PavingInput} from "./paving";
+import {builtWorks} from "./sideWorks";
 import {checkedEdits,type Linked} from "./reference";
 import type {SceneMesh} from "./sceneModels";
 import {collectScenery} from "./sceneObjects";
@@ -70,14 +71,14 @@ export async function toBlueprint(source:TrackSource,{name=source.name,memoryGb,
   signal?.throwIfAborted();
   preview?.(previewRoad({name,route,memoryGb}));
   signal?.throwIfAborted();
-  const layers:PavingInput[]=[];
-  const [kn,roads,metadata]=await Promise.all([readKn5(main),mappedRoads(source.files,layers),trackMetadata(source,route)]);
+  const layers:PavingInput[]=[],works=builtWorks();
+  const [kn,roads,metadata]=await Promise.all([readKn5(main),mappedRoads(source.files,layers,works),trackMetadata(source,route)]);
   const {points,materials}=kn, {meshes,release}=takeMeshes(kn);
   const {line}=mappedCourse(route,points);
-  const mask=roadFootprint(roadSegments(roads,line),deckEdges(meshes,projectRoute(line)));
+  const mask=roadFootprint(roadSegments(roads,line),deckEdges({meshes,materials},projectRoute(line)));
   const taken=new WeakMap<Float32Array,Uint8Array>();
   const pictures={...roadPictures(source,kn,signal),mask,taken};
-  const road=measuredRoad({name,route,memoryGb,meshes,points,materials,roads,pictures});
+  const road=measuredRoad({name,route,memoryGb,meshes,points,materials,roads,pictures,works});
   signal?.throwIfAborted();
   // Extract the objects with their original mesh numbers, before extending the measured boundary.
   const scenery=collectScenery(source,kn,meshes,signal);
@@ -88,7 +89,7 @@ export async function toBlueprint(source:TrackSource,{name=source.name,memoryGb,
   prepare?.({heightMap,surface:terrainGuide(surface)});
   // collectPictures takes all projections and detail geometry before its first
   // await. Only the object reader still needs the indexed source meshes.
-  const projected=collectPictures(source,kn,meshes,pages,mask,surface,taken,signal);
+  const projected=collectPictures(source,kn,meshes,pages,mask,surface,taken,works,paint,signal);
   const [scene,ground,paving]=await Promise.all([scenery.finally(release),projected,paint]);
   if (paving) heightMap.paving=paving;
   const {photos,skin}=await pictures.packs(road,ground);

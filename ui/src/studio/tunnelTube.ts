@@ -133,8 +133,10 @@ export function tunnelCovers(lines: Tube[]) {
   });
 }
 
+interface TunnelFit {ends:[boolean,boolean]; walls:[number,number][]}
+
 /** Lining, portals and lamps of every tunnel. The road and its shoulders are the floor. Pure. */
-export function tunnelShells({guide, verges, tunnel, clear, open}: Pick<TerrainSites, "guide" | "verges" | "tunnel" | "clear" | "open">): Shell[] {
+export function tunnelShells({guide, verges, tunnel, clear, open}: Pick<TerrainSites, "guide" | "verges" | "tunnel" | "clear" | "open">, fit?: TunnelFit): Shell[] {
   if (!tunnel || !verges) return [];
   const lining = facets(), portals = facets(), lamps = facets({name: "Tunnel lamp", colour: [1, .96, .86, 1], emissive: [1.7, 1.6, 1.35]});
   const lights: number[][] = [];
@@ -147,20 +149,26 @@ export function tunnelShells({guide, verges, tunnel, clear, open}: Pick<TerrainS
     });
     const width = Math.hypot(b[0]-a[0], b[2]-a[2]) || 1;
     const at = (out: number, up: number, ahead = 0) => a.map((v, d) => v+(b[d]-v)*out/width+(d === 1 ? up : forward[d]*ahead)) as P;
-    return {at, width};
+    return {at, width, row};
   };
   for (const run of bridgeRuns(tunnel, guide.length)) {
     const [from, to] = run, start = guide[from].s, end = guide[to].s, on = carriesOn(tunnel, run, guide.length, open);
     const free = clear[from], roof = free+ROOF;
     // The last row belongs to the stretch before it.
-    const station = (s: number) => frame(Math.min(s, end-1e-3));
+    const station = (s: number) => frame(fit ? s : Math.min(s, end-1e-3));
     const inside = (s: number) => {
       const {at, width: w} = station(s), h = Math.min(HAUNCH, w/4);
       return [at(0, -.15), at(0, free-HAUNCH), at(h, free), at(w-h, free), at(w, free-HAUNCH), at(w, -.15)];
     };
     const outside = (s: number) => {
-      const {at, width: w} = station(s);
-      return [at(-WALL, -FOOT), at(-WALL, roof), at(w+WALL, roof), at(w+WALL, -FOOT), at(-WALL, -FOOT)];
+      const {at, width: w, row} = station(s);
+      const i = s === end ? to : row;
+      const side = (k: 0 | 1) => fit ? Math.max(WALL, fit.walls[i][k]-verges.rows[2*i+k].outer) : WALL;
+      // The generator cuts the land for a quarter metre of overlap between
+      // adjoining tiles (roadmesh.TUNNEL_OVERLAP). Only the concrete reaches over.
+      const ahead = fit && s === start && !fit.ends[0] ? -.25 : fit && s === end && !fit.ends[1] ? .25 : 0;
+      const l = -side(0), r = w+side(1);
+      return [at(l, -FOOT, ahead), at(l, roof, ahead), at(r, roof, ahead), at(r, -FOOT, ahead), at(l, -FOOT, ahead)];
     };
     for (let i = from+1; i <= to; i++) {
       const s0 = guide[i-1].s, s1 = guide[i].s, a = inside(s0), b = inside(s1), c = outside(s0), d = outside(s1);
@@ -168,7 +176,7 @@ export function tunnelShells({guide, verges, tunnel, clear, open}: Pick<TerrainS
       for (let k = 1; k < c.length; k++) lining.quad(c[k], d[k], d[k-1], c[k-1], s0);
     }
     for (const [s, way, joined] of [[start, 1, on.first], [end, -1, on.last]] as const) {
-      if (joined) continue;
+      if (joined || fit && !fit.ends[way>0 ? 0 : 1]) continue;
       const {at, width: w} = station(s), h = Math.min(HAUNCH, w/4), [t0, t1] = way > 0 ? [-FRAME.front, FRAME.back] : [-FRAME.back, FRAME.front];
       const box = (x0: number, x1: number, y0: number, y1: number) => {
         const ring = (y: number): [P, P, P, P] => [at(x0, y, t1), at(x1, y, t1), at(x1, y, t0), at(x0, y, t0)];

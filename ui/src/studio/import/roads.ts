@@ -6,6 +6,7 @@ import type {Knot,Layout,Structure} from "../layout";
 import {STUB,WIDTH} from "../layout";
 import type {TrackFile} from "./files";
 import {gatherPaving,type PavingInput} from "./paving";
+import {readWorks,type BuiltWorks} from "./sideWorks";
 
 /** Bridges closer together than this, in metres, are one, and a shorter one than SHORT_M is a culvert under the road. */
 const JOINED_M=3, SHORT_M=3;
@@ -24,8 +25,26 @@ const CLASS_WIDTH=new Map(Object.entries({
   unclassified:5.5,service:4,track:3.5,unknown:5,raceway:12,
 }));
 
+// scenery.ground.PATHS. Only the painted layer can confirm a paved path. The default
+// width (e.g. two people abreast for a footway) limits the part it may keep under a road.
+const PATH_WIDTH=new Map(Object.entries({cycleway:2.5,footway:1.8,path:1.5,bridleway:2,pedestrian:5}));
+const SOFT=new Set(["gravel","fine_gravel","compacted","pebblestone","wbm","laterite","unpaved","ground","dirt","earth","mud",
+  "grass","grass_paver","sand","soil","rock","rocky","bedrock","clay","shells","woodchips"]);
+
+/** Match on-ground path widths in the editor facts. Pure. Explicit level ranges
+ * split a way more precisely than the single bridge or tunnel tag of an older tile. */
+function pathWidth(tags:Record<string,string>,ranges:boolean) {
+  const fallback=PATH_WIDTH.get(tags.class);
+  if (!fallback || tags.subtype && tags.subtype!=="road" || ["construction","proposed"].includes(tags.highway)) return;
+  if (!ranges && [tags.bridge,tags.tunnel].some(v=>v && v!=="no")) return;
+  const surface=String(tags.osm_surface || tags.surface || "").toLowerCase().split(/[;:]/,1)[0].trim();
+  if (SOFT.has(surface) || !surface && (tags.class==="path" || tags.class==="bridleway")) return;
+  const width=Number(String(tags.width).replace(/\s*m\s*$/i,""));
+  return width>=.5 && width<=20 ? width : fallback; // PATH_WIDTH_M excludes area widths and typos.
+}
+
 /** The roads with a built width that the tiles of an installed track were made from. */
-export async function mappedRoads(files:Map<string,TrackFile>,paving?:PavingInput[]) {
+export async function mappedRoads(files:Map<string,TrackFile>,paving?:PavingInput[],works?:BuiltWorks) {
   const roads=new Map<string,MappedRoad>();
   const tiles=[...files].filter(([path])=>/^data\/map2lap_editor\/.*\.zip$/.test(path));
   // Leave two of the local HTTP connections for the KN5 and the first view. Process results in file order.
@@ -36,10 +55,17 @@ export async function mappedRoads(files:Map<string,TrackFile>,paving?:PavingInpu
       const tile=unzipSync(new Uint8Array(bytes),{filter:f=>f.name==="tile.json"})["tile.json"];
       const part=JSON.parse(new TextDecoder().decode(tile));
       const key=Array.isArray(part.tile) && part.tile.length===2 && part.tile.every(Number.isInteger) ? part.tile.join("_") : null;
-      if (paving && key && Array.isArray(part.layers)) paving.push(gatherPaving(part,new Uint8Array(bytes)));
+      if (works && key) readWorks(works,key,part.build);
+      const paint=paving && key && Array.isArray(part.layers) ? gatherPaving(part,new Uint8Array(bytes)) : undefined;
+      const paths:MappedRoad[]=[];
       const seen=new Set<string>();
       for (const f of part.features) {
         if (f.layer!=="roads" || seen.has(f.id)) continue;
+        const path=paint?.walks.length && !f.spec && f.tags && pathWidth(f.tags,!!f.level_ranges?.length);
+        if (path) {
+          paths.push({line:f.geometry[0].map(([x,y]:number[])=>({x,y})),width:path,levels:f.level_ranges ?? []});
+          continue;
+        }
         const structure=f.level_ranges?.length && f.tags?.subtype==="road" && CLASS_WIDTH.get(f.tags.class);
         const width=f.spec?.width ?? (structure ? Number(f.tags.width) || structure : undefined);
         if (!Number.isFinite(width) || width<=0) continue;
@@ -52,6 +78,11 @@ export async function mappedRoads(files:Map<string,TrackFile>,paving?:PavingInpu
           // A multipart feature can use one ID for unrelated lines. Only identical samples identify the same stretch.
           (road.widths ??= {})[key]=width;
         }
+      }
+      if (paint) {
+        // An empty route makes every path independent. Split at the same bridge and tunnel limits.
+        if (paths.length) paint.paths=roadSegments(paths,[]);
+        paving!.push(paint);
       }
     }
   }
@@ -175,6 +206,7 @@ export function widthsAlong(roads:readonly MappedRoad[],line:Vec[]):(number|null
 
 /** From where to where along the opened road, and what it runs on there. */
 export type Stretch=[from:number,to:number,kind:Structure];
+export type MappedStretch=[...Stretch,owners:Set<string>];
 
 /** Project both ends of each mapped level even where the route runs against its recorded direction. Pure. */
 export function mappedStructures(roads:readonly MappedRoad[],project:ReturnType<typeof projectRoute>) {
@@ -186,8 +218,8 @@ export function mappedStructures(roads:readonly MappedRoad[],project:ReturnType<
 
 /** Sample no further apart than a metre so a very short bridge cannot fall between two sites. Pure. */
 function spansOn(roads:readonly MappedRoad[],project:(x:number,y:number,ux:number,uy:number)=>number|undefined) {
-  const out:Stretch[]=[];
-  for (const {line,levels} of roads) {
+  const out:MappedStretch[]=[];
+  for (const {id,line,levels} of roads) {
     if (!levels.length) continue;
     const lengths=line.slice(1).map((p,i)=>Math.hypot(p.x-line[i].x,p.y-line[i].y)), whole=lengths.reduce((a,b)=>a+b,0) || 1;
     let before=0;
@@ -203,19 +235,24 @@ function spansOn(roads:readonly MappedRoad[],project:(x:number,y:number,ux:numbe
           if (at===undefined) continue;
           const last=out.at(-1), kind=level==="tunnel" ? "tunnel" : "bridge";
           if (last && last[2]===kind && at>=last[0]-2 && at<=last[1]+2) { last[0]=Math.min(last[0],at); last[1]=Math.max(last[1],at); }
-          else out.push([at,at,kind]);
+          else out.push([at,at,kind,new Set()]);
+          if (id) out.at(-1)![3].add(id);
         }
       }
     });
   }
   // Two mapped roads can carry one bridge, and a short piece of land between two of them is no road of its own.
-  return out.sort((a,b)=>a[0]-b[0]).reduce<Stretch[]>((all,[from,to,kind])=>{
+  return out.sort((a,b)=>a[0]-b[0]).reduce<MappedStretch[]>((all,[from,to,kind,owners])=>{
     const last=all.at(-1);
     if (last && from<=last[1]+JOINED_M) {
-      if (last[2]===kind) { last[1]=Math.max(last[1],to); return all; }
+      if (last[2]===kind) {
+        last[1]=Math.max(last[1],to);
+        for (const id of owners) last[3].add(id);
+        return all;
+      }
       from=last[1];
     }
-    if (to-from>=SHORT_M) all.push([from,to,kind]);
+    if (to-from>=SHORT_M) all.push([from,to,kind,owners]);
     return all;
   },[]);
 }

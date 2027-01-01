@@ -54,6 +54,46 @@ test("survey uses real paint, removes only the moving road and keeps the crossin
   }
 });
 
+test("a mapped walkway keeps only its painted, on-ground pixels under a moved street",async()=>{
+  const size=256,layers=[
+    {material:"road_asphalt",road_class:"service",mask:"paths.png"},
+    {material:"road_asphalt",road_class:"main",mask:"road.png"},
+  ];
+  const features=[
+    {id:"walk",layer:"roads",tags:{class:"footway",subtype:"road",width:"2"},geometry:[[[44,0],[44,256]]],
+      spec:null,level_ranges:[[.25,.5,"bridge"],[.75,1,"tunnel"]]},
+    {id:"bike",layer:"roads",tags:{class:"cycleway",subtype:"road"},geometry:[[[30,150],[50,150]]],spec:null},
+    {id:"unpaved",layer:"roads",tags:{class:"footway",subtype:"road",osm_surface:"gravel"},geometry:[[[40,0],[40,256]]],spec:null},
+  ];
+  const source=zipSync({"tile.json":strToU8(JSON.stringify({features,layers,size,tile:[0,-1]})),
+    "paths.png":png(size,(x,y)=>x>=43 && x<45 && y<170 || y===149 || y===150),
+    "road.png":png(size,x=>x>=34 && x<46)});
+  const inputs:PavingInput[]=[];
+  const roads=await mappedRoads(new Map([["data/map2lap_editor/tile.zip",new Blob([source.buffer as ArrayBuffer])]]),inputs);
+  expect(roads).toHaveLength(0);
+  const mask=roadFootprint([{a:{x:40,y:0},b:{x:40,y:256},half:6,main:true,level:undefined,id:"main"}]);
+  const ground=pavingAt(await surveyPaving(inputs,mask));
+  expect([42,43,44,45].map(x=>ground(x+.5,17))).toEqual([0,1,1,0]);
+  expect([90,141,180,210].map(z=>ground(44,z))).toEqual([0,1,0,0]);
+  expect([40,41,43].map(x=>ground(x,150))).toEqual([1,1,1]);
+  expect(ground(40,22)).toBe(0);
+});
+
+test("a service street's own layer cannot widen an interrupted path or ground a crossing on a deck",async()=>{
+  const size=256,layers=["walk","street"].map(mask=>({material:"road_asphalt",road_class:"service",mask}));
+  const features=[{width:"4 m"},{bridge:"yes"},{tunnel:"yes"},{osm_surface:"gravel:compacted"},{highway:"proposed"}]
+    .map((tags,i)=>({id:String(i),layer:"roads",tags:{class:"footway",subtype:"road",...tags},
+      geometry:[[[34+i*3,0],[34+i*3,256]]],spec:null}));
+  const source=zipSync({"tile.json":strToU8(JSON.stringify({features,layers,size,tile:[0,-1]})),
+    walk:png(size,(x,y)=>x>=32 && x<48 && y<50),street:png(size,x=>x>=31 && x<49)});
+  const inputs:PavingInput[]=[];
+  await mappedRoads(new Map([["data/map2lap_editor/tile.zip",new Blob([source.buffer as ArrayBuffer])]]),inputs);
+  const mask=roadFootprint([{a:{x:40,y:0},b:{x:40,y:256},half:9,main:true,level:undefined,id:"service"}]);
+  const at=pavingAt(await surveyPaving(inputs,mask));
+  expect([32,33,34,35,36,37,40,43,46].map(x=>at(x+.5,20))).toEqual([1,1,1,1,0,0,0,0,0]);
+  expect(at(34,80)).toBe(0);
+});
+
 test("the fast image subtraction agrees with the point query on bends, crossings and both ends of a road",()=>{
   const mask=roadFootprint([
     {a:{x:-2,y:5},b:{x:12,y:5},half:2.4,main:true,level:undefined,id:"west"},

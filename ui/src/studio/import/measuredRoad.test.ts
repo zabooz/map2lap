@@ -11,6 +11,7 @@ import {roadSegments,type MappedRoad} from "./roads";
 import {readRoad} from "../measured/road";
 import {roadFootprint} from "./footprint";
 import {roadPoint} from "../measured/roadFrame";
+import {builtWorks,readWorks} from "./sideWorks";
 import type {Band} from "../band";
 
 /** A measured strip and the same two triangles on each half as a deck in a KN5. */
@@ -161,6 +162,52 @@ test("the selected slab owns a bridge while a mapped tunnel cut in the ground ke
   const plan=measuredRoad({...base,meshes,roads:[road(8,[[.2,.4,"bridge"],[.6,.8,"tunnel"]])]});
   expect(facets(plan,1).points.every(p=>p.h===19)).toBe(true);
   expect(facets(plan,3).points.every(p=>p.h===7)).toBe(true);
+});
+
+test("a stitch touching both decks leaves the opposite carriageway out of the editable road",()=>{
+  const works=builtWorks(),own=strip(20,80,()=>10,4,"1ROAD_deck_asphalt_0_0",1);
+  const other=strip(20,80,()=>9,4,"1ROAD_deck_asphalt_0_0_1",1);
+  for (let k=2;k<other.vertices.length;k+=STRIDE/4) other.vertices[k]+=7;
+  const joint=strip(19,20,()=>10,4,"1ROAD_stitchcut_30",1);
+  joint.vertices.set([20,9,3],0);
+  joint.indices=Uint16Array.of(0,4,5);
+  readWorks(works,"0_0",{editor:{chunks:[
+    {fid:"north",deck:true,n:[[20,0,10],[80,0,10]]},{fid:"south",deck:true,n:[[20,-7,9],[80,-7,9]]}]},
+    source_ownership:{[own.source.name]:[["north",4]],[other.source.name]:[["south",4]]}});
+  const plan=measuredRoad({...base,works,meshes:[strip(0,100,()=>10,4),own,other,joint],
+    roads:[{...road(8,[[.2,.8,"bridge"]]),id:"north"}]});
+  expect(facets(plan,1).points.every(p=>p.h===10)).toBe(true);
+  expect(works.cuts.get(other.vertices)).toBeUndefined();
+  expect(works.cuts.get(own.vertices)?.size).toBe(4);
+});
+
+test("a stitch touching one rounded bridge corner stays on the neighbouring road",()=>{
+  const works=builtWorks(),slabs=[20,50].map(x=>strip(x,x+30,()=>10,3,"1ROAD_deck_asphalt_0_0",1));
+  // The oblique row reconstructs a rim a fraction of a float past z=3.
+  for (const slab of slabs) for (let i=0;i<slab.vertices.length;i+=STRIDE/4) slab.vertices[i]+=slab.vertices[i+2]/12;
+  const patch=strip(0,1,()=>10,3,"1ROAD_stitchcut_30",1);
+  for (const [j,[x,z]] of [[50.25,3],[49.25,3.25],[50.5,5]].entries()) {
+    patch.vertices.set([x,10,z,0,1,0,0,j],j*STRIDE/4);
+  }
+  patch.indices=Uint16Array.of(0,1,2);
+  const plan=measuredRoad({...base,works,meshes:[strip(0,100,()=>10,3),...slabs,patch],
+    roads:[road(6,[[.2,.8,"bridge"]])]});
+  expect(facets(plan,1).indices.length).toBe(24);
+  expect(works.cuts.get(patch.vertices)).toBeUndefined();
+});
+
+test("a bridge ending in an asphalt stitch keeps its approach and never imports the riverbed",()=>{
+  const meshes=[strip(0,100,()=>3,7,"1GRASS_ground_0_0"),
+    strip(0,20,()=>14),strip(80,100,()=>13),
+    strip(20,68,()=>14,5,"1ROAD_deck_asphalt_0_0",1),
+    strip(68,70,x=>14-(x-68)/4,5,"1ROAD_stitchcut_31",1),
+    strip(70,80,x=>13.5-(x-70)/20,5,"1ROAD_stitch_32",1),
+    strip(50,55,()=>6,4,"1ROAD_stitch_33")];
+  const plan=measuredRoad({...base,meshes,roads:[road(8,[[.2,.8,"bridge"]])]});
+  const {points,grip}=facets(plan,1);
+  expect(new Set(grip)).toEqual(new Set([1]));
+  expect(Math.min(...points.map(p=>p.h))).toBeCloseTo(13,5);
+  expect(surface(plan).parts[1].rows.map(r=>[r.x,r.h])).toEqual([[20,14],[68,14],[70,13.5],[80,13]]);
 });
 
 test("a blueprint keeps exact centre heights and banking after the measurements are gone",()=>{

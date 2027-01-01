@@ -6,14 +6,18 @@ import {profile} from "../profile";
 import {ribbon,type Row} from "../road";
 import {faceEdges,splitFace,type Face} from "../surfaceClip";
 import {link,type Edge,type GroundPoint} from "../terrainField";
-import {cornerKey,type Slab} from "./deckEdges";
+import {cornerKey,deckSurface,faceOwner,type Slab} from "./deckEdges";
 import {GROUND,OUTER_GROUND,TILED} from "./horizon";
 import {STRIDE} from "./kn5Read";
 import {edgeMaterial} from "../ground/verge";
 import type {RoadMesh} from "./measuredRoad";
+import type {BuiltWorks} from "./sideWorks";
 import {roadWriter,type Palette,type Place,type TextureFace} from "./roadWriter";
 
-interface Source {meshes:readonly RoadMesh[];materials:readonly {name:string}[];pictures?:Palette}
+/** For each deck face claimed by the editable road, only the part still outside it.
+ * A single mesh may also contain the opposite carriageway or a tunnel underneath. */
+export type DeckCuts=WeakMap<Float32Array,Map<number,Face[]>>;
+interface Source {meshes:readonly RoadMesh[];materials:readonly {name:string}[];pictures?:Palette;works?:BuiltWorks}
 // The edge dirt is the outer shoulder. Studio supplies the road edge itself.
 const DETAIL=/^nocol_(?:road_(?:paint|asphalt|cobble|concrete|dirt|rail|arrows)|stitchcut|stitch_paint)_/;
 const FLOATS=STRIDE/4;
@@ -119,7 +123,7 @@ function piece(rows:Row[],plate?:Slab,pictures?:Palette) {
     marks.set(face[0],a); marks.set(face[1],b); marks.set(face[2],c);
     return details.append(face,0,false,art);
   }
-  function add(face:Face,contact:number,art?:TextureFace,detail=false) {
+  function add(face:Face,contact:number,art?:TextureFace,detail=false):Face[]|undefined {
     if (plate && !detail && !plate.corners.has(cornerKey(face[0].x,face[0].h,face[0].z))) return;
     if (plate && detail) {
       // A street can run under the bridge. Only its own paint lies on the upper
@@ -129,14 +133,16 @@ function piece(rows:Row[],plate?:Slab,pictures?:Palette) {
         position(a) ?? position(b) ?? position(c);
       if (at && Math.abs(at.offset)>.3) return;
     }
-    const writer=detail ? details : pavement;
+    const writer=detail ? details : pavement,deck=plate && !detail;
     // A matched deck supplies its own transverse edges. Keep each complete facet
     // intact, even when the float32 crown and either edge round in opposite directions.
-    if (plate && !detail && writer.append(face,contact,false,art)) return;
+    if (deck && writer.append(face,contact,false,art)) return [];
+    const before=deck ? writer.faceCount : 0;
     const boundary=edges(face),cut=splitFace(face,boundary,true);
     const [p,q,r]=face,plane=(q.x-p.x)*(r.z-p.z)!==(q.z-p.z)*(r.x-p.x);
     for (const triangle of cut?.inside ?? [face]) {
-      if (writer.append(triangle,contact,!!cut && plane,art) || !boundary.length) continue;
+      if (writer.append(triangle,contact,!!cut && plane,art)) continue;
+      if (!boundary.length) continue;
       for (const i of near) {
         const a=rows[i],b=rows[i+1];
         for (const cell of [[a.left,b.left,b,a],[a,b,b.right,a.right]]) {
@@ -144,6 +150,9 @@ function piece(rows:Row[],plate?:Slab,pictures?:Palette) {
         }
       }
     }
+    // A neighbouring face may touch only a rounded corner. The writer accepts
+    // a collapsed clip without adding a triangle. In that case the neighbour keeps it.
+    if (deck && writer.faceCount>before) return cut?.outside ?? [];
   }
   function finish() {
     const data=pavement.finish();
@@ -179,7 +188,8 @@ function index(parts:Piece[]) {
 
 /** Separate the driving layer once. A mapped tunnel cut in the ground can have no
  * slab at all, and an unrelated road can run underneath a real bridge. Pure. */
-export function surveyRoad(plan:Layout,{meshes,materials,pictures}:Source,slabs:Slab[]) {
+export function surveyRoad(plan:Layout,{meshes,materials,pictures,works}:Source,slabs:Slab[]) {
+  const cuts=works?.cuts;
   const road=trace(plan),surface=ribbon(plan,road,profile(plan,road));
   const parts=surface.parts.map(({rows})=>{
     const at=(rows[0].s+rows.at(-1)!.s)/2;
@@ -192,10 +202,11 @@ export function surveyRoad(plan:Layout,{meshes,materials,pictures}:Source,slabs:
       DETAIL.test(name) && !edgeMaterial(materials[material]?.name);
     const marking=detail && (/(?:_paint|_arrows)_/.test(name) || materials[material]?.name==="paint");
     const match=marking && !name.includes("_arrows_") && pictures?.mask && pictures.taken;
-    const deck=/^\d*ROAD_deck_/.test(name) && !name.includes("_deck_junction_"),ground=GROUND.exec(name);
+    const deck=deckSurface(name,materials[material]?.name),ground=GROUND.exec(name);
     if (!detail && !deck && (!ground || name.startsWith(OUTER_GROUND) || ground[2]!=="ground" && !TILED.test(materials[material].name))) continue;
     const on=detail ? grids : [grids[deck ? 1 : 0]],contact=deck || ground?.[1]==="ROAD" ? 1 : ground?.[1]==="GRAVEL" ? 2 : 0;
     if (!on.some(grid=>grid.size)) continue;
+    const owner=faceOwner(works?.tiles.get(name)?.owners);
     const point=(k:number)=>({x:v[k],h:v[k+1],z:v[k+2]});
     for (let k=0;k<t.length;k+=3) {
       const a=t[k]*FLOATS,b=t[k+1]*FLOATS,c=t[k+2]*FLOATS;
@@ -225,7 +236,18 @@ export function surveyRoad(plan:Layout,{meshes,materials,pictures}:Source,slabs:
         active.length=0;
         continue;
       }
-      for (const part of active) { part.add(face,contact,art,detail); part.near.length=0; }
+      // An asphalt stitch can join two carriageways into a single connected mesh.
+      // Their original road IDs still tell which triangles should move with an edit.
+      const id=deck && owner(k/3);
+      for (const part of active) {
+        const other=id && part.plate?.owners && !part.plate.owners.has(id);
+        const rest=other ? undefined : part.add(face,contact,art,detail);
+        if (rest && cuts) {
+          if (!cuts.has(v)) cuts.set(v,new Map());
+          cuts.get(v)!.set(k/3,rest);
+        }
+        part.near.length=0;
+      }
       active.length=0;
     }
   }

@@ -47,6 +47,21 @@ test("the road and the editable land share their source image without sharing th
   expect(Object.keys(kit.sheets)).toEqual([]);
 });
 
+test("the land reopens with mixed footway blocks and the road keeps the complete original",async()=>{
+  const kit:Kit={models:{},sheets:{}};
+  const data={tiles:[view],sheets:{[groundImage(4)]:photo},patches:{4:Uint32Array.of(8,24,8,16,photo.size,8)},details:[]};
+  const blob=packPictures({...data,blocks:{4:new Uint8Array(8).fill(91)}});
+  await attachPictures(kit,id,async()=>blob);
+  const land=kit.sheets[pictureSet(kit,id)!.tiles[0]!.texture];
+  const expected=new Uint8Array(await photo.arrayBuffer());
+  expected.copyWithin(8,24,32);
+  expected.fill(91,16,24);
+  expect(new Uint8Array(await pictureBytes(land))).toEqual(expected);
+  expect(await pictureBytes(kit.sheets[groundImage(4)])).toEqual(await photo.arrayBuffer());
+  const broken=packPictures({...data,blocks:{4:new Uint8Array(7)}});
+  await expect(attachPictures(kit,"2".repeat(64),async()=>broken)).rejects.toThrow("ground");
+});
+
 test("unaffected land reuses its exact original image, including mipmaps",async()=>{
   const blob=packPictures({tiles:[view,view],sheets:{[groundImage(4)]:photo},patches:{},details:[]});
   const kit:Kit={models:{},sheets:{}};

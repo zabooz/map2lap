@@ -42,7 +42,9 @@ export async function overview(image:Blob) {
   if (head+offsets[mips]!==length) return;
   const strips=source.strips;
   if (strips) for (let k=0;k<strips.length;k+=3) {
-    const lo=Math.min(strips[k],strips[k+1]),hi=Math.max(strips[k],strips[k+1])+strips[k+2];
+    // A block stored alongside the strip list has no source mip to load.
+    const to=strips[k],from=source.blocks && strips[k+1]>=length ? to : strips[k+1];
+    const lo=Math.min(to,from),hi=Math.max(to,from)+strips[k+2];
     for (const start of offsets) if (lo<head+start && hi>head+start) return;
   }
   const detail={source,width,head,offsets};

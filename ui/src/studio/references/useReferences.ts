@@ -62,7 +62,7 @@ function useDetection({plan,saved,active,road,selection,change}:Context,reveal:(
       if (!readings.pieces.some(p=>p.reading)) {
         setSurvey(null);
         toasts.post({id,tone:"warning",title:"No readable road edges",message:readings.credits.length ?
-          "The road could not be separated from its surroundings. The widths are unchanged." :
+          "The aerial photos did not show both edges consistently. Try a shorter section or set the width manually." :
           "No regional aerial photos were available here. Check coverage and your connection.",duration:BRIEF_TOAST_MS});
       } else {
         setSurvey({base:plan,section,readings});

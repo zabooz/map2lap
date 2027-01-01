@@ -23,7 +23,8 @@ import {groundParts} from "./terrain";
 import {paintedLand,paintedRunoffs,reached} from "../ground/pieces";
 import {coverPhotos,pavementDetails,photoParts} from "../ground/pictures";
 import {asphaltTile,pavedLand} from "../ground/paving";
-import {sideStreets} from "../measured/roadPictures";
+import {secondaryWorks,sideStreets} from "../measured/roadPictures";
+import {sideShells} from "../measured/sideWorks";
 import {landSkin} from "../terrainPalette";
 import {mostLanes} from "../lanes";
 import {roadTile} from "../roadLook";
@@ -178,6 +179,7 @@ export function trackScene(plan:Layout,kit:Kit,memoryGb:number,format:Format="ac
   const paintable=scans ? [{...meshes[1],parts:scans,paintable:true},...visible] : visible;
   const rims=format==="ac" ? paintedRunoffs(paintable,plan.ground,sites.bounds,kit.paints ?? {}) : undefined;
   if (scans) meshes[1].parts.push(...rims?.meshes[0].parts ?? scans);
+  meshes.push(...sideShells(secondaryWorks(kit),sites,land));
   const details=sideStreets(kit,photos?.details,settings,!!design);
   if (details?.length) {
     const parts=pavementDetails(details,change,sites.limit,initialRoad(kit));

@@ -59,7 +59,7 @@ export type BridgeSites = Pick<TerrainSites, "guide" | "verges" | "bridge" | "op
 
 /** Slab, abutments and piers under every bridge. The road and its shoulders are the top of the slab. `positions` holds the shaped
  * ground, or nothing where a deck floats in space and has no piers. Pure. */
-export function bridgeShells(sites: BridgeSites, land?: {positions: Float32Array; distances: Float32Array}): Shell[] {
+export function bridgeShells(sites: BridgeSites, land?: {positions: Float32Array; distances: Float32Array}, endsAt?: [boolean,boolean]): Shell[] {
   const {guide, verges, bridge, open} = sites;
   if (!bridge || !verges) return [];
   const slab = facets(), ends = facets(), piers = facets();
@@ -78,7 +78,8 @@ export function bridgeShells(sites: BridgeSites, land?: {positions: Float32Array
       prev = next;
     }
     for (const [i, way] of [[from, 1], [to, -1]] as const) {
-      // Where a lap crosses the timing line the slab continues.
+      // The slab continues across a tile seam or the timing line of a lap.
+      if (endsAt && !endsAt[way>0 ? 0 : 1]) continue;
       if (!open && (i === 0 && bridge[guide.length-2] || i === guide.length-1 && bridge[0])) continue;
       const s = section(i);
       if (way > 0) { slab.quad(s[0], s[1], s[4], s[5]); slab.quad(s[1], s[2], s[3], s[4]); }

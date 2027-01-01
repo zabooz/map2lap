@@ -38,7 +38,8 @@ import {pavedLand,type GroundPaving} from "./ground/paving";
 import {pavingAtlas} from "./ground/pavingMask";
 import {pavingUpload,type PavingUpload} from "./ground/pavingUpload";
 import type {GroundScan} from "./ground/library";
-import {attachRoad,sideStreets} from "./measured/roadPictures";
+import {attachRoad,secondaryWorks,sideStreets} from "./measured/roadPictures";
+import {sideShells} from "./measured/sideWorks";
 import type {Resources} from "./files/resources";
 import type {Pickable,Shape} from "../editor/scene/studioPicker";
 import type {Objects} from "./objects/objects";
@@ -338,6 +339,7 @@ async function generate({ticket,net,surface,settings,memoryGb,design,sculpt,pavi
   // Geometry-dependent switches have already been applied by terrainSites. Keep all other
   // layers ready for local visibility changes, including those hidden in a reopened layout.
   const placed=placedDesign(sites!,design);
+  if (verges) verges.push(...sideShells(secondaryWorks(kit),sites!,mesh));
   if (details?.length && verges) {
     const parts=pavementDetails(details,change,sites!.limit,initialRoad(kit));
     if (parts.length) verges.push({name:"Pavement detail",parts,collision:false,paintable:true});

@@ -129,9 +129,12 @@ the route's local WGS84 frame.
 `ReferenceDock.tsx` shows the Street View marker locally. **Small window** and the Maps link open a
 [Maps URL](https://developers.google.com/maps/documentation/urls/get-started) for the chosen location and heading.
 **In Studio** uses the [Maps Embed API](https://developers.google.com/maps/documentation/embed/embedding-map)
-with the author's own key. Once the author starts the panorama, the frame loads directly from Google and follows the
-marker when it stops moving. Closing the panorama clears the key from the component. It stays out of Studio's draft,
-storage and exports. The detector never reads panoramas.
+with the author's own [key restricted to Maps Embed](https://developers.google.com/maps/api-security-best-practices#websites-with-the-maps-embed-api).
+Only opening the panorama sends the key, location and heading to Google. The frame follows the marker when it stops moving.
+By default, closing the panorama discards the key. **Remember key in this browser** saves it on submission in
+`localStorage` under `map2lap.mapsEmbedKey`, scoped to the browser profile and origin, including the port.
+Other pages at the same origin can read it. **Forget key** removes that copy and closes panoramas using it in other
+windows at the same origin. The key stays out of the local server, drafts and exports. The detector never reads panoramas.
 
 `references/aerial.ts` chooses one overview for the fitted drawing. A small plan fits in up to 80 full-resolution
 tiles. Larger plans add a finer strip along the route, including the 15 m to either side used by the detector.
@@ -144,7 +147,10 @@ requests accept a tile key or a short run of crossings. Both share the raw image
 catalogue. Gaps in coverage can leave a view blank or a stretch without readings. Width detection uses the photos
 alone. `engine/widthmeasure.py` learns the colour and texture of this road from samples near the centre line and
 well outside it, fitting a fresh logistic regression for each window. Paired edge markings can separate a paved
-shoulder from a lane. The model and the samples used to fit it are discarded after the request.
+shoulder from a lane. If contrast changes along the road, a stretch without a reading gets a second
+look with its neighbour and on its own. Both estimates must agree within 50 cm (one 25 cm sample per
+edge). They share the same pixels, so the extra proposals always require review. Existing readings
+keep their widths and scores. The model and samples are discarded after the request.
 
 In Layout the two plan handles resize a section like **Lane width**. **Detect road width** works on measured
 surface roads of at least 9 m, skipping gaps, bridges, tunnels and authored lane transitions. The selection limits
@@ -600,8 +606,10 @@ scale on screen lives in `heightMap.ts`. Survey storage lives in `measured/map.t
   edit reveals the same saved triangles. A moved bridge clears ground reaching its new slab.
 - The coarse bed in the preview sits below all measured road facets, including dips between the two kerbs.
   Only the driving surface and the surrounding terrain supply tyre contact to the export.
-- Optional `heightMap.paving` holds the visible outlines of paved side streets. `import/paving.ts` combines
-  asphalt, cobble and concrete masks at half opacity and removes only the moving road. Each occupied 256 m
+- Optional `heightMap.paving` holds the visible outlines of paved side streets and paths. `import/paving.ts`
+  removes the moving road from the asphalt, cobble and concrete masks before adding path paint. Within the
+  old road footprint a path needs both paint and a mapped path at ground level. This preserves a crossing
+  without extending it onto gravel or down from a footbridge. Each occupied 256 m
   tile uses the same compression and checksum as the survey. Four Int32 values give the version (1), west X,
   north Z and pixel width. Each row then gives a Uint16 edge count and pairs of Uint16 columns [start, end).
   An empty list means no paving. Without this field, older drawings use the limits of the tyre surfaces.
@@ -1014,8 +1022,11 @@ untouched. An unresolved draft is kept for recovery when a new one takes its pla
 ### Road and measurements
 
 - `import/roads.ts` reads the built carriageway widths and levels from the map tiles. `import/measuredRoad.ts`
-  follows the route on the original driving triangles. `deckEdges.ts` includes the actual extent of bridge
-  plates at their ends. The road retains surveyed defects too. The importer does no grade correction.
+  follows the route on the original driving triangles. `deckEdges.ts` follows a plate through stitched
+  asphalt at the abutments and uses the tile's triangle ownership to distinguish overlapping decks.
+  Where one mapped span contains two separate bores, the intervening road stays in the open.
+  A shared asphalt seam never transfers the opposite carriageway to the editable road.
+  The road retains surveyed defects too. The importer does no grade correction.
 - Each band holds rows of position, height, width and cross slope. Spans end at bridges, tunnels and
   at most a kilometre from the previous cut. Bridges and tunnels use Studio structures. A piece in
   `band.surface` locates each original triangle by fractional row, share across the road and offset from the
@@ -1058,10 +1069,27 @@ all work independently of the installed source.
   this edge misses the mapped road, the next sample follows the same texture coordinate into the lane.
   At a junction the direction across the strip distinguishes two intersecting kerbs.
   Earlier packs can identify residual gravel by the original road edges stored in `scenery`.
-  `ground` holds optional original terrain sheets with their UV projections.
+- `import/surveyRoad.ts` records the deck faces used by the editable road, including the remainder of
+  each split face. A clip touching only a corner leaves the neighbouring triangle intact.
+  `import/sideWorks.ts` skips collapsed rows with coincident vertices, which can otherwise create a
+  second bridge across an empty span. It keeps the remaining pavement in `road`, with its original grip,
+  height, UVs and markings. A bore underneath the route has its own faces even at identical map coordinates.
+  Tile plans identify the spans, shared bores, abutments and portals. Without a plan only the pavement is known.
+  `measured/sideWorks.ts` builds Studio structures at those rims in preview and export. The outside of a
+  tunnel reaches the original cut even where the generator trimmed its asphalt beside another carriageway.
+  Tile seams have no portal or abutment. These structures belong to the measured landscape.
+- The `ground` pack holds optional original terrain sheets with their UV projections.
   `import/groundPictures.ts` records replacements for the compressed image blocks under the editable road.
-  Each replacement takes the colour of the neighbouring verge. The unmodified sheet remains available to
-  the road. A download without the terrain sheets retains the blocks needed for the road.
+  At each mip level a block touching the old road can sample a whole block beyond the tyre margin.
+  The source must clear other roads and painted paths. Where a path crosses a block the importer filters
+  the path mask across block boundaries and sends only the mixed blocks to the local `/api/studio/verge`
+  encoder. Each block keeps its DDS format. The unmodified sheet remains available to the road.
+  A download without the terrain sheets retains the blocks needed for the road.
+  In a version 2 ground pack each patch entry is `[material, stripBytes]`. The patch starts with that many
+  bytes of Uint32 triples (destination, source, length). A source beyond the original sheet addresses
+  the compressed edge blocks appended to the triples, starting at the sheet's byte length. Preview and
+  export use these saved bytes without the encoder. Version 1 entries contain only a material ID and
+  store triples alone. A fresh import regenerates the edges of an older drawing.
 - The preview and both exports use the same heights. `scenery.ts` uses each triangle's physical surface
   to reserve paved ground for traffic when a design plans buildings, plants, lamps and guard panels.
   The terrain brush and manual placement can still sample the whole surface.

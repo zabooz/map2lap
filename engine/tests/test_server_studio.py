@@ -17,6 +17,19 @@ class StudioServerTest(unittest.TestCase):
         self.handler._own_page = lambda *_: True
         self.handler.rfile = Mock()
 
+    def test_import_only_accepts_small_local_batches_of_verge_blocks(self):
+        import io
+        self.handler.path = "/api/studio/verge"
+        for n, status in [(33, 200), (32, 400), (1 << 20, 413)]:
+            self.handler.headers = {"Content-Length": str(n)}
+            self.handler.rfile = io.BytesIO(b"\x01" + bytes(32))
+            result = self.handler.do_POST()
+            self.assertEqual(status, result[0])
+            if status == 200:
+                self.assertEqual(8, len(result[1]))
+        with patch.object(self.handler, "_own_page", return_value=False):
+            self.assertEqual(403, self.handler.do_POST()[0])
+
     def test_reference_requests_accept_only_small_same_origin_json(self):
         import io
         import json

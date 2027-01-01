@@ -18,7 +18,53 @@ def sections(widths, shift=0, pavement=(117, 118, 125), field=(81, 115, 64)):
     return (rgb + noise).clip(0, 255).astype(np.uint8)
 
 
+def contrast(road, verge, width, count=7, shoulder=None):
+    """Uniform photo rows with optionally paved shoulders on both sides. Pure."""
+    distance = abs(wm.OFFSETS)
+    light = np.where(distance < width/2, road, verge)
+    if shoulder is not None:
+        light[(distance >= width/2) & (distance < width/2 + 2)] = shoulder
+    return np.tile(light[None, :, None], (count, 1, 3)).astype(np.uint8)
+
+
+def measure(*pieces):
+    """Proposals for consecutive sets of rows on a nominal seven-metre road. Pure."""
+    rgb = np.concatenate(pieces)
+    return wm.measure(rgb, np.full(len(rgb), 7.), list(map(len, pieces)))
+
+
 class TestWidths(unittest.TestCase):
+    def test_recover_only_locally_confirmed_widths_across_a_change_in_contrast(self):
+        # A dark road between pale verges gives way to pale concrete beside dark verges.
+        # The full window sees both colours equally often on and off the road.
+        pieces = [contrast(100, 170, 7), contrast(100, 170, 8, 6), contrast(170, 100, 6),
+                  contrast(170, 100, 7, 6), contrast(170, 100, 6)]
+        found = measure(*pieces)
+        for item, width in zip(found, [7, 8, 6, 7, 6], strict=True):
+            self.assertIsNotNone(item)
+            self.assertEqual(item["width"], width)
+            self.assertLess(item["confidence"], .7)
+
+    def test_a_paved_shoulder_counted_only_at_one_scale_stays_unreadable(self):
+        first = contrast(100, 170, 7, shoulder=154)
+        second = contrast(110, 170, 7)
+        self.assertEqual(measure(first)[0]["width"], 7)
+        self.assertEqual(measure(first, second)[0]["width"], 11)
+        found = measure(first, second, contrast(170, 100, 6), contrast(170, 100, 7, 6))
+        self.assertIsNone(found[0])
+        self.assertEqual(found[1]["width"], 7)
+
+    def test_a_lone_or_missing_neighbour_cannot_confirm_a_local_result(self):
+        dark, light = contrast(100, 170, 7), contrast(170, 100, 6)
+        self.assertIsNone(measure(dark, dark, light)[-1])
+        self.assertEqual(measure(dark, dark, light, np.zeros_like(light))[-2:], [None, None])
+
+    def test_local_retries_keep_valid_estimates_and_their_confidence(self):
+        dark, light = contrast(100, 170, 7), contrast(170, 100, 6)
+        found = measure(*([dark]*7 + [light]))
+        self.assertEqual(found[:-1], [{"width": 7., "confidence": 1.}]*7)
+        self.assertIsNone(found[-1])
+
     def test_learns_the_colour_of_this_road_and_tracks_a_wider_bend(self):
         for pavement in ((93, 92, 95), (187, 131, 77)):
             rgb = sections([6]*8 + [9]*8 + [6]*8, pavement=pavement)

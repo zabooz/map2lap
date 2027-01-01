@@ -1,19 +1,33 @@
 import {unzipSync} from "fflate";
 import {encodePaving} from "../ground/pavingMask";
 import type {Footprint} from "./footprint";
+import type {RoadSegment} from "./roads";
 
 const TILE=256;
-export interface PavingInput {x:number; z:number; size:number; pictures:Uint8Array[]}
-interface LayerTile {tile:[number,number]; size:number; layers:{material:string;mask:string}[]}
+export interface PavingInput {x:number; z:number; size:number; pictures:Uint8Array[]; walks:Uint8Array[]; paths?:RoadSegment[]}
+interface LayerTile {tile:[number,number]; size:number; layers:{material:string;mask:string;road_class?:string}[]}
 const paved=new Set(["road_asphalt","road_cobble","road_concrete"]);
 const invalid=()=>new Error("Invalid road paint image");
 
 /** Retain only the compressed paint masks, alongside the road features from the same ZIP. Pure. */
 export function gatherPaving(part:LayerTile,bytes:Uint8Array):PavingInput {
   const {size,tile:[i,j]}=part;
-  const names=new Set(part.layers.filter(l=>paved.has(l.material)).map(l=>l.mask));
-  const pictures=names.size ? Object.values(unzipSync(bytes,{filter:f=>names.has(f.name)})) : [];
-  return {x:TILE*i,z:-TILE*(j+1),size,pictures};
+  const layers=part.layers.filter(l=>paved.has(l.material));
+  const names=new Set(layers.map(l=>l.mask)),pictures:Uint8Array[]=[],walks:Uint8Array[]=[];
+  if (names.size) {
+    const raw=unzipSync(bytes,{filter:f=>names.has(f.name)});
+    // The generator paints paths below roads. If a look occurs twice, the last
+    // mask of that look belongs to the carriageways, even on a service street.
+    const first=new Set<string>();
+    for (const [i,{mask,road_class:look}] of layers.entries()) {
+      if (!raw[mask]) continue;
+      const path=look && ["service","cobble","concrete"].includes(look) &&
+        (!first.has(look) || layers.some((l,j)=>j>i && l.road_class===look));
+      (path ? walks : pictures).push(raw[mask]);
+      if (look) first.add(look);
+    }
+  }
+  return {x:TILE*i,z:-TILE*(j+1),size,pictures,walks};
 }
 
 /** PNG predictor at (left, above, upper left). Pure. */
@@ -84,18 +98,23 @@ export async function surveyPaving(inputs:readonly PavingInput[],mask:Footprint,
   const paving:string[]=[];
   let alpha=new Uint8Array(),rows=new Uint8Array();
   for (const input of inputs) {
-    const {x,z,size,pictures}=input;
-    if (!pictures.length) continue;
+    const {x,z,size,pictures,walks,paths}=input;
+    if (!pictures.length && !walks.length) continue;
     if (!Number.isInteger(size) || size<=0 || size>8192) throw invalid();
     if (alpha.length!==size*size) {
       alpha=new Uint8Array(size*size);
       rows=new Uint8Array(size*(size+1));
     } else alpha.fill(0);
-    for (const picture of pictures) {
-      signal?.throwIfAborted();
-      await addImage(picture,size,alpha,rows);
+    // Remove road paint before adding the paths. Otherwise a main-road pixel
+    // can fill a gap where a path ends or its surface changes to gravel.
+    for (const group of [pictures,walks]) {
+      if (!group.length) continue;
+      for (const picture of group) {
+        signal?.throwIfAborted();
+        await addImage(picture,size,alpha,rows);
+      }
+      mask.clearPicture(x,z,TILE,size,alpha,rows,group===walks ? paths : undefined);
     }
-    mask.clearPicture(x,z,TILE,size,alpha,rows);
     const encoded=encodePaving(x,z,size,alpha);
     if (encoded) paving.push(encoded);
   }

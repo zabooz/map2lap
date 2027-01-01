@@ -44,6 +44,38 @@ class StudioTextures(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
+    def test_verge_keeps_the_footway_across_each_block_in_its_own_format(self):
+        for code in (1, 3, 7):
+            with self.subTest(format=code):
+                def colour(rgb):
+                    image = Image.new("RGB", (4, 4), rgb)
+                    return studiotextures.dds_mipmaps(image, alpha=code == 3, bc7=code == 7)[148 if code == 7 else 128:]
+
+                path, grass = colour((128, 128, 128)), colour((0, 192, 0))
+                left = bytes([255, 255, 0, 0] * 4)
+                right = left[::-1]
+                result = studiotextures.verge(bytes([code]) + path + grass + left + path + grass + right)
+                self.assertEqual(len(result), 2 * len(path))
+                image = Image.frombytes("RGBA", (4, 8), result, "bcn", (code, "BC" + str(code)))
+                red = np.asarray(image)[:, :, 0]
+                np.testing.assert_array_equal(red > 64, np.frombuffer(left + right, np.uint8).reshape(8, 4) > 0)
+
+    def test_bad_verge_block_counts_and_formats_fail_closed(self):
+        for raw in (b"", b"\x07", bytes(49), b"\x03" + bytes(47), b"\x07" + bytes(49)):
+            with self.assertRaises(ValueError):
+                studiotextures.verge(raw)
+
+    def test_partial_verge_coverage_blends_the_fourth_channel_too(self):
+        for code in (3, 7):
+            with self.subTest(format=code):
+                def colour(value):
+                    image = Image.new("RGBA", (4, 4), (90, 90, 90, value))
+                    return studiotextures.dds_mipmaps(image, alpha=True, bc7=code == 7)[148 if code == 7 else 128:]
+
+                raw = bytes([code]) + colour(40) + colour(200) + bytes([128] * 16)
+                mixed = Image.frombytes("RGBA", (4, 4), studiotextures.verge(raw), "bcn", (code, "BC" + str(code)))
+                self.assertAlmostEqual(mixed.getpixel((0, 0))[3], 120, delta=3)
+
     def test_pictures_come_back_in_order_with_all_mips_and_their_four_channels(self):
         x = np.linspace(0, 255, 64).astype(np.uint8)
         # Weights: a share of zero in the fourth channel must not erase the others.

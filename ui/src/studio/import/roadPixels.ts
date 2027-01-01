@@ -93,7 +93,7 @@ function sampled({nodes}:Layout,paints:StreetPaint[]) {
  * exact blocks it can still show when that ground is absent. Read one tile at a time. */
 export async function splitPictures(plan:Layout,paints:StreetPaint[],ground?:GroundPictures,signal?:AbortSignal) {
   if (!ground) return {};
-  const {tiles,patches,details}=ground;
+  const {tiles,patches,blocks,details,works}=ground;
   const sheets:GroundPictures["sheets"]={},street:GroundPictures["sheets"]={};
   for (const [name,file] of Object.entries(ground.sheets)) {
     if (name.startsWith("survey_detail_")) street[name]=file;
@@ -103,7 +103,7 @@ export async function splitPictures(plan:Layout,paints:StreetPaint[],ground?:Gro
     signal?.throwIfAborted();
     if (sheets[name]) street[name]=await roadPixels(sheets[name],bounds);
   }
-  const photos=tiles.some(Boolean) ? packPictures({tiles,sheets,patches,details:[]}) : undefined;
-  const pavement=details.length || Object.keys(street).length ? packPictures({tiles:[],sheets:street,patches:{},details}) : undefined;
+  const photos=tiles.some(Boolean) ? packPictures({tiles,sheets,patches,blocks,details:[]}) : undefined;
+  const pavement=details.length || works || Object.keys(street).length ? packPictures({tiles:[],sheets:street,patches:{},details,works}) : undefined;
   return {photos,pavement};
 }

@@ -1949,16 +1949,18 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
         except (OSError, RuntimeError, MemoryError):
             return self._send(503, {"error": "Aerial photos are unavailable."})
 
-    def _studio_textures(self):
-        """The pictures of a Studio export, compressed for AC."""
+    def _studio_textures(self, verge=False):
+        """Compress a Studio export or just the mixed edge blocks of an import."""
         if not self._own_page("application/x-map2lap-textures"):
             return self._send(403, {"error": "Only the page itself can prepare a Studio track."})
         length = self.headers.get("Content-Length", "")
-        if not length.isdecimal() or len(length) > 10 or not 0 < int(length) <= studiotextures.MAX_BYTES:
+        limit = studiotextures.MAX_VERGE if verge else studiotextures.MAX_BYTES
+        if not length.isdecimal() or len(length) > 10 or not 0 < int(length) <= limit:
             self.close_connection = True
             return self._send(413, {"error": "The pictures of this track are too large."})
         try:
-            return self._send(200, studiotextures.compress(self.rfile.read(int(length))), "application/octet-stream")
+            convert = studiotextures.verge if verge else studiotextures.compress
+            return self._send(200, convert(self.rfile.read(int(length))), "application/octet-stream")
         except ValueError as error:
             return self._send(400, {"error": str(error)})
         except (BrokenProcessPool, MemoryError):
@@ -2646,6 +2648,8 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             return self._install_studio()
         if self.path == "/api/studio/textures":
             return self._studio_textures()
+        if self.path == "/api/studio/verge":
+            return self._studio_textures(verge=True)
         if self.path == "/api/studio/season":
             return self._studio_season()
         if self.path == "/api/studio/resources":

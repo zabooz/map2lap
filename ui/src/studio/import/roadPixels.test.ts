@@ -15,6 +15,22 @@ function dds(kind:"BC1"|"BC3"|"BC7") {
   return {bytes,head,block};
 }
 
+test("mixed path blocks survive both the distant overview and full photo without leaking to another mip",async()=>{
+  const {bytes,head,block}=dds("BC7");
+  const image=new Blob([bytes],{type:DDS}),first=head+(256**2+128**2+64**2)*block;
+  const pixels=new Uint8Array(2*block).fill(59);
+  pixels.fill(17,block);
+  const patches=Uint32Array.of(head,image.size,block,first,image.size+block,block);
+  const photo=patchPicture(image,patches,pixels);
+  const result=await overview(photo);
+  expect(result).toBeDefined();
+  const small=new Uint8Array(result!.bytes);
+  expect(small.slice(head,head+block)).toEqual(pixels.slice(block));
+  const full=new Uint8Array(await levelBytes(result!.source,1024));
+  expect(full.slice(head,head+block)).toEqual(pixels.slice(0,block));
+  expect(full.slice(first)).toEqual(small.slice(head));
+});
+
 for (const kind of ["BC1","BC3","BC7"] as const) test("road pixels keep wrapped UVs and the full filter footprint at every "+kind+" mip",async()=>{
   const {bytes,head,block}=dds(kind);
   const source=new Blob([bytes],{type:DDS});

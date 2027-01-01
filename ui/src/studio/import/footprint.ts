@@ -9,8 +9,8 @@ const key=(x:number,z:number,size:number)=>Math.floor(x/size)*2**21+Math.floor(z
 
 /** Intersect each pixel row with a road of constant width and its two round ends.
  * The same nearest-segment distance as picture(), once per row instead of once per pixel. */
-function stripe({a,b,half,main}:RoadSegment,left:number,top:number,pixel:number,n:number,scratch:Uint8Array) {
-  const dx=b.x-a.x,dz=b.y-a.y,len=dx*dx+dz*dz,r=half+PHOTO;
+function stripe({a,b,half,main}:RoadSegment,left:number,top:number,pixel:number,n:number,scratch:Uint8Array,margin=PHOTO) {
+  const dx=b.x-a.x,dz=b.y-a.y,len=dx*dx+dz*dz,r=half+margin;
   if (!len) return;
   const start=Math.max(0,Math.ceil((Math.min(a.y,b.y)-r-top)/pixel-.5));
   const end=Math.min(n-1,Math.floor((Math.max(a.y,b.y)+r-top)/pixel-.5));
@@ -62,7 +62,7 @@ export function roadFootprint(roads:readonly RoadSegment[],decks?:Vec[][]) {
         if (list) list.push(road); else grid.set(k,[road]);
       }
   }
-  function at(x:number,z:number,margin:number) {
+  function at(x:number,z:number,margin:number,sideMargin=margin) {
     const list=grid.get(key(x,z,size));
     if (!list) return;
     let best=Infinity,hit;
@@ -71,8 +71,8 @@ export function roadFootprint(roads:readonly RoadSegment[],decks?:Vec[][]) {
       if (!len) continue;
       const t=Math.max(0,Math.min(1,((x-a.x)*dx+(z-a.y)*dz)/len));
       const u=a.x+t*dx,v=a.y+t*dz,d=(x-u)**2+(z-v)**2;
-      if (d>(half+margin)**2) continue;
-      if (!main) return;
+      if (d>(half+(main ? margin : sideMargin))**2) continue;
+      if (!main) return null;
       if (d>=best) continue;
       best=d;
       const toward=(x-u)*dz-(z-v)*dx>=0 ? 1 : -1;
@@ -86,13 +86,15 @@ export function roadFootprint(roads:readonly RoadSegment[],decks?:Vec[][]) {
       if (grid.get(key(x,z,size))?.some(s=>s.main)) yield {x,z,size};
     }
   };
-  function clearPicture(left:number,top:number,metres:number,n:number,alpha:Uint8Array,scratch:Uint8Array) {
+  function clearPicture(left:number,top:number,metres:number,n:number,alpha:Uint8Array,scratch:Uint8Array,paths:RoadSegment[]=[]) {
     const nearby=new Set<RoadSegment>();
     for (const {x,z} of pictureAreas(left,top,metres)) for (const road of grid.get(key(x,z,size))!) nearby.add(road);
     if (!nearby.size) return;
     scratch.fill(0);
     // Side streets always retain their own part of the junction, regardless of feature order.
     for (const main of [true,false]) for (const road of nearby) if (road.main===main) stripe(road,left,top,metres/n,n,scratch);
+    // Paths have no edge decal. Keep their actual painted width below the old carriageway.
+    for (const path of paths) if (!path.level) stripe(path,left,top,metres/n,n,scratch,0);
     for (let k=0;k<alpha.length;k++) if (scratch[k]) alpha[k]=0;
   }
   // Match a verge to the closest actual edge. The round cap in the ground
@@ -117,7 +119,13 @@ export function roadFootprint(roads:readonly RoadSegment[],decks?:Vec[][]) {
     }
     return street;
   }
-  return {picture:(x:number,z:number)=>at(x,z,PHOTO),wheel:(x:number,z:number)=>at(x,z,WHEEL),owner,pictureAreas,clearPicture};
+  // A block straddling a verge can contain asphalt even when its centre misses
+  // the stripe. Never widen into a side street or beyond the indexed margin.
+  const picture=(x:number,z:number,radius=0)=>at(x,z,Math.min(WHEEL,PHOTO+radius),PHOTO) ?? undefined;
+  const wheel=(x:number,z:number)=>at(x,z,WHEEL) ?? undefined;
+  // A junction is excluded from the moving road, but is still a bad source of grass.
+  const bare=(x:number,z:number)=>at(x,z,WHEEL)===undefined;
+  return {picture,wheel,bare,bankMargin:WHEEL,owner,pictureAreas,clearPicture};
 }
 export type Footprint=ReturnType<typeof roadFootprint>;
 

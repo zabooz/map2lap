@@ -108,6 +108,20 @@ test("Street View opens a compact keyless window at the marker with no access to
   await expect(page.getByRole("slider",{name:"Reference position"})).toBeVisible();
 });
 
+const embedKey="test_studio_embed_key";
+const inside=(page:Page)=>button(page,"Show Street View in Studio");
+const keyField=(page:Page)=>page.getByLabel("Maps Embed API key",{exact:true});
+const remember=(page:Page)=>page.getByRole("checkbox",{name:"Remember key in this browser"});
+const panorama=(page:Page)=>page.locator('iframe[title="Google Street View"]');
+
+async function showWithSavedKey(page:Page) {
+  await inside(page).click();
+  await keyField(page).fill("  "+embedKey+"  ");
+  await remember(page).check();
+  await button(page,"Show panorama").click();
+  await expect(panorama(page)).toBeVisible();
+}
+
 test("only explicit opt-in embeds a panorama, follows the marker and drops the key when closed",async({page})=>{
   const views:URL[]=[];
   await page.route("https://www.google.com/maps/embed/**",r=>{
@@ -117,15 +131,15 @@ test("only explicit opt-in embeds a panorama, follows the marker and drops the k
   await open(page);
   const before=await saved(page);
   await toggle(page,"Street View").click();
-  const inside=button(page,"Show Street View in Studio");
-  await expect(inside).toBeVisible({timeout:2000});
-  await inside.click();
-  const key=page.getByLabel("Maps Embed API key",{exact:true});
+  await expect(inside(page)).toBeVisible({timeout:2000});
+  await inside(page).click();
+  const key=keyField(page);
+  await expect(remember(page)).not.toBeChecked();
   await expect(button(page,"Show panorama")).toBeDisabled();
   await key.fill("test_embed_key");
   expect(views).toHaveLength(0);
   await button(page,"Show panorama").click();
-  const frame=page.locator('iframe[title="Google Street View"]');
+  const frame=panorama(page);
   await expect(frame).toBeVisible();
   await expect.poll(()=>views.length).toBe(1);
   expect(views[0].searchParams.get("heading")).toBe("90");
@@ -137,8 +151,100 @@ test("only explicit opt-in embeds a panorama, follows the marker and drops the k
   expect(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))).not.toContain("test_embed_key");
   await button(page,"Close panorama").click();
   await expect(frame).toHaveCount(0);
-  await inside.click();
+  await inside(page).click();
   await expect(key).toHaveValue("");
+  await expect(remember(page)).not.toBeChecked();
+});
+
+test("Street View remembers a key only on submit, reuses it on demand after reload and can forget it offline",async({page})=>{
+  const views:URL[]=[],leaks:string[]=[];
+  await page.route("https://www.google.com/maps/embed/**",r=>{
+    views.push(new URL(r.request().url()));
+    return r.fulfill({contentType:"text/html",body:"Panorama fixture"});
+  });
+  page.on("request",r=>{
+    if (!r.url().startsWith("https://www.google.com/maps/embed/") &&
+        (r.url().includes(embedKey) || r.postDataBuffer()?.includes(embedKey))) leaks.push(new URL(r.url()).pathname);
+  });
+  await open(page);
+  const before=await saved(page);
+  await toggle(page,"Street View").click();
+  await inside(page).click();
+  await keyField(page).fill(embedKey);
+  await remember(page).check();
+  await button(page,"Cancel").click();
+  expect(await page.evaluate(()=>JSON.stringify(localStorage))).not.toContain(embedKey);
+  expect(views).toHaveLength(0);
+  await showWithSavedKey(page);
+  await expect.poll(()=>views.length).toBe(1);
+  expect(views[0].searchParams.get("key")).toBe(embedKey);
+  await button(page,"Close panorama").click();
+  await expect(panorama(page)).toHaveCount(0);
+  await expect(button(page,"Forget key")).toBeVisible();
+  expect(await saved(page)).toEqual(before);
+  await page.reload();
+  await page.getByTestId("nav-studio").click();
+  await toggle(page,"Street View").click();
+  await expect(button(page,"Forget key")).toBeVisible();
+  await expect(panorama(page)).toHaveCount(0);
+  await expect(page.getByRole("link",{name:"Open in Google Maps"})).not.toHaveAttribute("href",/key=/);
+  expect(views).toHaveLength(1);
+  await inside(page).click();
+  await expect.poll(()=>views.length).toBe(2);
+  expect(views[1].searchParams.get("key")).toBe(embedKey);
+  await expect(keyField(page)).toHaveCount(0);
+  await button(page,"Close panorama").click();
+  await page.context().setOffline(true);
+  await button(page,"Forget key").click();
+  await inside(page).click();
+  await expect(keyField(page)).toHaveValue("");
+  await expect(remember(page)).not.toBeChecked();
+  expect(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))).not.toContain(embedKey);
+  expect(views).toHaveLength(2);
+  expect(leaks).toEqual([]);
+});
+
+test("forgetting the Street View key closes its panoramas in both windows",async({page,context})=>{
+  await context.route("https://www.google.com/maps/embed/**",r=>r.fulfill({contentType:"text/html",body:"Panorama fixture"}));
+  await open(page);
+  await toggle(page,"Street View").click();
+  const other=await context.newPage();
+  await other.goto("/");
+  await other.getByTestId("nav-studio").click();
+  await toggle(other,"Street View").click();
+  await showWithSavedKey(page);
+  await expect(button(other,"Forget key")).toBeVisible();
+  await expect(panorama(other)).toHaveCount(0);
+  await inside(other).click();
+  await expect(panorama(other)).toBeVisible();
+  await button(page,"Forget key").click();
+  for (const tab of [page,other]) {
+    await expect(panorama(tab)).toHaveCount(0);
+    await expect(button(tab,"Forget key")).toHaveCount(0);
+    await inside(tab).click();
+    await expect(keyField(tab)).toHaveValue("");
+  }
+  await other.close();
+});
+
+test("blocked Street View storage warns and still opens the panorama for one visit",async({page})=>{
+  await page.route("https://www.google.com/maps/embed/**",r=>r.fulfill({contentType:"text/html",body:"Panorama fixture"}));
+  await page.addInitScript(value=>{
+    const set=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(name,text) {
+      if (text.includes(value)) throw new DOMException("Blocked","SecurityError");
+      set.call(this,name,text);
+    };
+  },embedKey);
+  await open(page);
+  await toggle(page,"Street View").click();
+  await showWithSavedKey(page);
+  await expect(page.getByText("Could not remember key",{exact:true})).toBeVisible();
+  await expect(button(page,"Forget key")).toHaveCount(0);
+  await button(page,"Close panorama").click();
+  await inside(page).click();
+  await expect(keyField(page)).toHaveValue("");
+  await expect(remember(page)).not.toBeChecked();
 });
 
 test("the plan loads a photo once per area and keeps it through zoom, 3D and toggling Aerial",async({page})=>{
@@ -287,12 +393,13 @@ test("unlocated tracks still get the car and manual width grips without requesti
   expect(requests).toEqual([]);
 });
 
-test("a missing photo leaves the road alone and offers no invented estimate",async({page})=>{
+test("inconclusive photos explain how to adjust the width without changing the drawing",async({page})=>{
   await sources(page,true);
   await open(page);
   const before=await saved(page);
   await detect(page).click();
   await expect(page.getByText("No readable road edges", {exact:true})).toBeVisible();
+  await expect(page.getByText(/set the width manually/i)).toBeVisible();
   await expect(button(page,"Apply")).toHaveCount(0);
   expect(await saved(page)).toEqual(before);
 });
@@ -363,6 +470,7 @@ test("a local proposal stays scoped when deselected and cannot be applied to a t
 });
 
 test("the AC export carries only applied measurements and their credits, never the photo, car or proposals",async({page})=>{
+  await page.route("https://www.google.com/maps/embed/**",r=>r.fulfill({contentType:"text/html",body:"Panorama fixture"}));
   await sources(page);
   await open(page,{...road,credits:{licenses:["Existing credit"]}});
   const archive=async()=>{
@@ -372,6 +480,7 @@ test("the AC export carries only applied measurements and their credits, never t
     const event=page.waitForEvent("download");
     await button(page,"Download ZIP").click();
     const files=unzipSync(new Uint8Array(await Bun.file(await (await event).path()).arrayBuffer()));
+    expect(Object.values(files).some(contents=>Buffer.from(contents.buffer,contents.byteOffset,contents.length).includes(embedKey))).toBe(false);
     const read=(suffix:string)=>Buffer.from(files[Object.keys(files).find(key=>key.endsWith(suffix))!]);
     return {drawing:JSON.parse(read("/data/studio.m2l.json").toString()) as Layout,
       credits:read("/ui/credits.txt").toString(),kn5:read(".kn5")};
@@ -379,6 +488,8 @@ test("the AC export carries only applied measurements and their credits, never t
   const baseline=await archive();
   await toggle(page,"Reference car").click();
   await toggle(page,"Street View").click();
+  await showWithSavedKey(page);
+  await button(page,"Close panorama").click();
   await detect(page).click();
   await expect(page.getByTestId("studio-detected-edges")).toBeVisible();
   const preview=await archive();
