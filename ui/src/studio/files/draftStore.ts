@@ -1,5 +1,5 @@
 import {toasts} from "../../components/toastStore";
-import {holdDraft} from "../../updateLock";
+import {anotherDraftPending,holdDraft} from "../../updateLock";
 import {blank,type Layout} from "../layout";
 import {checkProjectSize,decode,encode,STORAGE_KEY} from "../project";
 import {update,type Commit,type Snapshot} from "./draft";
@@ -44,7 +44,12 @@ async function restore():Promise<Draft> {
     const text=localStorage.getItem(STORAGE_KEY), pending=JSON.parse(localStorage.getItem(receipt) ?? "null") as Receipt|null;
     if (text && (failed || (!pending && !saved) || saved?.preserve && pending?.revision===revision || pending && pending.revision!==revision &&
         (pending.base===revision || pending.writing===revision))) {
-      return {plan:decode(text),origin:Kept.read(localStorage.getItem(KEPT_KEY)),revision:failed ? pending?.base ?? null : revision,
+      const plan=decode(text), origin=Kept.read(localStorage.getItem(KEPT_KEY));
+      // The writer owns this revision. Display its latest copy without trying to save it a second time.
+      // An edit here must still match that revision on disk or go through the usual conflict check.
+      if (pending && valid(pending.revision) && !saved?.preserve && await anotherDraftPending())
+        return {plan,origin,revision:pending.revision,failed};
+      return {plan,origin,revision:failed ? pending?.base ?? null : revision,
         failed:failed || saved?.failed,preserve:saved?.preserve || pending?.preserve,migrate:!saved?.preserve};
     }
   } catch { failed=!saved; }

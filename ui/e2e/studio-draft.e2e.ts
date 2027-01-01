@@ -46,6 +46,33 @@ async function updateWindow(page:Page) {
   return {other,install:button(other,"Install 99.0.0")};
 }
 
+test("opening Studio while another window is saving does not submit its recovery copy",async({page,context})=>{
+  await open(page);
+  let send!:()=>void;
+  const ready=new Promise<void>(ok=>{ send=ok; });
+  const writing=page.waitForRequest(r=>r.url().endsWith(path) && r.method()==="POST");
+  await page.route(path,async route=>{
+    await ready;
+    await route.continue();
+  },{times:1});
+  await rename(page,"In transit");
+  await writing;
+  const other=await context.newPage();
+  let copies=0;
+  other.on("request",r=>{ if (r.url().endsWith(path) && r.method()==="POST") copies++; });
+  await open(other);
+  await expect(title(other)).toHaveValue("In transit");
+  await rename(page,"Queued");
+  send();
+  await expect.poll(async()=>(await saved(page))?.plan.name).toBe("Queued");
+  await expect.poll(()=>other.evaluate(async()=>(await navigator.locks.query()).held?.some(lock=>lock.name==="map2lap-update"))).toBe(false);
+  expect(copies).toBe(0);
+  await expect(button(other,"Keep both")).toHaveCount(0);
+  await rename(other,"My changes");
+  await expect(button(other,"Keep both")).toBeVisible();
+  expect((await saved(page))?.plan.name).toBe("Queued");
+});
+
 test("an update in another window waits for the acknowledgement of the last Studio edit",async({page})=>{
   await open(page);
   const {other,install}=await updateWindow(page);

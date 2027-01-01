@@ -5,6 +5,17 @@ let pending = false;
 
 export const draftPending = () => pending;
 
+/** A second Studio window may open while the first is saving or waiting for an update to finish. */
+export async function anotherDraftPending() {
+  if (!navigator.locks) return false;
+  try {
+    const locks = await navigator.locks.query();
+    return [...locks.held ?? [], ...locks.pending ?? []].some(lock => lock.name === name && lock.mode === "shared");
+  } catch {
+    return false;
+  }
+}
+
 /** One shared lock per open draft, from the first edit through the last acknowledgement, including retries. */
 export function holdDraft() {
   pending = true;

@@ -1,2 +1,0 @@
-var l=/^(fac|shp|off)_\d+(?:_house_[a-z_]*)?_([0-2])$/,_="#d9a566",m="#fff0c0";function h(t){let n=l.exec(t);return n?`glow_${n[1]}_${n[2]}.png`:null}function g(t){return t==="lamp_glass"}var p=2;function b(t,n){let i=[],s=0,o=0,f=0,u=-1/0,a=()=>{if(s)i.push([o/s,u,f/s]);s=0,o=0,f=0,u=-1/0};for(let e=0;e+2<t.length;e+=3){let r=[t[e],t[e+1],t[e+2]];if(r[0]===r[1]&&r[1]===r[2])continue;if(s&&Math.hypot(n(r[0],0)-o/s,n(r[0],2)-f/s)>p)a();for(let c of r)o+=n(c,0),f+=n(c,2),s++,u=Math.max(u,n(c,1))}return a(),i}
-export{_ as lj,m as mj,h as nj,g as oj,b as pj};

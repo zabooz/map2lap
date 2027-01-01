@@ -1,0 +1,2 @@
+import{Nf as m,Zd as n,cc as t}from"./chunk-zwhetxfw.js";var c=4;function R(o,e,r,i=m(o,e,r)){let u=o.looks&&{looks:o.looks};if(!i)return{...n(o,e,r),...u};let d=o.pit===void 0?void 0:i.ground,{places:f}=i.grid,s=o.grid&&(!t(o)||f)?{start:i.line,finish:f?.finish?.s??(t(o)?i.line:e.length-c)}:void 0;return{...n(o,e,r,i.stations),...d!==void 0&&{pits:d},...s&&{line:s},...o.grid&&{grid:i.grid},...u,drawn:!0}}
+export{R as _a};
