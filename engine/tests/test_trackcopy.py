@@ -993,10 +993,10 @@ class SaveTest(Base):
 
     def test_a_build_and_a_deletion_wait_for_a_save(self):
         import server
-        with trackcopy._making:
+        Path(self.ac, "acs.exe").touch()
+        with trackcopy._making, mock.patch.object(server.settings, "ac_path", return_value=self.ac):
             self.assertEqual(409, server.start_build("x", "X", [(1, 2), (3, 4)], 100, None)[0])
-            with mock.patch.object(server.settings, "ac_path", return_value=self.ac):
-                self.assertEqual(409, server.delete_track("t")[0])
+            self.assertEqual(409, server.delete_track("t")[0])
         self.assertTrue(os.path.exists(self.kn5))
 
     def test_a_save_waits_for_a_build(self):
