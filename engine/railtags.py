@@ -12,13 +12,16 @@ import json
 import logging
 import os
 import re
+import tempfile
 import threading
 import time
+from contextlib import suppress
 
 import numpy as np
 
 import netfetch
 import signshards
+import staging
 
 log = logging.getLogger("earthd.railtags")
 
@@ -33,6 +36,24 @@ COLUMNS = ("railway", "gauge", "electrified", "service", "usage")
 def way_id(record):
     m = re.match(r"^w(\d+)", record or "")
     return m.group(1) if m else None
+
+
+def _cache_download(path, data):
+    """Store the downloaded manifest or shard at path. A cache failure must not discard valid tags."""
+    folder = os.path.dirname(path)
+    tmp = None
+    try:
+        os.makedirs(folder, exist_ok=True)
+        # Tile workers can fetch the same shard at once. Each must rename only its own complete copy.
+        with tempfile.NamedTemporaryFile(dir=folder, suffix=".part", delete=False) as fh:
+            tmp = fh.name
+            fh.write(data)
+        staging.replace_cached(tmp, path)
+    except OSError as e:
+        if tmp:
+            with suppress(OSError):
+                os.remove(tmp)
+        log.debug("could not cache %s: %s", path, e)
 
 
 class Shards:
@@ -77,10 +98,7 @@ class Shards:
                 body = self.fetcher.get(f"{self.base}/manifest.json", kind="demand").body
                 built = json.loads(body.decode("utf-8")).get("built")
                 if pin:
-                    os.makedirs(self.dir, exist_ok=True)
-                    with open(pin + ".part", "wb") as fh:
-                        fh.write(body)
-                    os.replace(pin + ".part", pin)
+                    _cache_download(pin, body)
             except Exception as e:      # (offline, not published yet: without it)
                 log.debug("%s manifest: %s: %s", self.name, type(e).__name__, e)
                 with self.lock:
@@ -120,10 +138,7 @@ class Shards:
                 log.debug("%s %s/%s: %s: %s", self.name, x, y, type(e).__name__, e)
                 return None
             if path:
-                os.makedirs(d, exist_ok=True)
-                with open(path + ".part", "wb") as fh:
-                    fh.write(body if body is not None else gzip.compress(b"{}"))
-                os.replace(path + ".part", path)
+                _cache_download(path, body if body is not None else gzip.compress(b"{}"))
         with self.lock:
             self.shards[(x, y)] = got
         return got

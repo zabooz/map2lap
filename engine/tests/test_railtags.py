@@ -4,8 +4,12 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 
@@ -26,6 +30,48 @@ class _Fetcher:
             if url.endswith(k):
                 return SimpleNamespace(body=v)
         raise netfetch.NotFound(url)
+
+
+class ShardCacheTest(unittest.TestCase):
+    def test_two_workers_fetching_the_same_map_data_keep_both_results(self):
+        # Independent tile workers meet on a cold cache. Hold the first rename until both downloads are complete.
+        raw = {"signs": [1]}
+        manifest = b'{"built":"week"}'
+        fetch = _Fetcher({"manifest.json": manifest, "/26/48.json.gz": gzip.compress(json.dumps(raw).encode())})
+        replace = os.replace
+
+        def together(src, dst):
+            attempts.append(src)
+            if len(attempts) <= 2:  # Skip a retry if Windows still held the destination open.
+                ready.wait(timeout=10)
+            replace(src, dst)
+
+        for name in ("manifest", "shard"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as d:
+                workers = [railtags.Shards(d, fetch, "signs") for _ in range(2)]
+                ready = threading.Barrier(2)
+                attempts = []
+                if name == "shard":
+                    self.assertEqual(workers[0].version(), "week")
+                with ThreadPoolExecutor(2) as pool, patch("os.replace", together):
+                    if name == "manifest":
+                        self.assertEqual(list(pool.map(lambda w: w.version(), workers)), ["week"] * 2)
+                    else:
+                        self.assertEqual(list(pool.map(lambda w: w.shard(26, 48), workers)), [raw] * 2)
+                self.assertEqual(len(set(attempts)), 2)
+                offline = railtags.Shards(d, _Fetcher({}), "signs")
+                self.assertEqual(offline.version(), "week")
+                if name == "shard":
+                    self.assertEqual(offline.shard(26, 48), raw)
+                self.assertFalse(list(Path(d).rglob("*.part")))
+
+    def test_cache_error_keeps_valid_downloads_and_removes_partial_files(self):
+        fetch = _Fetcher({"manifest.json": b'{"built":"x"}', "/1/2.json.gz": gzip.compress(b'{"ways":{}}')})
+        with tempfile.TemporaryDirectory() as d:
+            tags = railtags.Shards(d, fetch, "lanes")
+            with patch("os.replace", side_effect=OSError("cannot write cache")):
+                self.assertEqual(tags.shard(1, 2), {"ways": {}})
+            self.assertEqual(list(Path(d).rglob("*.part")), [])
 
 
 class RailTagsTest(unittest.TestCase):
