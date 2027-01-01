@@ -1,4 +1,5 @@
-import {useEffect, useEffectEvent, useMemo, useRef, useState} from "react";
+import {useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState} from "react";
+import {flushSync} from "react-dom";
 import {hintSteps} from "../aiHints";
 import {post} from "../../api";
 import type {TrackView} from "../scene/view";
@@ -163,9 +164,11 @@ export function useAiHintZones(name: string, view: TrackView, edits: TrackEdits,
       edits.updateAiMargin(id, {[key]:mark.anchor});
   });
   const session = useRef<ReturnType<TrackView["editAiMargins"]>>(null);
-  useEffect(() => {
+  // Install picking before the bar paints "Click A", including when the guide arrives last.
+  useLayoutEffect(() => {
     if (!enabled || !lane || !preview) return;
-    const drawing = view.editAiMargins(guide, preview, ranges, !!kind, editable, mark => addEvent(mark), setHover,
+    // The canvas can deliver both clicks before React paints. Commit A before B reads the current marks.
+    const drawing = view.editAiMargins(guide, preview, ranges, !!kind, editable, mark => flushSync(() => addEvent(mark)), setHover,
       (id,key,mark) => resizeEvent(id,key,mark));
     session.current = drawing;
     return () => { drawing?.dispose(); session.current = null; };

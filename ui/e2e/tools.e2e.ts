@@ -938,6 +938,42 @@ test("scalar zones resize, undo, and reveal the earlier value when deleted", asy
   expect(ini).not.toContain("BRAKEHINT_1"); expect(ini).not.toContain("0.84");
 });
 
+for (const [label, id] of [["Danger zone", "margin"], ["Corner speed", "corner"],
+  ["Braking", "braking"], ["Speed limit", "speed-limit"]]) {
+  test(`${label} keeps both endpoints when two clicks arrive before the next render`, async ({page, backend}) => {
+    await marginTrack(page, backend);
+    const guide = guideResponse(page);
+    await openEditor(page);
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/ai-line/margins", async route => { await pending; await route.continue(); });
+    const bar = page.locator("#edit-ai-" + id + "-set");
+    let range: string;
+    try {
+      await page.getByRole("button", {name: label, exact: true}).click();
+      const {screenRow} = await bandRows(page, (await (await guide).json()).rows);
+      const ends = [screenRow(105), screenRow(185)];
+      range = ends.map(p => Math.round(p.snapped)).join("–") + " m";
+      // Click as soon as the prompt appears, then again before the next frame.
+      await bar.evaluate((bar, ends) => {
+        const canvas = document.querySelector("#scene canvas")!;
+        const observer = new MutationObserver(() => {
+          if (!bar.textContent?.includes("Click A on the AI line")) return;
+          observer.disconnect();
+          for (const {x, y} of ends) {
+            const point = {bubbles: true, clientX: x, clientY: y, button: 0, pointerType: "mouse"};
+            canvas.dispatchEvent(new PointerEvent("pointerdown", {...point, buttons: 1}));
+            canvas.dispatchEvent(new PointerEvent("pointerup", point));
+          }
+        });
+        observer.observe(bar, {childList: true, characterData: true, subtree: true});
+      }, ends);
+    } finally { release(); }
+    await expect(bar).toContainText(range);
+    await expect(bar.getByRole("spinbutton").first()).toBeEnabled();
+  });
+}
+
 test.describe("Danger zone", () => {
   test("setting a side draws its strip and Off clears it before the margins reply", async ({page, backend}) => {
     await marginTrack(page, backend);
