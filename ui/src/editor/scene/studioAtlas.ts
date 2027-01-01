@@ -13,23 +13,35 @@ const TILE=128,COLUMNS=8,ROWS=4;
 const YAW_STEP=2*Math.PI/COLUMNS,TILT_STEP=Math.PI/2/(ROWS-1);
 export const CACHE_PIXELS=TILE/3;
 
-export function worthCaching(mesh:THREE.InstancedMesh) {
+/** Height of a cached view in units of TILE. Zero keeps the original mesh. */
+export function atlasScale(mesh:THREE.InstancedMesh) {
   // Rendering a full turn costs COLUMNS * ROWS copies. Keep simpler groups and transparent
   // objects (which need the correct depth order) on the normal instanced geometry path.
   const copies=mesh.instanceMatrix.count;
   const materials=Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-  return copies>COLUMNS*ROWS && (mesh.geometry.index?.count ?? 0)*copies>3*60000 &&
-    materials.every(m=>!m.transparent);
+  if (copies<=COLUMNS*ROWS || (mesh.geometry.index?.count ?? 0)*copies<=3*60000 ||
+      materials.some(m=>m.transparent)) return 0;
+  // A 64 × 256 portrait costs as much as a 128 × 128 square. Tilting a view leaves
+  // its horizontal axis in XZ, so a quarter-radius cylinder fits at every angle.
+  // Check the vertices, since a bounding box includes empty corners around a crown.
+  const g=mesh.geometry,points=g.getAttribute("position");
+  if (!g.boundingSphere) g.computeBoundingSphere();
+  const {center,radius}=g.boundingSphere!,limit=(radius/4)**2;
+  for (let i=0;i<points.count;i++) {
+    if ((points.getX(i)-center.x)**2+(points.getZ(i)-center.z)**2>limit) return 1;
+  }
+  return 2;
 }
 
 /** Render the full indexed asset into a view atlas once. Preserve the pivot, so a change of
  * view never moves a trunk or the foundation of a house relative to its neighbours. */
-export function studioAtlas(renderer:THREE.WebGLRenderer,source:THREE.InstancedMesh,night=false) {
-  const target=new THREE.WebGLRenderTarget(TILE*COLUMNS,TILE*ROWS,{
+export function studioAtlas(renderer:THREE.WebGLRenderer,source:THREE.InstancedMesh,night:boolean,scale:number) {
+  const width=TILE/scale,height=TILE*scale,aspect=width/height;
+  const target=new THREE.WebGLRenderTarget(width*COLUMNS,height*ROWS,{
     minFilter:THREE.LinearMipmapLinearFilter,generateMipmaps:true,
   });
   const scene=new THREE.Scene();
-  const camera=new THREE.OrthographicCamera(-COLUMNS/2,COLUMNS/2,ROWS/2,-ROWS/2,.1,3);
+  const camera=new THREE.OrthographicCamera(-COLUMNS*aspect/2,COLUMNS*aspect/2,ROWS/2,-ROWS/2,.1,3);
   camera.position.z=1.5;
   const mesh=new THREE.InstancedMesh(source.geometry,source.material,COLUMNS*ROWS);
   mesh.frustumCulled=false;
@@ -42,7 +54,7 @@ export function studioAtlas(renderer:THREE.WebGLRenderer,source:THREE.InstancedM
   const transform=new THREE.Matrix4(),yaw=new THREE.Matrix4(),field=new THREE.Matrix4();
   for (let j=0;j<ROWS;j++) for (let i=0;i<COLUMNS;i++) {
     transform.makeRotationX(j*TILT_STEP).multiply(yaw.makeRotationY(-i*YAW_STEP))
-      .multiply(unit).premultiply(field.makeTranslation(i+.5-COLUMNS/2,j+.5-ROWS/2,0));
+      .multiply(unit).premultiply(field.makeTranslation((i+.5-COLUMNS/2)*aspect,j+.5-ROWS/2,0));
     mesh.setMatrixAt(j*COLUMNS+i,transform);
   }
   const previous=renderer.getRenderTarget();
@@ -56,7 +68,7 @@ export function studioAtlas(renderer:THREE.WebGLRenderer,source:THREE.InstancedM
     renderer.setClearColor(colour,alpha);
     mesh.dispose();
   }
-  const geometry=new THREE.PlaneGeometry();
+  const geometry=new THREE.PlaneGeometry(aspect,1);
   const material=new THREE.ShaderMaterial({
     uniforms:{atlas:{value:target.texture},centre:{value:center},span:{value:span}},
     vertexShader:`
@@ -81,8 +93,8 @@ export function studioAtlas(renderer:THREE.WebGLRenderer,source:THREE.InstancedM
       varying vec2 sampleUV;
       void main() {
         // Keep at least eight texels across each cell to avoid filtering into the next view.
-        vec2 delta=fwidth(sampleUV)*vec2(${TILE*COLUMNS}.,${TILE*ROWS}.);
-        vec4 pixel=textureLod(atlas,sampleUV,clamp(log2(max(delta.x,delta.y)),0.,${Math.log2(TILE/8)}.));
+        vec2 delta=fwidth(sampleUV)*vec2(${width*COLUMNS}.,${height*ROWS}.);
+        vec4 pixel=textureLod(atlas,sampleUV,clamp(log2(max(delta.x,delta.y)),0.,${Math.log2(width/8)}.));
         if (pixel.a<.22) discard;
         gl_FragColor=vec4(pixel.rgb/pixel.a,1.);
         #include <colorspace_fragment>

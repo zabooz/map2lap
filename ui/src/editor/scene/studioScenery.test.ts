@@ -252,6 +252,60 @@ test("dense distant foliage reuses views rendered from the full model and restor
   scene.dispose();
 });
 
+test("the overview fits tall trees in portrait views but keeps wide crowns and nearby trees in 3D",()=>{
+  const sizes:number[][]=[];
+  const renderer={
+    domElement:{height:800},getRenderTarget:()=>null,
+    setRenderTarget:(t:THREE.WebGLRenderTarget|null)=>{ if (t) sizes.push([t.width,t.height]); },
+    getClearColor:(c:THREE.Color)=>c,getClearAlpha:()=>0,setClearColor:()=>{},
+    render(scene:THREE.Scene,camera:THREE.OrthographicCamera) {
+      // Even at diagonal angles, each silhouette must fit inside its own tile.
+      const mesh=scene.children[0] as THREE.InstancedMesh,field=new THREE.Matrix4(),point=new THREE.Vector3();
+      const p=mesh.geometry.getAttribute("position");
+      camera.updateMatrixWorld();
+      for (let i=0;i<mesh.count;i++) {
+        mesh.getMatrixAt(i,field);
+        for (let j=0;j<p.count;j++) {
+          point.fromBufferAttribute(p,j).applyMatrix4(field).project(camera);
+          expect(Math.floor((point.x+1)*4)).toBe(i%8);
+          expect(Math.floor((point.y+1)*2)).toBe(Math.floor(i/8));
+        }
+      }
+    },
+  } as unknown as THREE.WebGLRenderer;
+  const pace={room:0,short:false},scene=studioScenery(renderer,pace);
+  const tree=(r:number)=>{
+    const part=triangle();
+    part.position=Float32Array.of(-r,0,-r, r,0,r, -r,80,-r);
+    part.indices=new Uint32Array(3000).map((_,i)=>i%3);
+    return {size:[2*r,80,2*r] as [number,number,number],bottom:0,parts:[part]};
+  };
+  const models={"tree/slim":tree(6),"tree/wide":tree(8)};
+  const items=Object.keys(models).flatMap(key=>Array.from({length:100},(_,i)=>({key,x:i,h:0,z:-500,yaw:0,scale:1})));
+  scene.load(models);
+  scene.place(packScenery(items,models));
+  const [slim,wide]=scene.group.children as THREE.InstancedMesh[];
+  const camera=new THREE.OrthographicCamera(-500,500,500,-500,.1,1000); // 80 m at 64 px
+  scene.follow(camera);
+  expect(sizes).toEqual([[512,1024]]);
+  expect([slim.count,wide.count]).toEqual([0,100]);
+  const portrait=scene.group.children[2] as THREE.InstancedMesh<THREE.PlaneGeometry>;
+  expect(portrait.geometry.parameters.width).toBe(.25);
+  camera.zoom=2;
+  camera.updateProjectionMatrix();
+  scene.follow(camera);
+  expect([slim.count,wide.count]).toEqual([100,100]);
+  camera.zoom=.5;
+  camera.updateProjectionMatrix();
+  scene.follow(camera);
+  expect(sizes).toEqual([[512,1024],[1024,512]]);
+  expect([slim.count,wide.count]).toEqual([0,0]);
+  pace.room=1e6;
+  scene.follow(camera);
+  expect([slim.count,wide.count]).toEqual([100,100]);
+  scene.dispose();
+});
+
 test("models stay real as long as the graphics card can draw them, and the smallest turn into pictures first",()=>{
   const none=[0,0,0,0,0,0,0,0];
   expect(pictureSize(none,49e6)).toBe(0);

@@ -6,14 +6,14 @@ import type {InstanceBatch,InstanceCell,SceneryPacket} from "../../studio/scener
 import type {DesignLayer} from "../../studio/fastDesign";
 import {fittedKey,type ModelBank,type Part} from "../../studio/model";
 import {mergeGeometries} from "three/addons/utils/BufferGeometryUtils.js";
-import {CACHE_PIXELS,studioAtlas,worthCaching} from "./studioAtlas";
+import {atlasScale,CACHE_PIXELS,studioAtlas} from "./studioAtlas";
 import {partGeometry,studioMaterials} from "./studioMaterials";
 import {freely,MOST} from "./studioPace";
 import {foliageOf} from "../../studio/season";
 import {bindSeason,type SeasonValue} from "./seasons";
 
 type Camera=THREE.PerspectiveCamera|THREE.OrthographicCamera;
-type Batch=InstanceBatch & {fx?:Effect;flow:boolean;detail:Uint8Array;pixels:Float32Array;near:THREE.InstancedMesh;cached?:THREE.InstancedMesh;cacheable:boolean;hidden?:boolean};
+type Batch=InstanceBatch & {fx?:Effect;flow:boolean;detail:Uint8Array;pixels:Float32Array;near:THREE.InstancedMesh;cached?:THREE.InstancedMesh;scale:number;hidden?:boolean};
 
 // Sizes in pixels below which models can become pictures. Few steps, since every change copies the places of whole cells.
 const SIZES=[3,5,8,12,18,25,33,CACHE_PIXELS];
@@ -185,15 +185,17 @@ export function studioScenery(renderer?:THREE.WebGLRenderer,pace=freely()) {
       return renderer && depth>0 ? extent*pixels/depth : Infinity;
     }
     let total=singles?.follow(size) ?? 0;
-    for (const {hidden,cells,pixels:sizes,cacheable,near} of batches) if (!hidden) cells.forEach((cell,i)=>{
+    for (const {hidden,cells,pixels:sizes,scale,near} of batches) if (!hidden) cells.forEach((cell,i)=>{
       const {count}=cell;
       sizes[i]=size(cell);
       if (!sizes[i] || !renderer) return;
       // Hundreds of shells on an ocean verge can cost millions of triangles while covering
       // less than a pixel each. Keep dense stands in the atlas for their combined coverage.
-      if (!cacheable && sizes[i]<1) sizes[i]=0;
+      // Compare models by screen pixels per cached texel. Tall views have twice the resolution.
+      if (scale) sizes[i]/=scale;
+      else if (sizes[i]<1) sizes[i]=0;
       if (!sizes[i]) return;
-      const drawn=count*(near.geometry.index?.count ?? 0)/3,step=cacheable ? SIZES.findIndex(size=>sizes[i]<size) : -1;
+      const drawn=count*(near.geometry.index?.count ?? 0)/3,step=scale ? SIZES.findIndex(size=>sizes[i]<size) : -1;
       total+=drawn;
       if (step>=0) triangles[step]+=drawn;
     });
@@ -204,10 +206,10 @@ export function studioScenery(renderer?:THREE.WebGLRenderer,pace=freely()) {
       let changed=false;
       for (let i=0;i<batch.cells.length;i++) {
         const size=batch.pixels[i];
-        let level=!size ? 0 : batch.cacheable && size<small ? 2 : 1;
+        let level=!size ? 0 : batch.scale && size<small ? 2 : 1;
         if (level===2 && !atlases.has(batch.key) && pace.ready && !pace.ready(batch.near.material)) level=0;
         if (level===2 && !batch.cached) {
-          if (!atlases.has(batch.key)) atlases.set(batch.key,studioAtlas(renderer!,batch.near,dark));
+          if (!atlases.has(batch.key)) atlases.set(batch.key,studioAtlas(renderer!,batch.near,dark,batch.scale));
           batch.cached=instances(batch.key,batch.matrices.length/16,atlases.get(batch.key));
         }
         if (batch.detail[i]!==level) { batch.detail[i]=level; changed=true; }
@@ -267,8 +269,8 @@ export function studioScenery(renderer?:THREE.WebGLRenderer,pace=freely()) {
         const near=instances(batch.key,batch.matrices.length/16);
         near.instanceMatrix.array.set(batch.matrices);
         const {fx,flow=false}=assets.get(batch.key) ?? {};
-        const cacheable=!!renderer && !fx && !flow && !!batch.key && !fittedKey(batch.key) && worthCaching(near);
-        batches.push({...batch,fx,flow,detail:new Uint8Array(batch.cells.length).fill(1),pixels:new Float32Array(batch.cells.length),near,cacheable});
+        const scale=renderer && !fx && !flow && batch.key && !fittedKey(batch.key) ? atlasScale(near) : 0;
+        batches.push({...batch,fx,flow,detail:new Uint8Array(batch.cells.length).fill(1),pixels:new Float32Array(batch.cells.length),near,scale});
       }
       // A fixed small light pool avoids a shader rebuild at every street corner. Four are the street lamps around the camera.
       // A grandstand has up to twenty lamps of its own, and with twelve both of its wings are lit.

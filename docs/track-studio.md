@@ -932,7 +932,10 @@ from the road edges, including any pit apron, without changing the layout, eleva
   each layer. Toggling vegetation or buildings changes batch visibility and recombines shadows locally. Edits to
   the road, terrain or fitted structures go through the terrain worker.
 - `studioScenery.ts` culls offscreen cells and draws the real models as long as there is time for them. Above that,
-  dense groups become pictures, the smallest on the screen first (`pictureSize`), and none above 43 px.
+  dense groups become pictures, starting with those with the most texels per screen pixel (`pictureSize`).
+  Each view is 128 × 128, or 64 × 256 for narrow upright models such as redwoods. The same texture budget
+  allows these to reach 85 px instead of 43 px while keeping three texels per screen pixel. The horizontal
+  radius must fit at every yaw, including diagonal views. Up close the original geometry always takes over.
   `studioPace.ts` times the pictures: it begins with pictures only, goes up to 50 million triangles while they are quick, and back when they are slow. `studioAtlas.ts`
   takes 32 views of the full model with the same materials and lighting. Leaves share a texture with the bark, so `leafPass` in
   `studioMaterials.ts` reads inside each leaf and limits the mip level. Without it distant forests turn grey-brown.
