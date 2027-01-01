@@ -3128,6 +3128,19 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
         pass
 
 
+def _serve(srv):
+    """Run the local server and release the port, asset downloads and hosted lobby on exit."""
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass  # Ctrl+C is the stop action advertised in the terminal.
+    finally:
+        startpage.withdraw()
+        srv.server_close()
+        assetloader.pause()
+        shutdown()
+
+
 if __name__ == "__main__":
     system.trust_windows_certificates()
     settings.use_map_server()
@@ -3153,10 +3166,4 @@ if __name__ == "__main__":
         window.show(url + "/#app")
     assetloader.start()
     threading.Thread(target=window.watch, args=(pages, _working, lambda: startpage.stop(srv)), daemon=True).start()
-    try:
-        srv.serve_forever()
-    finally:
-        startpage.withdraw()
-        srv.server_close()
-        assetloader.pause()
-        shutdown()
+    _serve(srv)

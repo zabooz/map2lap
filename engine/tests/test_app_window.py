@@ -127,6 +127,30 @@ class Closing(unittest.TestCase):
         self.assertIsNone(next(busy, None))             # (it asked until nothing was being written)
 
 
+class Stop(unittest.TestCase):
+    def _run(self, error):
+        import server
+        listener = mock.Mock()
+        listener.serve_forever.side_effect = error
+        with (mock.patch.object(server.startpage, "withdraw") as withdraw,
+              mock.patch.object(server.assetloader, "pause") as pause,
+              mock.patch.object(server, "shutdown") as shutdown):
+            try:
+                server._serve(listener)
+            finally:
+                withdraw.assert_called_once_with()
+                listener.server_close.assert_called_once_with()
+                pause.assert_called_once_with()
+                shutdown.assert_called_once_with()
+
+    def test_ctrl_c_stops_the_server_quietly(self):
+        self._run(KeyboardInterrupt())
+
+    def test_server_errors_are_reported_after_cleanup(self):
+        with self.assertRaisesRegex(OSError, "no descriptors"):
+            self._run(OSError(24, "no descriptors"))
+
+
 class Second(unittest.TestCase):
     def test_writes_in_flight_keep_the_server_alive(self):
         import server
