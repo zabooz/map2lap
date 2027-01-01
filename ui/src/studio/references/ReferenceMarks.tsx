@@ -71,6 +71,8 @@ export function StreetDirection({model,project}:{model:Studio;project:Projection
   </g>;
 }
 
+const edgeStyles:Record<string,string>={accepted:styles.accepted, uncertain:styles.uncertain, locked:styles.locked};
+
 /** Accepted dashes follow the interpolated result. Skipped ones show the raw reading, orange for review or grey for protected. */
 export function DetectedEdges({model,project}:{model:Studio;project?:Projection}) {
   const {road,elevation}=model, {review,options}=model.references.detection;
@@ -108,7 +110,7 @@ export function DetectedEdges({model,project}:{model:Studio;project?:Projection}
   return lines && <g data-testid="studio-detected-edges" className={styles.detection}>
     {Object.entries(lines).map(([state,d])=>d && <g key={state} data-reading={state}>
       <path d={d} className={styles.halo} vectorEffect="non-scaling-stroke"/>
-      <path d={d} className={styles[state]} vectorEffect="non-scaling-stroke"/>
+      <path d={d} className={edgeStyles[state]} vectorEffect="non-scaling-stroke"/>
     </g>)}
   </g>;
 }
