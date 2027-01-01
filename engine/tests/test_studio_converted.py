@@ -168,13 +168,21 @@ class Converted(unittest.TestCase):
         trees, config = "extension/trees/trees.txt", "extension/ext_config.ini"
         (self.origin / trees).unlink()
         self.files.pop(trees)
-        (self.origin / config).write_text("[LIGHTING]\n")
-        added = {trees: studiotrees.MARK + "tree: studio_halong_bush.bin; pos=4.00, 1.00, 5.00; angle=90; size=1.000; width=1.100\n",
-                 "extension/trees/studio_halong_bush.bin": studiotrees.model("halong_bush"), config: "[LIGHTING]\n\n" + studiotrees.CONFIG}
-        result = studioinstall.install(self.ac, *self.archive(**added))
-        self.assertTrue((self.tracks / result["name"] / config).read_text().startswith(added[config]))
-        with self.assertRaises(ValueError):
-            studioinstall.install(self.ac, *self.archive(**{**added, config: "[LIGHTING]\n"}))
+        # Studio appends its own LF-delimited section to the exact original bytes.
+        # Let both line endings travel through the ZIP unchanged, on every platform.
+        lf, crlf = b"[LIGHTING]\n", b"[LIGHTING]\r\n"
+        for own, changed in ((lf, crlf), (crlf, lf)):
+            with self.subTest(original=own):
+                (self.origin / config).write_bytes(own)
+                extra = b"\n" + studiotrees.CONFIG.encode("ascii")
+                added = {trees: studiotrees.MARK + "tree: studio_halong_bush.bin; pos=4.00, 1.00, 5.00; angle=90; size=1.000; width=1.100\n",
+                         "extension/trees/studio_halong_bush.bin": studiotrees.model("halong_bush"), config: own + extra}
+                result = studioinstall.install(self.ac, *self.archive(**added))
+                self.assertTrue((self.tracks / result["name"] / config).read_bytes().startswith(added[config]))
+                with self.assertRaises(ValueError):
+                    studioinstall.install(self.ac, *self.archive(**{**added, config: own}))
+                with self.assertRaisesRegex(ValueError, "original track was changed"):
+                    studioinstall.install(self.ac, *self.archive(**{**added, config: changed + extra}))
 
     def test_a_design_brings_only_known_scripts_and_whole_scenery(self):
         lua, config, index = ("extension/" + name for name in ("map2lap_studio.lua", "ext_config.ini", "map2lap_studio.json"))
